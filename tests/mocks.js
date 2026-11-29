@@ -152,6 +152,8 @@ export function makeFigure(kind) {
   g.userData.hasEyes = kind === 'drunk' || kind === 'senior';
   g.userData.setPose = pose => { g.userData.pose = pose; };
   g.userData.setGrowth = v => { g.userData.growth = v; g.scale.setScalar(.6 + v * .7); };
+  // props 약속: 이 인물만의 자원 해제(가짜 모듈은 인물마다 지오메트리·재질을 새로 만듦)
+  g.userData.dispose = () => g.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
   return g;
 }
 
@@ -166,7 +168,8 @@ export class Renderer {
     spot.position.set(0, 0, 0); spot.target.position.set(0, 0, -1);
     this.camera.add(spot); this.camera.add(spot.target);
     let on = false; spot.intensity = 0; // 실제 Renderer처럼 기본은 꺼짐
-    this.flashlight = { light: spot, power: 1, radius: 1, flicker() {}, get on() { return on; }, set on(v) { on = !!v; spot.intensity = on ? 40 : 0; } };
+    const flick = this.flickLog = []; // 손전등 떨림 기록 (decide 순간 0.12 등)
+    this.flashlight = { light: spot, power: 1, radius: 1, flicker(s) { flick.push(s); }, get on() { return on; }, set on(v) { on = !!v; spot.intensity = on ? 40 : 0; } };
     this.fx = { flash: 0, red: 0, fade: 1, collapse: 0, shake: 0, lowres: true };
     this.occ = []; this.cctv = null; this.cams = {};
     this.ray = new THREE.Raycaster();
@@ -230,9 +233,12 @@ const alog = [];
 export const audio = {
   log: alog,
   init() { alog.push(['init']); }, setListener() {}, ambience(on) { alog.push(['ambience', on]); },
-  play(name, o) { alog.push(['play', name, o && o.pos ? 'pos' : '']); },
+  play(name, o) { alog.push(['play', name, o && o.pos ? 'pos' : '', performance.now(), o && o.pos ? +(+o.pos.y).toFixed(2) : null]); }, // [.., 시각, pos.y]
   voice(speaker, text, o = {}) { alog.push(['voice', speaker, text, o.radio ? 'radio' : '']); return new Promise(r => setTimeout(r, text.length * 70)); },
   silence(s) { alog.push(['silence', s]); }, setViolation(n) { alog.push(['setViolation', n]); }, setVolume() {},
+  // 라운드 1 약속(소리): 호출 기록만
+  stopAll() { alog.push(['stopAll']); }, hush(on) { alog.push(['hush', !!on]); }, setBoost(on) { alog.push(['setBoost', !!on]); },
+  suspend() { alog.push(['suspend']); }, resume() { alog.push(['resume']); },
 };
 
 // ───────── ui (console에 찍고, 상태를 들고 있음) ─────────
@@ -250,7 +256,8 @@ export const ui = {
     say('init');
   },
   title(onStart) { say('title'); btn('start', '시작', onStart); },
-  subtitle(text, o = {}) { ui.state.subtitle = text; sub.textContent = (o.src === 'phone' ? '[전화] ' : o.src === 'radio' ? '[무전] ' : '') + text; say('subtitle', o.speaker, o.src, text); },
+  // 기록: ['subtitle', speaker, src, text, ms, 시각(ms), where]
+  subtitle(text, o = {}) { ui.state.subtitle = text; sub.textContent = (o.src === 'phone' ? '[전화] ' : o.src === 'radio' ? '[무전] ' : '') + (o.where ? `(${o.where}) ` : '') + text; say('subtitle', o.speaker, o.src, text, o.ms, performance.now(), o.where || null); },
   prompt(label) { ui.state.prompt = label; },
   hold() {},
   objective(text) { ui.state.objective = text; obj.textContent = text || ''; say('objective', text); },
@@ -266,11 +273,19 @@ export const ui = {
   fadeBlack(on, ms) { say('fadeBlack', on, ms); },
   gameOver(info, onRetry) {
     if (info == null) { ui.state.gameOver = false; const b = document.getElementById('retry'); b && b.remove(); say('gameOver.close'); return; }
-    ui.state.gameOver = true; say('gameOver', info.names.join(',')); btn('retry', '다시 하기', () => { ui.state.gameOver = false; onRetry(); });
+    ui.state.gameOver = true; ui.state.gameOverInfo = info; say('gameOver', info.names.join(','), info.rule ?? null, !!info.quick); btn('retry', '다시 하기', () => { ui.state.gameOver = false; onRetry(); });
   },
+  // 라운드 1 약속(UI)
+  ruleBroken(n) { say('ruleBroken', n); },
+  skipHint(p) { if (ui.state.skipHint !== p) say('skipHint', p); ui.state.skipHint = p; },
   endCard(info, onRestart) { ui.state.endCard = info; say('endCard', info); btn('restart', '처음부터', () => { ui.state.endCard = null; onRestart(); }); },
   pause(on) { ui.state.paused = on; say('pause', on); },
-  onSettings() {}, toast(t) { say('toast', t); },
+  // 설정: 실제 UI처럼 등록 즉시 한 번 알리고, setSettings로 바꾸면 다시 알림
+  settings: { sens: 1, volume: 0.8, subs: true, lowres: true, reduceFlicker: false, shake: 1, boost: false, invertY: false },
+  _setFns: [],
+  onSettings(fn) { ui._setFns.push(fn); fn({ ...ui.settings }); },
+  setSettings(p) { Object.assign(ui.settings, p); for (const f of ui._setFns) f({ ...ui.settings }); },
+  toast(t) { say('toast', t); },
   hud(on) { say('hud', on); }, crosshair() {},
   reset() { say('reset'); ui.state.gameOver = false; ui.state.endCard = null; clip = false; for (const id of ['retry', 'restart']) { const b = document.getElementById(id); b && b.remove(); } },
 };

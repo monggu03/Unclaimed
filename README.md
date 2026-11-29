@@ -81,6 +81,6 @@ python3 tests/shot.py http://localhost:8100/index.html out.png 1500             
 - [three.js](https://github.com/mrdoob/three.js) r187 — MIT
 - [갈무리 Galmuri](https://github.com/quiple/galmuri) — SIL OFL 1.1
 - [MakeHuman](https://github.com/makehumancommunity/makehuman) 기본 메시·체형 타깃·골격 — CC0 1.0 (인물 모델 `vendor/makehuman/figures.glb`의 바탕)
-- Google Fonts: Song Myung, Noto Sans KR, Nanum Gothic Coding, Nanum Pen Script — SIL OFL 1.1
+- 글꼴: Song Myung, Noto Sans KR, Nanum Gothic Coding, Nanum Pen Script — SIL OFL 1.1 (쓰는 글자만 남긴 서브셋을 `vendor/fonts`에 넣음. Nanum 계열은 예약 이름 때문에 Solgogae Type·Solgogae Pen으로 이름을 바꿈)
 
 자세한 내용은 `vendor/LICENSES.md`. 이 프로젝트 자체의 라이선스는 아직 정하지 않았다.

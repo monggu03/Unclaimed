@@ -38,8 +38,8 @@ if (USE_R) {
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.BasicShadowMap;
   cam = new THREE.PerspectiveCamera(70, 16 / 9, 0.05, 80); cam.rotation.order = 'YXZ';
   scene.add(cam);
-  // 테스트용 손전등: 카메라에 붙인 SpotLight (Render 권장값: 30cd, 16m, 0.478rad)
-  spot = new THREE.SpotLight(0xffe4bd, 30, 16, 0.478, 0.45, 2);
+  // 테스트용 손전등: 카메라에 붙인 SpotLight (Render 값: 33cd, 16m, 0.494rad, penumbra 0.7)
+  spot = new THREE.SpotLight(0xffecd2, 33, 16, 0.494, 0.7, 2);
   spot.castShadow = true; spot.shadow.mapSize.set(512, 512); spot.shadow.camera.near = 0.1; spot.shadow.camera.far = 16; spot.shadow.bias = -0.0008; spot.shadow.normalBias = 0.02;
   spot.position.set(0.09, -0.11, 0); spot.target.position.set(0, 0, -6);
   cam.add(spot, spot.target);
@@ -59,7 +59,7 @@ function loop(now) {
   world.update(dt, now / 1000);
   if (R) { R.render(dt, now / 1000); }
   else {
-    spot.intensity = flashOn ? 30 : 0;
+    spot.intensity = flashOn ? 33 : 0;
     const c = cctvCam || cam;
     if (low) { renderer.setRenderTarget(lowRT); renderer.render(scene, c); renderer.setRenderTarget(null); blitLow(); }
     else renderer.render(scene, c);

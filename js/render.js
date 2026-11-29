@@ -13,8 +13,9 @@ const CIRCLE = 0.30;                                   // 원 반경 = 화면 �
 const CIRCLE_ANGLE = Math.atan(2 * CIRCLE * TAN_HALF); // 원 가장자리까지의 시선 각 ≈ 0.398 rad (22.8°)
 
 // 손전등 (r187 물리 단위). 2~3m 벽이 또렷하고 8m 넘으면 희미해지도록 맞춘 값.
-// angle은 원보다 조금 넓게: 원 밖 160×90 영역에 빛이 번지는 테두리가 계단으로 보이게.
-export const FLASH = { color: 0xffe4bd, intensity: 30, distance: 16, angle: CIRCLE_ANGLE * 1.2, penumbra: 0.45, decay: 2 };
+// angle은 원보다 조금 넓게, penumbra는 넓게: 무대 조명 같은 칼같은 원판이 아니라 가운데서 서서히 풀리는 빛.
+export const FLASH = { color: 0xffecd2, intensity: 33, distance: 16, angle: CIRCLE_ANGLE * 1.24, penumbra: 0.7, decay: 2 };
+const NEAR_REF = 2.2;       // 이 거리보다 가까운 면은 (d/NEAR_REF)² 로 빛을 줄여 2.2m 벽과 같은 밝기로(가까운 기둥이 흰 원판이 되지 않게)
 export const LIT_FAR = 9;   // inFlashlight 거리 감쇠 시작(m), +3m에서 0
 
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -33,8 +34,8 @@ const COMMON_GLSL = /* glsl */`
 float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
 vec3 toSRGB(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - .055, step(.0031308, c)); }
-// 가까운 벽이 손전등에 하얗게 타 버리지 않게 하이라이트 어깨(선형 값)
-vec3 shoulder(vec3 c){ vec3 k = .62 + .38 * (1.0 - exp(-(c - .62) / .38)); return mix(c, k, step(.62, c)); }
+// 가까운 벽이 손전등에 하얗게 타 버리지 않게 하이라이트 어깨(선형 값): .5부터 눌러 .92에서 멈춤(종이 흰색이 형광 흰색이 되지 않게)
+vec3 shoulder(vec3 c){ vec3 k = .5 + .42 * (1.0 - exp(-(c - .5) / .42)); return mix(c, k, step(.5, c)); }
 vec3 toLin(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(c / 12.92, pow((c + .055) / 1.055, vec3(2.4)), step(.04045, c)); }
 `;
 const QUAD_VERT = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
@@ -48,6 +49,7 @@ varying vec2 vUv;
 const vec2 OUT = vec2(${HW}.0, ${HH}.0);
 const float LB = ${HW / LW}.0;          // low 픽셀 한 칸 = 화면 3픽셀
 const float ASPECT = ${HW}.0 / ${HH}.0;
+const float SAT = .87;
 ${COMMON_GLSL}
 void main(){
   vec2 px = gl_FragCoord.xy;
@@ -77,7 +79,9 @@ void main(){
                + texture2D(tLow, (bc + vec2(-o, o)) / OUT).rgb + texture2D(tLow, (bc + vec2(o, o)) / OUT).rgb);
   }
   vec2 dcell = inside > .5 ? floor(px) : cell;   // 디더·잡음도 그 영역의 픽셀 크기로
-  col = toSRGB(shoulder(col));
+  col = shoulder(col);
+  if (mode < .5) col = mix(vec3(dot(col, vec3(.2126, .7152, .0722))), col, SAT); // 채도 조금 낮춤(바랜 1985년 역: 조끼·쑥색 띠·피부가 형광으로 뜨지 않게)
+  col = toSRGB(col);
 
   if (mode > .5) { // CCTV 톤: 회색 + 살짝 녹색, 감도 올림, 주사선, 위로 흐르는 밝은 띠
     float g = dot(col, vec3(.299, .587, .114));
@@ -173,6 +177,8 @@ export class Renderer {
     this.scene = null;
     this.occluders = [];
     this.fx = { flash: 0, red: 0, fade: 1, collapse: 0, shake: 0, lowres: true };
+    // 깜빡임 줄이기(설정): 손전등 떨림을 느리고 얕게, 번쩍임(fx.flash ≤ .12)·붉은 화면(fx.red ≤ .35)을 합성에서 제한. fx 값 자체는 건드리지 않음
+    this.reduceFlicker = false;
 
     // 손전등: 카메라 오른쪽 아래에 달린 SpotLight. 시선을 살짝 늦게 따라온다.
     const s = this.spot = new THREE.SpotLight(FLASH.color, 0, FLASH.distance, FLASH.angle, FLASH.penumbra, FLASH.decay);
@@ -253,6 +259,7 @@ export class Renderer {
     this._aim.copy(this._aimDir(_f));
     this._flick = 1;
     this._radius = this._radiusTarget();
+    if (this.scene) this._near = this._nearProbe();   // 순간이동 직후 가까운 벽이 한 번 번쩍 타지 않게
     this._placeSpot();
   }
   // fx 값 하나를 sec초 동안 to로 (예: r.tween('flash', 0, .3) 전에 r.fx.flash = 1)
@@ -281,21 +288,24 @@ export class Renderer {
     this._aim.lerp(this._aimDir(_f), 1 - Math.exp(-dt * 13)).normalize();
     if (this._flickT > 0) {
       this._flickT -= dt;
-      if (Math.random() < dt * 16) this._flick = Math.random() < 0.6 ? 0.05 + Math.random() * 0.35 : 1;
-      else this._flick += (1 - this._flick) * Math.min(1, dt * 5);
+      const calm = !!this.reduceFlicker;
+      if (Math.random() < dt * (calm ? 4 : 16)) this._flick = Math.random() < 0.6 ? (calm ? 0.5 + Math.random() * 0.3 : 0.05 + Math.random() * 0.35) : 1;
+      else this._flick += (1 - this._flick) * Math.min(1, dt * (calm ? 3 : 5));
     } else this._flick += (1 - this._flick) * Math.min(1, dt * 7);
-    // 가까운 면이 하얗게 타지 않게: 시선 정면 3m 안에 뭐가 있으면 거리만큼 빛을 줄인다(사람 눈이 적응하듯)
-    if (fl.on && this.scene && (this._nearT = (this._nearT || 0) + 1) % 4 === 0) {
-      const nr = this._nearRay || (this._nearRay = new THREE.Raycaster());
-      nr.far = 3; nr.setFromCamera(_c0.set(0, 0), cam);
-      const hit = nr.intersectObjects(this.scene.children, true).find(h => h.object.visible && h.object.isMesh && !h.object.material?.transparent);
-      this._nearGoal = hit ? Math.min(1, Math.max(0.3, (hit.distance - 0.3) / 1.9)) : 1;
-    }
+    if (fl.on && this.scene && (this._nearT = (this._nearT || 0) + 1) % 4 === 0) this._nearProbe();
     this._near = (this._near ?? 1) + ((this._nearGoal ?? 1) - (this._near ?? 1)) * (1 - Math.exp(-dt * 6));
     this.spot.intensity = fl.on ? FLASH.intensity * fl.power * this._flick * this._near : 0;
     this._radius += (this._radiusTarget() - this._radius) * (1 - Math.exp(-dt * 16));
     if (!fl.on && this._radius < 0.004) this._radius = 0;
     this._placeSpot();
+  }
+  // 가까운 면이 하얗게 타지 않게: 시선 정면 NEAR_REF 안에 뭐가 있으면 (d/NEAR_REF)²만큼 빛을 줄인다(거리 제곱 감쇠를 되돌려 2.2m 벽 밝기로 — 사람 눈이 적응하듯)
+  _nearProbe() {
+    const nr = this._nearRay || (this._nearRay = new THREE.Raycaster());
+    nr.far = NEAR_REF; nr.setFromCamera(_c0.set(0, 0), this.camera);
+    const hit = nr.intersectObjects(this.scene.children, true).find(h => h.object.visible && h.object.isMesh && h.object.material && h.object.material.visible !== false && !h.object.material.transparent);
+    this._nearGoal = hit ? Math.min(1, Math.max(0.06, (hit.distance / NEAR_REF) ** 2)) : 1;
+    return this._nearGoal;
   }
   // 손전등이 향할 방향: 보통은 시선, flashlight.aim이 있으면 화면의 그 점을 지나는 방향
   _aimDir(out) {
@@ -498,7 +508,7 @@ export class Renderer {
     const black = fx.fade != null && fx.fade <= 0.001;   // 완전 암전이면 장면 패스 생략
     if (black) { /* 합성만 (fade 0) */ }
     else if (live) {
-      r.shadowMap.needsUpdate = true;
+      r.shadowMap.needsUpdate = this.spot.intensity > 0;
       this._renderCCTV(live, this._low);   // CCTV 전체 화면: 그 채널만
       u.mode.value = 1;
       this._monWas = false;               // 나오면 모니터 전 채널을 새로
@@ -518,19 +528,23 @@ export class Renderer {
         r.setRenderTarget(this._monRT); r.render(this._monScene, this._quadCam);
       }
       this._monWas = monVis; this.monitorLive = monVis;
-      const lowres = fx.lowres !== false;
-      r.shadowMap.needsUpdate = true;   // 그림자는 프레임당 한 번, 플레이어 시점 패스에서(레이어가 맨눈 기준이 되게). CCTV 패스는 지난 것을 씀
-      if (lowres || collapse > 0) { r.setRenderTarget(this._low); r.render(scene, cam); }
-      if (collapse < 0.4) { r.setRenderTarget(this._high); r.render(scene, cam); }
-      u.lowAmt.value = lowres || collapse > 0 ? 1 : 0;
+      const lowres = fx.lowres !== false, useLow = lowres || collapse > 0;
+      // 480×270 패스가 필요한가: 합성 셰이더의 inside와 같은 조건(원 반경 ≥ .02 이거나 저해상도 끔). 손전등이 꺼져 원이 없으면 건너뜀
+      const needHigh = collapse < 0.4 && (this.circle.radius >= 0.02 || !useLow);
+      // 그림자는 프레임당 한 번, 플레이어 시점 패스에서(레이어가 맨눈 기준이 되게). CCTV 패스는 지난 것을 씀. 손전등 빛이 0이면 그림자 맵도 안 그림
+      r.shadowMap.needsUpdate = this.spot.intensity > 0;
+      if (useLow) { r.setRenderTarget(this._low); r.render(scene, cam); }
+      if (needHigh) { r.setRenderTarget(this._high); r.render(scene, cam); }
+      this.highLive = needHigh;   // 읽기용: 지난 프레임에 480×270 패스를 그렸나
+      u.lowAmt.value = useLow ? 1 : 0;
     }
     this._static = Math.max(0, this._static - dt * 2.2);
 
     u.radius.value = this.circle.radius;
     u.time.value = this._time;
     u.fade.value = fx.fade == null ? 1 : fx.fade;
-    u.flash.value = fx.flash || 0;
-    u.red.value = fx.red || 0;
+    u.flash.value = this.reduceFlicker ? Math.min(0.12, fx.flash || 0) : fx.flash || 0;
+    u.red.value = this.reduceFlicker ? Math.min(0.35, fx.red || 0) : fx.red || 0;
     u.collapse.value = collapse;
     u.staticAmt.value = this._static;
     u.gain.value = this.cctvGain;

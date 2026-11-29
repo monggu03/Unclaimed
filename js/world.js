@@ -4,7 +4,7 @@
 // 구역을 끄면 셋 다 0 → 앰비언트만 남아 정말 어둡다. 라이트는 visible 대신 intensity로만 끔(셰이더 재컴파일 방지).
 import * as THREE from 'three';
 import { AREAS, CEILING, CHAIN_Z, OFFICE, GATES, SHUTTER, ELEVATOR, ANCHORS, CCTV, IDS, PALETTE } from './const.js';
-import { tex, texDef } from './textures.js';
+import { tex, texDef, OFFICE_ATLAS } from './textures.js';
 
 const CH = CEILING;
 export const ZONE_NAMES = ['office', 'concourse', 'gates', 'paid', 'stairs', 'platform'];
@@ -44,6 +44,7 @@ const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 export function buildWorld(scene) {
   const root = new THREE.Group(); root.name = 'world';
+  const opt = { reduceFlicker: false };   // world.reduceFlicker (설정 '깜빡임 줄이기')
   scene.add(root);
   if (!scene.background) scene.background = new THREE.Color(0x050607);
   if (!scene.fog) scene.fog = new THREE.FogExp2(0x050607, 0.068);
@@ -55,14 +56,17 @@ export function buildWorld(scene) {
   for (const n of ZONE_NAMES) Z[n] = makeZone(n);
   function makeZone(name) {
     const z = { name, mats: [[], []], light: null, baseI: 0, fill: 0.2, on: true, em: false, half: false, level: 1, k: 1, flickT: 0, flickNext: 0, tubes: [], sickT: 0 };
+    // 비상등(em): 붉은 채움 .8, 라이트 1.2배. 라이트는 emPos(대합실 쪽, 역무실 창 밖 손님 '뒤')로 옮겨 역무실 안에서 보면 손님이 붉은 바탕 위 검은 실루엣이 되게
     z.apply = () => {
       const pb = [0, 1].map(p => z.on ? z.level * z.k * (z.half && p === 1 ? 0 : 1) : 0);
-      const fc = z.em ? EMER : FLUORO, fm = z.em ? 0.42 : 1;
+      const fc = z.em ? EMER : FLUORO, fm = z.em ? 0.8 : 1;
       for (let p = 0; p < 2; p++) for (const m of z.mats[p]) m.emissive.copy(fc).multiplyScalar(z.fill * pb[p] * fm * (m.userData.fillK || 1));
       if (z.light) {
-        z.light.intensity = z.baseI * (z.on ? z.level * z.k : 0) * (z.half ? 0.55 : 1) * (z.em ? 0.5 : 1);
+        z.light.intensity = z.baseI * (z.on ? z.level * z.k : 0) * (z.half ? 0.55 : 1) * (z.em ? 1.2 : 1);
         z.light.color.copy(fc);
-        if (z.half && z.halfPos) z.light.position.copy(z.halfPos); else if (z.fullPos) z.light.position.copy(z.fullPos);
+        if (z.em && z.emPos) z.light.position.copy(z.emPos);
+        else if (z.half && z.halfPos) z.light.position.copy(z.halfPos); else if (z.fullPos) z.light.position.copy(z.fullPos);
+        if (z.baseDist) z.light.distance = z.em && z.emDist ? z.emDist : z.baseDist;
       }
       z.paintTubes(pb);
     };
@@ -70,8 +74,8 @@ export function buildWorld(scene) {
       for (const t of z.tubes) {
         let b = pb[t.part];
         if (t.dead) b = 0;
-        if (t.sick && t.sickOff) b *= 0.08;
-        if (z.em) b = (t.i % 3 === 0 && !t.dead) ? b * 0.9 : 0;
+        if (t.sick && t.sickOff) b *= opt.reduceFlicker ? 0.55 : 0.08;
+        if (z.em) b = ((t.em != null ? t.em : t.i % 3 === 0) && !t.dead) ? b * 0.9 : 0;
         const c = z.em ? EMER : FLUORO;
         t.mesh.setColorAt(t.idx, _c.copy(c).multiplyScalar(b * 1.35));
         t.mesh.instanceColor.needsUpdate = true;
@@ -81,13 +85,18 @@ export function buildWorld(scene) {
       let dirty = false;
       if (z.flickT > 0) {
         z.flickT -= dt;
-        if (t >= z.flickNext) { z.k = Math.random() < 0.45 ? (Math.random() < 0.5 ? 0 : 0.25) : 1; z.flickNext = t + 0.03 + Math.random() * 0.14; dirty = true; }
+        if (t >= z.flickNext) {
+          const calm = opt.reduceFlicker;   // 깜빡임 줄이기: 0.18초 넘게 간격, 밝기 폭도 얕게(꺼지지 않음)
+          z.k = Math.random() < 0.45 ? (calm ? 0.55 + Math.random() * 0.2 : (Math.random() < 0.5 ? 0 : 0.25)) : 1;
+          z.flickNext = t + (calm ? 0.18 + Math.random() * 0.22 : 0.03 + Math.random() * 0.14); dirty = true;
+        }
         if (z.flickT <= 0) { z.k = 1; dirty = true; }
       }
       // 한두 개 고장 난 형광등이 가끔 혼자 틱틱
       for (const tb of z.tubes) if (tb.sick && t >= tb.sickNext) {
         tb.sickOff = !tb.sickOff;
         tb.sickNext = t + (tb.sickOff ? 0.04 + Math.random() * 0.1 : (Math.random() < 0.7 ? 0.05 + Math.random() * 0.2 : 2 + Math.random() * 6));
+        if (opt.reduceFlicker) tb.sickNext = Math.max(tb.sickNext, t + 0.18);
         dirty = true;
       }
       if (dirty) z.apply();
@@ -121,6 +130,14 @@ export function buildWorld(scene) {
     matCache.set(key, m);
     return m;
   }
+  // 발광면(바랜 광고 라이트박스·자판기 진열창): 구역 조명과 무관하게 약하게 빛나고(emissive 고정), 손전등·형광등도 받음
+  const glowMats = new Map();
+  function gmat(tname, k) {
+    const key = tname + '|' + k;
+    let m = glowMats.get(key);
+    if (!m) { const t = tex(tname); m = new THREE.MeshPhongMaterial({ map: t, emissiveMap: t, emissive: new THREE.Color(k, k, k), shininess: 0, specular: 0x000000 }); m.userData.k = k; m.name = 'glow|' + key; glowMats.set(key, m); }
+    return m;
+  }
   const basicMats = new Map();
   function bmat(tname, k = 1) {
     let m = basicMats.get(tname);
@@ -150,6 +167,7 @@ export function buildWorld(scene) {
   }
   function bucketFor(s, cx, cy, cz, occl) {
     if (s.basic) return bucket('basic|' + s.t, () => bmat(s.t, s.basicK || 1), occl);
+    if (s.glow) return bucket('glow|' + s.t + '|' + s.glow, () => gmat(s.t, s.glow), occl);
     const [zn, part] = s.zone ? [s.zone, s.part || 0] : forceZone || zoneOf(cx, cy, cz);
     return bucket(zn + '|' + part + '|' + s.t, () => zmat(zn, part, s.t), occl);
   }
@@ -265,6 +283,21 @@ export function buildWorld(scene) {
     return m;
   }
 
+  // 발광면 둘레 번짐: 가산 혼합 판을 전부 모아 한 메시(한 draw call)로. 라이트를 늘리지 않고 어둠 속 색 포인트를 만든다
+  const haloQ = { pos: [], uv: [], col: [], idx: [] };
+  function halo(kind, cx, cy, cz, w, h, hex, k = 1) {
+    const F = FACE[kind], c = new THREE.Color(hex).multiplyScalar(k), base = haloQ.pos.length / 3;
+    const n = F.n, r = F.r, u = F.u;
+    for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      haloQ.pos.push(cx + n[0] * 0.012 + (r[0] * a * w + u[0] * b * h) / 2, cy + n[1] * 0.012 + (r[1] * a * w + u[1] * b * h) / 2, cz + n[2] * 0.012 + (r[2] * a * w + u[2] * b * h) / 2);
+      haloQ.uv.push((a + 1) / 2, (b + 1) / 2); haloQ.col.push(c.r, c.g, c.b);
+    }
+    haloQ.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+  const haloTex = tex('halo'); haloTex.colorSpace = THREE.NoColorSpace;   // 밝기 계단을 선형 그대로(sRGB로 풀면 가장자리가 사라짐)
+  const haloMat = new THREE.MeshBasicMaterial({ map: haloTex, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  haloMat.name = 'halo';
+
   // ════════════════════════════════════════════
   // 1. 역무실 (x 0..7, z 0..6)
   // ════════════════════════════════════════════
@@ -287,7 +320,8 @@ export function buildWorld(scene) {
   box(6.97, W.y0, 2.98, 7.03, W.y1, 3.02, 'metal', { occl: false });
   for (const [a, b] of [[W.z0, W.z0 + 0.03], [W.z1 - 0.03, W.z1]]) box(6.95, W.y0, a, 7.05, W.y1, b, 'metal', { occl: false });
   const glassTex = tex('glass').clone(); glassTex.repeat.set(2, 1); glassTex.needsUpdate = true;
-  const glassMat = new THREE.MeshPhongMaterial({ map: glassTex, transparent: true, depthWrite: false, side: THREE.DoubleSide, shininess: 0, specular: 0x000000, color: 0x5f6c74 });
+  const glassMat = new THREE.MeshPhongMaterial({ map: glassTex, transparent: true, depthWrite: false, side: THREE.DoubleSide, shininess: 0, specular: 0x000000, color: 0x8d979c });
+  glassMat.forceSinglePass = true;   // 투명 DoubleSide를 앞뒤 두 번 그리지 않음(얇은 유리 한 장이라 순서 문제 없음)
   { const g = new THREE.Mesh(new THREE.PlaneGeometry(W.z1 - W.z0, W.y1 - W.y0), glassMat); g.rotation.y = Math.PI / 2; g.position.set(7.0, (W.y0 + W.y1) / 2, (W.z0 + W.z1) / 2); g.name = 'officeGlass'; g.renderOrder = 2; root.add(g); }
   // 문틀(양쪽)
   for (const x of [6.86, 7.1]) { box(x, 0, D.z0 - 0.05, x + 0.04, 2.15, D.z0, 'metal', { occl: false }); box(x, 0, D.z1, x + 0.04, 2.15, D.z1 + 0.05, 'metal', { occl: false }); box(x, 2.1, D.z0 - 0.05, x + 0.04, 2.15, D.z1 + 0.05, 'metal', { occl: false }); }
@@ -313,6 +347,34 @@ export function buildWorld(scene) {
   // 책상 위 전화기
   box(6.3, DK.h, 2.95, 6.55, DK.h + 0.06, 3.2, 'phone', { occl: false });
   box(6.33, DK.h + 0.06, 2.96, 6.42, DK.h + 0.1, 3.19, 'phone', { occl: false });
+  // 역무실 소품(한 아틀라스 = 한 draw call): 근무 교대표, 2026 달력, 1985 안전 포스터, 노선도 액자, 열쇠함, 걸어 둔 근무복, 탁상 선풍기, 보온병·컵.
+  // 문·창·스위치·책상 위 상호작용 물건·북서쪽 구석(어둑시니 자리)은 비워 둠. 전부 벽에 붙거나 가구 위라 걷는 길을 막지 않음(열쇠함만 충돌 상자)
+  { const AW = 128, e = 0.06;
+    const OP = k => { const [x, y, w, h] = OFFICE_ATLAS[k]; return { t: 'officeProps', r: [(x + e) / AW, 1 - (y + h - e) / AW, (x + w - e) / AW, 1 - (y + e) / AW] }; };
+    const solid = k => OP(k);
+    // 근무 교대표(남쪽 벽, 책상 뒤) + 마커 받침
+    box(4.8, 1.12, 0.0, 6.0, 1.87, 0.025, { pz: OP('board'), side: solid('alu'), top: solid('alu'), bot: solid('alu') }, { occl: false });
+    box(4.95, 1.09, 0.0, 5.85, 1.12, 0.06, solid('tray'), { occl: false });
+    // 달력(서쪽 벽, 서류함과 시계 사이)
+    plate('px', 0.006, 1.5, 2.38, 0.34, 0.49, OP('calendar'));
+    // 노선도 액자(서쪽 벽, 소파 위)
+    box(0.0, 1.22, 3.62, 0.03, 1.77, 4.68, { px: OP('routeMap'), side: solid('wood'), top: solid('wood'), bot: solid('wood') }, { occl: false });
+    // 북쪽 벽: 근무복(옷걸이 못), 안전 포스터, 열쇠함(문 옆)
+    box(4.13, 1.83, 5.95, 4.17, 1.87, 6.0, solid('hook'), { occl: false });
+    plate('nz', 4.15, 1.47, 5.955, 0.52, 0.78, OP('uniform'));
+    plate('nz', 5.02, 1.6, 5.995, 0.45, 0.7, OP('poster'));
+    box(5.88, 1.32, 5.93, 6.2, 1.74, 6.0, { nz: OP('keyBox'), side: solid('boxGreen'), top: solid('boxGreen'), bot: solid('boxGreen') }, { occl: false });
+    colliders.push({ x0: 5.88, z0: 5.93, x1: 6.2, z1: 6.0 });
+    // 탁상 선풍기(서류함 위, 방 쪽을 봄)
+    box(0.12, 1.7, 1.12, 0.32, 1.73, 1.32, solid('darkPlastic'), { occl: false });
+    box(0.2, 1.73, 1.205, 0.235, 1.9, 1.235, solid('cream'), { occl: false });
+    box(0.15, 1.88, 1.17, 0.27, 1.98, 1.27, solid('cream'), { occl: false });
+    plate('px', 0.285, 1.96, 1.22, 0.3, 0.3, OP('fan'));
+    // 보온병·머그컵(책상 남쪽 끝, 근무일지·모니터·전화로 가는 시선 밖)
+    box(5.31, DK.h, 2.06, 5.39, DK.h + 0.26, 2.14, { side: OP('thermos'), top: solid('capRed'), bot: null }, { occl: false });
+    box(5.33, DK.h + 0.26, 2.08, 5.37, DK.h + 0.29, 2.12, solid('capRed'), { occl: false });
+    box(5.72, DK.h, 2.9, 5.79, DK.h + 0.09, 2.97, { side: OP('mug'), top: solid('coffee'), bot: null }, { occl: false });
+  }
 
   // 모니터 (화면은 Render가 CCTV 텍스처를 붙이는 MeshBasic 판)
   const MON = ANCHORS.officeMonitor;
@@ -422,6 +484,7 @@ export function buildWorld(scene) {
   colliders.push({ x0: 29.85, z0: SHUTTER.z0, x1: 30.05, z1: SHUTTER.z1 });
   box(29.72, 2.6, SHUTTER.z0 - 0.05, 30, 2.98, SHUTTER.z1 + 0.05, 'metal');
   plate('nx', 29.715, 2.79, 4.0, 0.64, 0.32, { t: 'exitSign', basic: true });
+  halo('nx', 29.70, 2.79, 4.0, 1.9, 0.95, PALETTE.sign, 0.55);
   // 북쪽 짜투리, 유료 구역 동쪽, 화장실 앞 통로
   wall(23.9, 8.0, 25.0, 8.2, 0, CH, { nz: WT });
   wall(29.0, 8.0, 30.2, 8.2, 0, CH, { nz: WT });
@@ -453,9 +516,13 @@ export function buildWorld(scene) {
   plate('nz', 16.0, 2.75, 15.995, 1.8, 0.4, 'guideNavy');
   plate('pz', 21.6, 0.45, 0.012, 0.5, 0.19, { t: 'exitGuide', basic: true });
   plate('px', 7.112, 0.45, 14.2, 0.5, 0.19, { t: 'exitGuide', basic: true });
+  // 바닥 유도등: 벽과 바닥에 초록 빛 웅덩이
+  halo('pz', 21.6, 0.45, 0.012, 1.3, 0.8, PALETTE.sign, 0.5); halo('py', 21.6, 0.0, 0.2, 1.4, 0.75, PALETTE.sign, 0.42);
+  halo('px', 7.112, 0.45, 14.2, 1.3, 0.8, PALETTE.sign, 0.5); halo('py', 7.3, 0.0, 14.2, 0.75, 1.4, PALETTE.sign, 0.42);
   // 가짜 광고: 바랜 치과 (라이트박스)
   box(9.5, 0.98, 0, 10.5, 2.4, 0.08, { pz: null, side: 'lightbox', top: 'lightbox', bot: 'lightbox' }, { occl: false });
-  plate('pz', 10.0, 1.69, 0.082, 0.92, 1.29, 'adDentist');
+  plate('pz', 10.0, 1.69, 0.082, 0.92, 1.29, { t: 'adDentist', glow: 0.2 });   // 바랜 라이트박스: 불이 아직 약하게 들어옴
+  halo('pz', 10.0, 1.69, 0.09, 1.9, 2.0, 0xb9cfd4, 0.16); halo('py', 10.0, 0.0, 0.55, 1.6, 1.1, 0xb9cfd4, 0.1);
   // 발권기 + 교통카드 충전기
   box(17.55, 0, 0, 18.45, 1.72, 0.55, { pz: 'ticketFront', side: { t: 'machineSide', uv: 'f' }, top: 'darkMetal' }, { col: true });
   box(18.65, 0, 0, 19.45, 1.6, 0.5, { pz: 'chargerFront', side: { t: 'machineSide', uv: 'f' }, top: 'darkMetal' }, { col: true });
@@ -468,6 +535,10 @@ export function buildWorld(scene) {
     colliders.push({ x0: bx - 1.0, z0: 0, x1: bx + 1.0, z1: 0.68 });
   }
   box(26.3, 0, 0.05, 26.7, 0.62, 0.45, 'bin', { col: true, occl: false });
+  // 음료 자판기(남쪽 벽, 휴지통 옆): 진열창만 켜져 있어 어둠 속에서 차갑게 빛남
+  box(27.2, 0, 0.0, 28.25, 1.82, 0.78, { pz: { t: 'vendFront', glow: 0.6 }, side: 'vendSide', top: 'vendSide', bot: null }, { col: true });
+  box(27.17, 1.82, 0.0, 28.28, 1.9, 0.8, 'vendSide');
+  halo('py', 27.72, 0.0, 1.3, 1.8, 1.3, 0xd8e2dc, 0.3); halo('pz', 27.72, 1.1, 0.0, 2.4, 2.6, 0xd8e2dc, 0.14);
   // 개찰구: 함(10대: x 9.4 + 1.2k), 통로 9곳(units), 날개, 비상게이트, 난간
   const GZ0 = GATES.z - 0.65, GZ1 = GATES.z + 0.65;
   for (let k = 0; k <= GATES.units.length; k++) {
@@ -572,9 +643,9 @@ export function buildWorld(scene) {
       m.castShadow = true; chain.add(m);
     }
     for (const x of [SX0 + 0.02, SX1 - 0.02]) { const e = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.08, 0.05), linkMat); e.position.set(x, y0, CHAIN_Z); chain.add(e); }
-    const sg = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.25), zmat('stairs', 0, 'chainSign'));
+    const sg = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.4), zmat('stairs', 0, 'chainSign'));
     sg.material.side = THREE.DoubleSide;
-    sg.position.set(16, y0 - sag - 0.16, CHAIN_Z - 0.01); sg.rotation.y = Math.PI; sg.castShadow = true; sg.receiveShadow = true;
+    sg.position.set(16, y0 - sag - 0.23, CHAIN_Z - 0.01); sg.rotation.y = Math.PI; sg.castShadow = true; sg.receiveShadow = true;
     const wire = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.05, 0.005), linkMat); wire.position.set(16, y0 - sag - 0.02, CHAIN_Z);
     chain.add(sg, wire);
   }
@@ -625,6 +696,7 @@ export function buildWorld(scene) {
   plate('nz', 26.0, -4.58, 35.898, 0.92, 1.29, 'adAcademy');
   plate('pz', 16, -2.6, 26.005, 2.0, 0.4, 'guideYellow');
   plate('pz', 12.6, -5.55, 26.012, 0.5, 0.19, { t: 'exitGuide', basic: true });
+  halo('pz', 12.6, -5.55, 26.012, 1.3, 0.8, PALETTE.sign, 0.5); halo('py', 12.6, -6.0, 26.2, 1.4, 0.75, PALETTE.sign, 0.42);
   // 승강장 끝 난간
   for (const x of [0.7, 39.3]) {
     face('px', [x, PY, 26.2], [x, PY + 1.05, 31.5], 'railing', { occl: false });
@@ -653,17 +725,19 @@ export function buildWorld(scene) {
   // 6. 형광등 · 구역 라이트
   // ════════════════════════════════════════════
   const FIX = { office: [], concourse: [], gates: [], paid: [], stairs: [], platform: [] };
-  const fx = (zn, x, y, z, alongX = true, part = 0, tilt = 0) => FIX[zn].push({ x, y, z, alongX, part, tilt });
-  for (const x of [2.2, 5.0]) for (const z of [1.9, 4.3]) fx('office', x, CH - 0.035, z);
-  for (const z of [2.4, 5.4]) for (let x = 8.8; x < 29.5; x += 2.4) fx('concourse', x, CH - 0.035, z, true, x >= 18.5 ? 1 : 0);
-  for (const z of [9.3, 11.1]) fx('concourse', 27.0, CH - 0.035, z, false, 1);
-  for (let x = 8.6; x < 23.6; x += 2.4) fx('gates', x, CH - 0.035, GATES.z);
-  for (const z of [11.4, 14.4]) for (let x = 8.6; x < 23.6; x += 2.4) fx('paid', x, CH - 0.035, z);
+  const fx = (zn, x, y, z, alongX = true, part = 0, tilt = 0, em = null) => FIX[zn].push({ x, y, z, alongX, part, tilt, em });
+  for (const x of [2.2, 5.0]) for (const z of [1.9, 4.3]) fx('office', x, CH - 0.045, z);
+  // 대합실 비상등(em): 역무실 창 시선(z≈2.5)과 겹치는 남쪽 줄은 창 위에 가리는 첫 칸만, 나머지는 북쪽 줄 한 칸 걸러 → 창밖 손님 머리 뒤에 빨간 점이 '눈'처럼 겹치지 않게
+  for (const z of [2.4, 5.4]) for (let x = 8.8, k = 0; x < 29.5; x += 2.4, k++) fx('concourse', x, CH - 0.045, z, true, x >= 18.5 ? 1 : 0, 0, z > 5 ? k % 2 === 0 : k === 0);
+  for (const z of [9.3, 11.1]) fx('concourse', 27.0, CH - 0.045, z, false, 1, 0, z < 10);
+  for (let x = 8.6; x < 23.6; x += 2.4) fx('gates', x, CH - 0.045, GATES.z);
+  for (const z of [11.4, 14.4]) for (let x = 8.6; x < 23.6; x += 2.4) fx('paid', x, CH - 0.045, z);
   const sl = Math.atan(0.6);
   for (const z of [17.2, 19.2]) fx('stairs', 16, stairFloor(z) + 3 - 0.04, z, true, 0, sl);
   fx('stairs', 16, -0.035, 22.0); fx('stairs', 16, stairFloor(24.6) + 3 - 0.05, 24.6, true, 0, Math.PI / 4);
-  for (const z of [28.0, 30.4]) for (let x = 2.0; x < 39; x += 2.4) fx('platform', x, PT - 0.035, z);
-  const tubeGeo = new THREE.BoxGeometry(1.15, 0.03, 0.11), houseGeo = new THREE.BoxGeometry(1.25, 0.06, 0.2);
+  for (const z of [28.0, 30.4]) for (let x = 2.0; x < 39; x += 2.4) fx('platform', x, PT - 0.045, z);
+  // 관은 160×90에서도 끊기지 않는 굵기(5cm × 16cm)
+  const tubeGeo = new THREE.BoxGeometry(1.15, 0.05, 0.16), houseGeo = new THREE.BoxGeometry(1.25, 0.06, 0.22);
   houseGeo.translate(0, 0.012, 0);
   // 형광등 관: 꺼지면 회색 플라스틱(손전등에 보임), 켜지면 인스턴스 색이 그대로 발광
   const tubeMat = new THREE.MeshPhongMaterial({ map: tex('fluoro'), emissiveMap: tex('fluoro'), emissive: 0xffffff, shininess: 0, specular: 0x000000, color: 0x9a9ca0 });
@@ -680,22 +754,23 @@ export function buildWorld(scene) {
       if (!f.alongX) _e.set(f.tilt, Math.PI / 2, 0, 'YXZ');
       _q.setFromEuler(_e); _p.set(f.x, f.y, f.z);
       _m.compose(_p, _q, _s); tubes.setMatrixAt(i, _m);
-      _p.y += 0.02; _m.compose(_p, _q, _s); house.setMatrixAt(i, _m);
+      _p.y += 0.03; _m.compose(_p, _q, _s); house.setMatrixAt(i, _m);
       tubes.setColorAt(i, FLUORO);
       const r = rf();
-      Z[zn].tubes.push({ mesh: tubes, idx: i, i, part: f.part, dead: (zn === 'concourse' || zn === 'paid' || zn === 'platform') && r < 0.09, sick: r > 0.94, sickOff: false, sickNext: 1 + rf() * 5 });
+      Z[zn].tubes.push({ mesh: tubes, idx: i, i, part: f.part, em: f.em, dead: (zn === 'concourse' || zn === 'paid' || zn === 'platform') && r < 0.09, sick: r > 0.94, sickOff: false, sickNext: 1 + rf() * 5 });
     });
     tubes.instanceMatrix.needsUpdate = true; house.instanceMatrix.needsUpdate = true;
     tubes.computeBoundingSphere(); house.computeBoundingSphere();
     house.receiveShadow = true;
     root.add(tubes, house);
   }
-  // 구역 라이트: [위치, 세기, 거리, 감쇠, 채움]
+  // 구역 라이트: [위치, 세기, 거리, 감쇠, 채움]. 천장에서 0.7m 아래(2.3): 천장 바로 밑(2.55)이면 천장에 하얀(비상 땐 붉은) 얼룩이 맺힘
+  const LY = 2.3;
   const LIGHTS = {
-    office: [[3.6, 2.55, 3.0], 5.5, 8, 1.2, 0.20],
-    concourse: [[19.5, 2.55, 3.8], 9, 12.5, 1.0, 0.17],
-    gates: [[15.0, 2.55, 8.3], 6.5, 9.5, 1.0, 0.17],
-    paid: [[15.5, 2.55, 12.8], 7, 10, 1.0, 0.16],
+    office: [[3.6, LY, 3.0], 5.5, 8, 1.2, 0.20],
+    concourse: [[19.5, LY, 3.8], 9, 12.5, 1.0, 0.17],
+    gates: [[15.0, LY, 8.3], 6.5, 9.5, 1.0, 0.17],
+    paid: [[15.5, LY, 12.8], 7, 10, 1.0, 0.16],
     stairs: [[16.0, -0.4, 20.6], 4.5, 7.5, 1.0, 0.15],
     platform: [[33.5, -2.7, 29.0], 10, 15, 1.0, 0.19],
   };
@@ -704,12 +779,22 @@ export function buildWorld(scene) {
     const l = new THREE.PointLight(PALETTE.fluoro, I, dist, decay);
     l.position.set(...p); l.name = 'light:' + zn; l.castShadow = false;
     root.add(l);
-    Object.assign(Z[zn], { light: l, baseI: I, fill, fullPos: l.position.clone() });
+    Object.assign(Z[zn], { light: l, baseI: I, fill, fullPos: l.position.clone(), baseDist: dist });
   }
-  Z.concourse.halfPos = new THREE.Vector3(13.0, 2.55, 3.8);
+  Z.concourse.halfPos = new THREE.Vector3(13.0, LY, 3.8);
+  // 비상등: 역무실 창 밖 손님(7.45, 2.6) 바로 뒤 대합실 쪽에서 → 역광 실루엣. 거리는 짧게(7.5m): 라이트는 벽을 못 막으니 역무실 안까지 붉게 새지 않게
+  Z.concourse.emPos = new THREE.Vector3(12.0, 2.0, 1.2); Z.concourse.emDist = 7.5;
 
   // ════════════════════════════════════════════
   finish(target, root);
+  { const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(haloQ.pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(haloQ.uv, 2));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(haloQ.col, 3));
+    g.setIndex(haloQ.idx); g.computeBoundingSphere();
+    const hm = new THREE.Mesh(g, haloMat); hm.name = 'halos'; hm.renderOrder = 3; hm.castShadow = hm.receiveShadow = false;
+    root.add(hm);
+  }
   for (const zn of ZONE_NAMES) Z[zn].apply();
   // 문·게이트도 그 자리 구역 채움을 받도록 이미 zmat로 만듦
 
@@ -811,7 +896,12 @@ export function buildWorld(scene) {
   // ───────── 비상 유도등(항상 켜짐, 따로 끌 수 있음) ─────────
   const exitSigns = {
     on: true,
-    setOn(b) { this.on = !!b; for (const m of basicMats.values()) m.color.setScalar(b ? m.userData.k : 0.02); },
+    setOn(b) {
+      this.on = !!b;
+      for (const m of basicMats.values()) m.color.setScalar(b ? m.userData.k : 0.02);
+      for (const m of glowMats.values()) m.emissive.setScalar(b ? m.userData.k : 0);
+      haloMat.color.setScalar(b ? 1 : 0);
+    },
     isOn() { return this.on; },
   };
 
@@ -830,6 +920,9 @@ export function buildWorld(scene) {
   const world = {
     root, scene, zones, anchors, interactables, occluders, colliders, monitorMesh, chain, officeDoor, emergencyGate,
     floorAt, moveCircle, update, exitSigns, ambient,
+    // 깜빡임 줄이기: 형광등 깜빡임 간격 0.18초 이상, 꺼지지 않고 얕게만 흔들림
+    get reduceFlicker() { return opt.reduceFlicker; },
+    set reduceFlicker(v) { opt.reduceFlicker = !!v; for (const n of ZONE_NAMES) Z[n].apply(); },
     setClock, wallClock: { set: setClock, group: clock },
     lights: ZONE_NAMES.map(n => Z[n].light),
     setAll(on) { for (const n of ZONE_NAMES) zones[n].setOn(on); },

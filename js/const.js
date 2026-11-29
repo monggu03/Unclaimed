@@ -51,7 +51,7 @@ export const ANCHORS = {
   gateButton:       [6.5, 0.79, 1.45], // 비상게이트 버튼 패널(책상 위)
   wallClock:        [0.02, 2.2, 3.0],  // 역무실 서쪽 벽 시계
   ticketMachine:    [18, 0, 0.45],     // 00:40 '덩어리'가 서는 발권기 옆
-  ticketBlob:       [17.0, 0, 0.9],
+  ticketBlob:       [16.4, 0, 0.9],   // 발권기 옆 타일 벽 앞(CCTV2에서 사람으로 읽히게)
   bench:            [24, 0, 0.6],      // 벤치(남쪽 벽, 북쪽을 보고 앉음)
   benchBlob:        [24, 0, 0.75],     // 벤치에 '앉은 것' (비추면 위반)
   gatesInside:      [13, 0, 9.3],      // 01:05/03:15 승객이 서는 자리(개찰구 안쪽)
@@ -70,7 +70,7 @@ export const ANCHORS = {
 // CCTV 채널 (4번은 원래 없음)
 export const CCTV = [
   { ch: 1, label: '개찰구',   pos: [20.5, 2.7, 10.6], target: [11, 0.9, 8.6],  fov: 52 },
-  { ch: 2, label: '대합실',   pos: [8.2, 2.7, 7.4],   target: [17, 1.0, 0.9],  fov: 42 },
+  { ch: 2, label: '대합실',   pos: [8.2, 2.7, 7.4],   target: [16.6, 1.0, 0.9], fov: 32 },
   { ch: 3, label: '승강장',   pos: [22, -3.6, 31.4],  target: [38, -5.0, 29], fov: 40 },
   { ch: 5, label: '화장실 앞', pos: [25.4, 2.7, 8.4], target: [27.5, 0.8, 11.8], fov: 70 },
 ];
@@ -113,12 +113,13 @@ export const SCRIPT = {
   drunkAsk: { s: 'drunk', src: 'voice', t: '저기요… 문 좀 열어 주세요. 막차 놓쳤어요.' },
   drunkLeave: { s: 'drunk', src: 'voice', t: '여기 혼자 있어요? …이 역에?' },
   fakeRadio: { s: 'senior', src: 'radio', t: '…신입아. 승강장 좀 내려와 봐.' },
-  stairsVoice: { s: 'senior', src: 'voice', t: '신입아, 여기야.' },
+  stairsVoice: { s: 'senior', src: 'voice', t: '신입아, 여기야.', where: '계단 아래에서' },
   controlCall: { s: 'jiwoo', src: 'radio', t: '관제, 여기 솔고개역입니다.' },
   controlReply: { s: 'control', src: 'radio', t: '솔고개 관제입니다. …김정수 씨요? 그분 석 달 전에 퇴사 처리됐는데요.' },
   controlIdle: { s: 'control', src: 'radio', t: '솔고개 관제입니다. 특이 사항 없으면 정시 보고 바랍니다.' },
   knock1: { s: 'guest', src: 'voice', t: '계세요? 불 켜진 거 다 보여요.' },
   knock2: { s: 'guest', src: 'voice', t: '…손님, 문 좀 열어 주시겠습니까?' },
+  knock3: { s: 'guest', src: 'voice', t: '김지우 씨.' },   // 02:40 소등 뒤 — 손님이 처음으로 이름을 부름
 };
 
 // 근무일지. 앞장에 빨간 글씨로 적힌 이름 = 수칙을 세 번 어긴 전임자들. 김정수는 검은 글씨(석 달 전까지 근무).

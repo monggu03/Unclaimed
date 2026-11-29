@@ -7,11 +7,32 @@ import { ui } from './ui.js';
 import { makeFigure, loadFigureAssets } from './props.js';
 import { bootGame } from './game.js';
 
-// 인물 모델(figures.glb)을 먼저 불러옴. 실패하면 props가 절차적 모델로 대체하므로 멈추지 않음
-await loadFigureAssets();
+// 실행할 수 없는 환경이면 빈 화면 대신 안내를 띄운다(index.html <head>의 window.__unclaimedFatal)
+function fatal(why, err) {
+  if (err) console.error('[main]', why, err);
+  if (typeof window.__unclaimedFatal === 'function') window.__unclaimedFatal(why);
+}
+
+// 인물 모델(figures.glb)을 먼저 불러옴. 실패하면 props가 절차적 모델로 대체하므로 멈추지 않음.
+// 응답이 없으면 6초까지만 기다린다(시작 화면이 영영 안 뜨는 일이 없게).
+const LOAD_TIMEOUT = 6000;
+{
+  let timer = 0;
+  await Promise.race([
+    loadFigureAssets().catch((e) => console.warn('[main] 인물 모델 불러오기 실패 — 대체 모델 사용', e)),
+    new Promise((r) => { timer = setTimeout(() => { console.warn('[main] 인물 모델 응답 없음 — 대체 모델로 시작'); r(); }, LOAD_TIMEOUT); }),
+  ]);
+  clearTimeout(timer);
+}
 
 const canvas = document.getElementById('game');
-const { game } = bootGame({ THREE, buildWorld, Renderer, audio, ui, makeFigure, canvas });
+let game;
+try {
+  ({ game } = bootGame({ THREE, buildWorld, Renderer, audio, ui, makeFigure, canvas }));
+} catch (e) {
+  fatal('webgl', e);
+  throw e;
+}
 
 // 시작 화면 뒤에 보이는 장면(이 게임의 얼굴): 불 꺼진 대합실, 손전등 원 안의 역명판, 원 가장자리에 걸린 덩어리 하나.
 // '근무 시작'을 누르면 덩어리는 치우고 원래 intro(검은 화면, 전화)로.
@@ -23,3 +44,4 @@ ui.title(() => {
   try { audio.init(); } catch (e) { console.error('[main] audio.init', e); }
   game.start();
 });
+

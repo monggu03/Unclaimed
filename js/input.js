@@ -1,63 +1,133 @@
 // 인수인계 / Unclaimed — 입력 (키보드, 마우스 포인터 락, 방향키 시점)
 // 키 이름(code) → 행동 이름. 게임은 행동 이름만 본다.
-export const KEYMAP = {
+// 키 재설정: setBindings({ 행동: code }) — 바꾼 것만 넘긴다. KEYMAP은 같은 객체를 고쳐 쓰므로 input.KEYMAP을 들고 있어도 늘 최신.
+const DEFAULT_KEYMAP = Object.freeze({
   forward: ['KeyW'], back: ['KeyS'], left: ['KeyA'], right: ['KeyD'],
   lookLeft: ['ArrowLeft'], lookRight: ['ArrowRight'], lookUp: ['ArrowUp'], lookDown: ['ArrowDown'],
   brisk: ['ShiftLeft', 'ShiftRight'], crouch: ['KeyC'], light: ['KeyF'], rules: ['KeyQ'],
   use: ['KeyE'], radio: ['KeyR'], pause: ['Escape'],
   ch1: ['Digit1', 'Numpad1'], ch2: ['Digit2', 'Numpad2'], ch3: ['Digit3', 'Numpad3'],
   ch4: ['Digit4', 'Numpad4'], ch5: ['Digit5', 'Numpad5'],
-};
+});
+export const KEYMAP = {};
 const ACTION = {};
-for (const a in KEYMAP) for (const c of KEYMAP[a]) ACTION[c] = a;
+// 설정에서 바꿀 수 있는 행동(순서 = 설정 화면 순서). Esc·방향키·숫자(CCTV)는 고정
+export const REBINDABLE = ['forward', 'back', 'left', 'right', 'brisk', 'crouch', 'light', 'rules', 'use', 'radio'];
+const SHIFTS = ['ShiftLeft', 'ShiftRight'];
+// 쓸 수 있는 키: 글자, 스페이스, Shift. (Ctrl·Alt·Cmd는 브라우저 단축키와 겹쳐서 안 됨)
+export const canBind = code => /^Key[A-Z]$/.test(code) || code === 'Space' || SHIFTS.includes(code);
+
+function rebuild(over) {
+  for (const a of Object.keys(KEYMAP)) delete KEYMAP[a];
+  for (const [a, cs] of Object.entries(DEFAULT_KEYMAP)) KEYMAP[a] = [...cs];
+  const fixed = new Set();
+  for (const a in KEYMAP) if (!REBINDABLE.includes(a)) for (const c of KEYMAP[a]) fixed.add(c);
+  if (over && typeof over === 'object') {
+    for (const a of REBINDABLE) {
+      const code = over[a];
+      if (typeof code !== 'string' || !canBind(code) || fixed.has(code)) continue;
+      const codes = SHIFTS.includes(code) ? [...SHIFTS] : [code];
+      const prev = KEYMAP[a];
+      // 이미 다른 행동이 쓰던 키면 그 행동에서 빼고, 키가 하나도 안 남으면 이 행동이 쓰던 키를 넘겨줌(맞바꿈)
+      for (const b of REBINDABLE) {
+        if (b === a || !KEYMAP[b].some(c => codes.includes(c))) continue;
+        KEYMAP[b] = KEYMAP[b].filter(c => !codes.includes(c));
+        if (!KEYMAP[b].length) KEYMAP[b] = prev.filter(c => !codes.includes(c));
+      }
+      KEYMAP[a] = codes;
+    }
+  }
+  for (const k of Object.keys(ACTION)) delete ACTION[k];
+  for (const a in KEYMAP) for (const c of KEYMAP[a]) ACTION[c] = a;
+}
+rebuild(null);
+
+/** 키 재설정. over = { 행동: code } (바꾼 것만). null이면 기본값 */
+export function setBindings(over) { rebuild(over); }
+/** 행동의 첫 번째 키 code */
+export const bindingOf = a => (KEYMAP[a] && KEYMAP[a][0]) || (DEFAULT_KEYMAP[a] && DEFAULT_KEYMAP[a][0]) || '';
+export const defaultBindingOf = a => (DEFAULT_KEYMAP[a] && DEFAULT_KEYMAP[a][0]) || '';
+/** code → 화면에 보일 이름 ('KeyF' → 'F') */
+export function keyLabel(code) {
+  if (!code) return '';
+  let m;
+  if ((m = /^Key([A-Z])$/.exec(code))) return m[1];
+  if ((m = /^(?:Digit|Numpad)(\d)$/.exec(code))) return m[1];
+  if (SHIFTS.includes(code)) return 'Shift';
+  return { Space: 'Space', Escape: 'Esc', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓' }[code] || code;
+}
 
 export const LOOK = { mouse: 0.0022, keyYaw: 2.2, keyPitch: 1.6, pitchMax: 1.35 };
+const SPIKE = 200; // 한 사건에 이보다 크게 움직이면 버림(포인터 락 직후·창 전환 때 튀는 값)
 
 // canvas: 포인터 락을 거는 요소
 export function createInput(canvas, opts = {}) {
   const held = new Set();      // 눌려 있는 code
   const queue = [];            // { action, down, repeat, code }
   const lockFns = [];
+  const errFns = [];
   const clickFns = [];
-  let mdx = 0, mdy = 0;
+  let mdx = 0, mdy = 0, lastErr = -1e9;
   const target = opts.target || window;
+  const locked = () => !!canvas && document.pointerLockElement === canvas;
 
+  // 입력칸·슬라이더·라디오에서 쓰는 키는 게임으로 보내지 않음. 키 바꾸기 중이면 전부 무시
   const typing = e => {
+    if (document.querySelector('[data-keycap]')) return true;
     const t = e.target;
     if (!t || !t.tagName) return false;
-    const tag = t.tagName;
-    return tag === 'TEXTAREA' || t.isContentEditable || (tag === 'INPUT' && !/^(range|checkbox|button|radio)$/i.test(t.type || ''))
-      || (tag === 'INPUT' && /^range$/i.test(t.type || '') && /^Arrow/.test(e.code)); // 설정 슬라이더를 방향키로 조절할 때
+    const tag = t.tagName, type = (t.type || '').toLowerCase();
+    if (tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) return true;
+    if (tag !== 'INPUT') return false;
+    if (!/^(range|checkbox|button|radio)$/.test(type)) return true;
+    return /^(range|radio)$/.test(type) && /^Arrow/.test(e.code); // 설정 슬라이더·자막 크기를 방향키로 조절할 때
+  };
+  const isMeta = code => code === 'MetaLeft' || code === 'MetaRight' || code === 'OSLeft' || code === 'OSRight';
+
+  // 창을 떠나면(또는 macOS에서 Cmd를 쓰면) 눌린 키를 모두 뗀 것으로
+  const releaseAll = () => {
+    for (const c of held) queue.push({ action: ACTION[c] || '', down: false, repeat: false, code: c });
+    held.clear();
   };
 
   target.addEventListener('keydown', e => {
+    // Ctrl·Cmd·Alt 조합(새로 고침, 찾기, 탭 닫기 …)은 브라우저 몫: 게임도 안 받고 막지도 않음
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (typing(e)) return;
     const a = ACTION[e.code];
-    if (!a || typing(e)) return;
-    e.preventDefault();
+    if (a) e.preventDefault();
+    else { if (locked() && !/^F\d{1,2}$/.test(e.code)) e.preventDefault(); return; } // 락 중엔 스페이스·탭 등으로 페이지가 움직이지 않게
     const wasHeld = held.has(e.code);
     held.add(e.code);
     queue.push({ action: a, down: true, repeat: e.repeat || wasHeld, code: e.code });
   }, { capture: true });
   target.addEventListener('keyup', e => {
-    const a = ACTION[e.code];
-    if (!a) return;
-    if (held.has(e.code)) { held.delete(e.code); queue.push({ action: a, down: false, repeat: false, code: e.code }); }
+    if (isMeta(e.code)) { releaseAll(); return; } // macOS: Cmd를 누르는 동안 다른 키의 keyup이 안 옴
+    if (held.has(e.code)) {
+      held.delete(e.code);
+      queue.push({ action: ACTION[e.code] || '', down: false, repeat: false, code: e.code });
+    }
   }, { capture: true });
-  // 창을 떠나면 눌린 키를 모두 뗀 것으로
-  const releaseAll = () => {
-    for (const c of held) queue.push({ action: ACTION[c], down: false, repeat: false, code: c });
-    held.clear();
-  };
   window.addEventListener('blur', releaseAll);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
 
   document.addEventListener('mousemove', e => {
-    if (document.pointerLockElement !== canvas) return;
-    mdx += e.movementX || 0; mdy += e.movementY || 0;
+    if (!locked()) return;
+    const x = e.movementX || 0, y = e.movementY || 0;
+    if (Math.abs(x) > SPIKE || Math.abs(y) > SPIKE) return;
+    mdx += x; mdy += y;
   });
   document.addEventListener('pointerlockchange', () => {
-    const on = document.pointerLockElement === canvas;
+    const on = locked();
     for (const f of lockFns) f(on);
   });
+  const lockError = err => {
+    const t = performance.now();
+    if (t - lastErr < 250) return; // 이벤트와 Promise 거절이 같이 오면 한 번만
+    lastErr = t;
+    for (const f of errFns) { try { f(err || null); } catch (x) { console.error(x); } }
+  };
+  document.addEventListener('pointerlockerror', () => lockError(null));
   // 오버레이가 캔버스를 덮으므로 #screen(캔버스의 부모)에서 받는다. UI 버튼·입력칸 클릭은 무시.
   const clickHost = opts.clickTarget || (canvas && canvas.parentElement) || canvas;
   clickHost && clickHost.addEventListener('click', e => {
@@ -68,6 +138,8 @@ export function createInput(canvas, opts = {}) {
 
   const api = {
     sens: opts.sens || 1,
+    /** 마우스 상하 반전(설정 invertY). 방향키 시점은 그대로 */
+    invertY: !!opts.invertY,
     KEYMAP,
     // 행동이 지금 눌려 있는가
     down(action) { const cs = KEYMAP[action]; if (!cs) return false; for (const c of cs) if (held.has(c)) return true; return false; },
@@ -75,7 +147,7 @@ export function createInput(canvas, opts = {}) {
     drain() { return queue.splice(0, queue.length); },
     // 마우스 이동량(라디안)을 꺼냄
     takeLook() {
-      const k = LOOK.mouse * api.sens, r = { yaw: -mdx * k, pitch: -mdy * k };
+      const k = LOOK.mouse * api.sens, r = { yaw: -mdx * k, pitch: (api.invertY ? mdy : -mdy) * k };
       mdx = 0; mdy = 0; return r;
     },
     // 방향키 시점(초당 라디안)
@@ -87,13 +159,17 @@ export function createInput(canvas, opts = {}) {
     },
     clear() { releaseAll(); queue.length = 0; mdx = mdy = 0; },
     lock() {
-      if (!canvas || document.pointerLockElement === canvas) return;
-      try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (e) { /* 헤드리스 등 */ }
+      if (!canvas || locked()) return;
+      mdx = mdy = 0;
+      try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(err => lockError(err)); } catch (e) { lockError(e); }
     },
     unlock() { try { if (document.pointerLockElement) document.exitPointerLock(); } catch (e) { /* */ } },
-    isLocked() { return document.pointerLockElement === canvas; },
+    isLocked: locked,
     onLockChange(fn) { lockFns.push(fn); },
+    /** 포인터 락 실패(pointerlockerror, 너무 빨리 다시 잡기 등). fn(err|null) */
+    onLockError(fn) { if (typeof fn === 'function') errFns.push(fn); },
     onCanvasClick(fn) { clickFns.push(fn); },
+    setBindings,
     // 테스트용: 키 사건을 직접 넣기
     inject(code, down = true) {
       const a = ACTION[code]; if (!a) return;

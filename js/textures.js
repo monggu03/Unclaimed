@@ -113,8 +113,8 @@ def('wallTile', 64, 48, { rep: [4, 3] }, (x, W, H) => {
   // 징두리(어두운 타일)
   F(x, 0, 32, W, 14, '#6f6c5f');
   for (let ty = 32; ty < 46; ty += 4) for (let tx = (ty / 4 % 2) * 2; tx < W; tx += 4) F(x, tx, ty, 3, Math.min(3, 46 - ty), sh('#8c8877', 1 + R(-0.05, 0.04)));
-  // 0호선 띠
-  F(x, 0, 29, W, 3, LINE0); F(x, 0, 29, W, 1, '#8c9c64'); F(x, 0, 31, W, 1, LINE0D);
+  // 0호선 띠(벽 띠는 쑥색을 한 톤 눌러 바램: 따뜻한 손전등 아래서 라임색으로 뜨지 않게)
+  F(x, 0, 29, W, 3, '#737f55'); F(x, 0, 29, W, 1, '#7f8a63'); F(x, 0, 31, W, 1, LINE0D);
   // 걸레받이
   F(x, 0, 46, W, 2, '#45423a'); F(x, 0, 46, W, 1, '#55514a');
   // 깨진 타일 하나, 빠진 모서리
@@ -435,6 +435,127 @@ def('phone', 8, 8, { rep: [0.2, 0.2] }, (x, W, H) => { F(x, 0, 0, W, H, '#1d1d1e
 def('ceramic', 8, 8, { rep: [0.3, 0.3] }, (x, W, H) => { F(x, 0, 0, W, H, '#c9c5b8'); speck(x, 0, 0, W, H, '#c9c5b8', 6, 0.06); });
 def('bin', 8, 8, { rep: [0.4, 0.4] }, (x, W, H) => { F(x, 0, 0, W, H, '#4d544b'); for (let i = 0; i < W; i += 2) F(x, i, 0, 1, H, '#3d433c'); });
 def('signal', 4, 4, {}, (x, W, H) => { F(x, 0, 0, W, H, '#120807'); F(x, 1, 1, 2, 2, '#c42a22'); });
+// 음료 자판기(바랜 적갈색 몸통, 불 켜진 진열창): 앞면은 world의 glow 재질로 어둠 속에서도 약하게 빛남
+def('vendFront', 32, 56, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#5e2724'); speck(x, 0, 0, W, H, '#5e2724', 50, 0.1);
+  F(x, 0, 0, W, 1, '#7a3a34'); F(x, 0, 0, 1, H, '#4a1e1c'); F(x, W - 1, 0, 1, H, '#4a1e1c');
+  F(x, 2, 1, W - 4, 10, '#2a1412'); text(x, '음료', 16, 1, 10, '#d9cdb0', { align: 'center', font: 'Galmuri9' });
+  // 진열창: 바랜 캔 세 줄, 줄마다 가격표와 버튼
+  F(x, 2, 12, W - 4, 25, '#9aa6a2'); F(x, 3, 13, W - 6, 23, '#c9d2cc');
+  const cans = ['#8a3e34', '#3e5a74', '#b89650', '#56704a', '#cfc6b2', '#6a4a6a', '#a8603c'];
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 5; c++) {
+    const cx = 4 + c * 5, cy = 14 + r * 7, col = cans[(r * 5 + c * 3) % cans.length];
+    F(x, cx, cy, 4, 5, col); F(x, cx, cy, 4, 1, sh(col, 1.3)); P(x, cx + 1, cy + 2, sh(col, 1.45));
+    F(x, cx, cy + 5, 4, 1, '#7d8580'); P(x, cx + 3, cy + 5, (r + c) % 4 ? '#3c7a46' : '#9a2a22');
+  }
+  for (let i = 0; i < 18; i++) P(x, R(3, W - 3), R(13, 36), 'rgba(235,240,232,0.35)');
+  // 동전·지폐 투입구, 반환 레버, 꺼내는 곳
+  F(x, 2, 38, W - 4, 9, '#3a1a18'); F(x, 21, 40, 2, 4, '#0c0c0c'); F(x, 5, 41, 10, 2, '#0c0c0c'); F(x, 25, 40, 3, 2, '#8a8a84');
+  F(x, 4, 48, W - 8, 6, '#121010'); F(x, 4, 48, W - 8, 1, '#3a2a28');
+  streaks(x, W, 38, 4, 16, '#2a1210');
+});
+def('vendSide', 8, 8, { rep: [0.4, 0.4] }, (x, W, H) => { F(x, 0, 0, W, H, '#4e2220'); speck(x, 0, 0, W, H, '#4e2220', 10, 0.12); });
+// 발광면 둘레 번짐(가산 혼합 판에 씀): 가운데 밝고 바깥으로 계단처럼 풀림
+def('halo', 16, 16, {}, (x, W, H) => {
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+    const d = Math.hypot((i + 0.5 - W / 2) / (W / 2), (j + 0.5 - H / 2) / (H / 2));
+    const v = Math.max(0, 1 - d); const q = Math.round(Math.pow(v, 1.5) * 8) / 8;
+    if (q > 0) F(x, i, j, 1, 1, `rgb(${q * 255 | 0},${q * 255 | 0},${q * 255 | 0})`);
+  }
+});
+
+// ── 역무실 소품 아틀라스(한 재질 = 한 draw call). 칸: [x, y, w, h] (캔버스 픽셀) ──
+export const OFFICE_ATLAS = {
+  board: [0, 0, 64, 40], calendar: [64, 0, 28, 40], poster: [92, 0, 36, 56], routeMap: [0, 40, 64, 32], keyBox: [64, 40, 24, 32],
+  uniform: [0, 72, 32, 48], fan: [32, 72, 24, 24], thermos: [56, 72, 12, 24], mug: [68, 72, 8, 10],
+  alu: [80, 72, 4, 4], darkPlastic: [84, 72, 4, 4], cream: [88, 72, 4, 4], wood: [92, 72, 4, 4], boxGreen: [96, 72, 4, 4], fanGray: [100, 72, 4, 4], hook: [104, 72, 4, 4], coffee: [108, 72, 4, 4], capRed: [112, 72, 4, 4], tray: [116, 72, 4, 4],
+};
+def('officeProps', 128, 128, { alpha: true, text: true }, (x) => {
+  const A = OFFICE_ATLAS;
+  // 단색 칸
+  for (const [k, c] of [['alu', '#9a9d99'], ['darkPlastic', '#2a2b2d'], ['cream', '#c9c2aa'], ['wood', '#4a3828'], ['boxGreen', '#5c6a5a'], ['fanGray', '#7d8a90'], ['hook', '#3a3b3d'], ['coffee', '#2a1a12'], ['capRed', '#7a2a24'], ['tray', '#8a8c88']]) { const [X, Y, W, H] = A[k]; F(x, X, Y, W, H, c); }
+  // 근무 교대표(화이트보드): 지워진 글씨 자국 위에 새로 쓴 '김지우'
+  { const [X, Y, W, H] = A.board;
+    F(x, X, Y, W, H, '#9a9d99'); F(x, X + 1, Y + 1, W - 2, H - 2, '#cdcfc6');
+    for (let i = 0; i < 70; i++) P(x, X + R(2, W - 2), Y + R(2, H - 2), 'rgba(150,154,150,0.35)');
+    blot(x, X + 40, Y + 31, 11, 3, 'rgba(120,130,150,0.35)', 0.55);        // 지운 이름 자국(읽을 수 없음)
+    // 마커는 바랜 파랑·회색(160×90에서 검은 잡음 덩어리로 보이지 않게 대비를 낮춤), 새로 쓴 '김지우'만 조금 진함
+    text(x, '근무 교대표', X + 3, Y + 2, 10, '#4a5f8e', { font: 'Galmuri9' });
+    F(x, X + 2, Y + 13, W - 4, 1, '#8a8e96'); F(x, X + 2, Y + 26, W - 4, 1, '#9a9ea4'); F(x, X + 24, Y + 13, 1, H - 15, '#9a9ea4');
+    text(x, '주간', X + 3, Y + 15, 10, '#55565c', { font: 'Galmuri9' });
+    text(x, '야간', X + 3, Y + 28, 10, '#55565c', { font: 'Galmuri9' });
+    for (const [lx, ly, n] of [[27, 17, 9], [38, 19, 7], [49, 16, 10], [28, 22, 12], [45, 22, 8]]) for (let i = 0; i < n; i++) P(x, X + lx + i, Y + ly + (i % 3 === 1 ? 1 : 0), '#6a7ca6');
+    text(x, '김지우', X + 27, Y + 28, 10, '#2c4f9a', { font: 'Galmuri9' });
+    F(x, X + 4, Y + H - 3, 6, 1, '#a8362c'); F(x, X + 12, Y + H - 3, 5, 1, '#26375f');   // 받침대의 마커
+  }
+  // 2026년 달력(약국 판촉 달력): 바랜 산 그림, 숫자는 점 격자, 일요일은 빨강, 하루에 빨간 동그라미
+  { const [X, Y, W, H] = A.calendar;
+    F(x, X, Y, W, H, '#d9d2bd'); F(x, X, Y, W, 2, '#7a2a24'); P(x, X + 13, Y, '#c8c4b8'); P(x, X + 14, Y, '#c8c4b8');
+    for (let j = 3; j < 16; j++) F(x, X + 1, Y + j, W - 2, 1, mixc('#a9bcc2', '#d3d6c6', (j - 3) / 13));
+    for (let i = 1; i < W - 1; i++) { const h = 4 + Math.round(3 * Math.sin(i * 0.42) + 2 * Math.sin(i * 1.3)); F(x, X + i, Y + 16 - h, 1, h, '#6e8470'); }
+    text(x, '2026', X + W / 2, Y + 16, 10, '#2e2e30', { align: 'center', font: 'Galmuri9' });
+    for (let r = 0; r < 5; r++) for (let c = 0; c < 7; c++) { if (r === 0 && c < 2) continue; F(x, X + 2 + c * 3.5, Y + 27 + r * 2.4, 2, 1, c === 0 ? '#a83a30' : '#55534d'); }
+    ring(x, X + 17, Y + 32, 2, '#b8322a');
+  }
+  // 바랜 1985 안전 포스터: 초록 십자, '안전제일', 빨강이 분홍으로 바램
+  { const [X, Y, W, H] = A.poster;
+    F(x, X, Y, W, H, '#d6cba6'); F(x, X, Y, W, 2, '#5f8462'); F(x, X, Y + H - 2, W, 2, '#5f8462');
+    disc(x, X + 17.5, Y + 13, 9, '#ece6d2'); ring(x, X + 17.5, Y + 13, 9, '#5f8462');
+    F(x, X + 15, Y + 6, 5, 14, '#3f7a4c'); F(x, X + 10, Y + 11, 15, 5, '#3f7a4c');
+    text(x, '안전', X + W / 2, Y + 24, 12, '#2a4a32', { align: 'center' });
+    text(x, '제일', X + W / 2, Y + 36, 12, '#2a4a32', { align: 'center' });
+    text(x, '1985', X + W / 2, Y + 43, 10, '#b86a62', { align: 'center', font: 'Galmuri9', wear: 0.15 });
+    F(x, X, Y, W, H, 'rgba(236,222,180,0.22)');
+    for (let i = 0; i < 5; i++) { const sx = X + RI(0, W - 1), L = RI(8, 30), a = R(0.1, 0.22); for (let j = 0; j < L; j++) if (rnd() > 0.15) P(x, sx, Y + j, sh('#8a7a4a', 1, a * (1 - j / L))); }
+    F(x, X, Y, 4, 2, 'rgba(230,220,170,0.9)'); F(x, X + W - 4, Y, 4, 2, 'rgba(230,220,170,0.9)');
+  }
+  // 0호선 노선도 액자: 쑥색 선, 역 동그라미, 솔고개(현위치)만 빨강
+  { const [X, Y, W, H] = A.routeMap;
+    F(x, X, Y, W, H, '#4a3828'); F(x, X + 2, Y + 2, W - 4, H - 4, '#ddd8c6');
+    text(x, '0호선', X + 4, Y + 3, 10, '#3a3f30', { font: 'Galmuri9' });
+    for (let i = 4; i < W - 4; i += 3) P(x, X + i, Y + 24, '#9c9a92');                       // 계획선(점선)
+    line(x, X + 40, Y + 4, X + 40, Y + H - 4, '#8a96a2');                                      // 다른 노선(옅게)
+    const pts = [[5, 21], [14, 19], [22, 16], [31, 16], [40, 18], [48, 20], [58, 15]];
+    for (let k = 0; k + 1 < pts.length; k++) line(x, X + pts[k][0], Y + pts[k][1], X + pts[k + 1][0], Y + pts[k + 1][1], '#6f7f48', 2);
+    pts.forEach(([px, py], k) => { disc(x, X + px, Y + py, 1.6, k === 3 ? '#b8322a' : '#f1eee2'); if (k !== 3) ring(x, X + px, Y + py, 1.6, '#56633a'); for (let i = 0; i < 4; i++) P(x, X + px - 2 + i, Y + py + 4, '#77746c'); });
+    F(x, X + 2, Y + H - 6, W - 4, 1, '#c8c3b0');
+    F(x, X + 2, Y + 2, W - 4, H - 4, 'rgba(240,230,200,0.12)');
+  }
+  // 열쇠함: 회녹색 철함, '열쇠' 이름표, 작은 유리창 안의 놋쇠 열쇠들
+  { const [X, Y, W, H] = A.keyBox;
+    F(x, X, Y, W, H, '#5c6a5a'); F(x, X, Y, W, 1, '#6e7c6c'); F(x, X, Y + H - 1, W, 1, '#3e4a3e'); F(x, X, Y, 1, H, '#4a564a');
+    F(x, X + 3, Y + 2, W - 6, 10, '#d8d0b8'); text(x, '열쇠', X + W / 2, Y + 2, 10, '#2a2a28', { align: 'center', font: 'Galmuri9' });
+    F(x, X + 3, Y + 14, W - 8, H - 17, '#1e2420');
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) { const kx = X + 5 + c * 4, ky = Y + 16 + r * 5; P(x, kx, ky, '#7a7c78'); if ((r * 4 + c) % 5 !== 2) { F(x, kx, ky + 1, 1, 3, '#a8924a'); P(x, kx + 1, ky + 1, '#c8b060'); } }
+    F(x, X + W - 4, Y + 20, 2, 3, '#1a1a1a'); P(x, X + W - 4, Y + 20, '#8a8a84');
+  }
+  // 걸어 둔 근무복(옷걸이째, 실루엣 밖은 투명): 남색 점퍼, 왼가슴 이름표, 소매가 축 늘어짐
+  { const [X, Y, W, H] = A.uniform, nav = '#2b3140';
+    line(x, X + 16, Y + 0, X + 16, Y + 3, '#7a7c78'); line(x, X + 16, Y + 3, X + 4, Y + 8, '#6a6c68'); line(x, X + 16, Y + 3, X + 27, Y + 8, '#6a6c68');
+    for (let j = 6; j < H; j++) {
+      const t = (j - 6) / (H - 6), half = j < 12 ? 6 + (j - 6) * 1.6 : 12 - t * 1.2;
+      F(x, Math.round(X + 16 - half), Y + j, Math.round(half * 2), 1, sh(nav, 1 + R(-0.05, 0.05)));
+    }
+    for (const s of [-1, 1]) for (let j = 11; j < H - 4; j++) { const sx = X + 16 + s * (12 + (j - 11) * 0.02) - (s < 0 ? 3 : 0); F(x, Math.round(sx), Y + j, 3, 1, sh(nav, 0.82)); }
+    for (let j = 6; j < 18; j++) { const w = Math.max(0, 5 - (j - 6) * 0.5); F(x, Math.round(X + 16 - w), Y + j, Math.round(w * 2), 1, '#1a1e28'); } // 깃 안쪽 그늘
+    F(x, X + 15, Y + 18, 2, H - 20, '#1f2430');                                                                     // 앞섶
+    F(x, X + 19, Y + 20, 5, 2, '#d8d2bc'); F(x, X + 6, Y + 28, 4, 1, '#5f6268'); F(x, X + 22, Y + 28, 4, 1, '#5f6268'); // 이름표, 주머니
+    for (let i = 0; i < 30; i++) P(x, X + R(6, 26), Y + R(10, H), sh(nav, R(0.75, 1.15)));
+  }
+  // 탁상 선풍기 머리(망 + 날개 사이로 비침): 원 밖 투명
+  { const [X, Y, W] = A.fan, c = X + W / 2 - 0.5, cy = Y + W / 2 - 0.5;
+    for (let k = 0; k < 3; k++) { const a0 = k * 2.094 + 0.3; for (let r = 2; r < 9; r++) for (let s = -1; s <= 1; s++) { const a = a0 + s * 0.22 * (1 - r / 12); P(x, c + Math.cos(a) * r, cy + Math.sin(a) * r, '#8fa4b0'); } }
+    ring(x, c, cy, 11, '#8a8e8c'); ring(x, c, cy, 10.5, '#6e7270'); ring(x, c, cy, 7, '#7c807e');
+    for (let k = 0; k < 12; k++) { const a = k / 12 * 6.283; line(x, c + Math.cos(a) * 3, cy + Math.sin(a) * 3, c + Math.cos(a) * 10, cy + Math.sin(a) * 10, '#7c807e'); }
+    disc(x, c, cy, 2.4, '#5c6a72'); P(x, c, cy, '#c9c2aa');
+  }
+  // 보온병(꽃무늬 바랜 주황, 은색 띠), 머그컵(흰 도자기 + 파란 줄)
+  { const [X, Y, W, H] = A.thermos;
+    F(x, X, Y, W, H, '#8a4a34'); F(x, X, Y, W, 4, '#9a9d99'); F(x, X, Y + H - 3, W, 3, '#9a9d99'); F(x, X, Y + 4, W, 1, '#5a5c58');
+    for (let i = 0; i < 9; i++) { const fx0 = X + RI(1, W - 3), fy = Y + RI(6, H - 6); P(x, fx0, fy, '#d8c8a0'); P(x, fx0 + 1, fy, '#c8b088'); P(x, fx0, fy + 1, '#c8b088'); }
+  }
+  { const [X, Y, W, H] = A.mug; F(x, X, Y, W, H, '#c9c5b8'); F(x, X, Y + 3, W, 2, '#3e5a7a'); F(x, X, Y, W, 1, '#e0ddd2'); }
+});
 
 // ─────────────────────────────────────────────
 // 인물용 (props.js)
@@ -444,7 +565,7 @@ export function clothTex(hex, kind = 'plain') {
   if (!DEFS[name]) def(name, 8, 16, {}, (x, W, H) => {
     F(x, 0, 0, W, H, hex); speck(x, 0, 0, W, H, hex, 30, 0.12);
     if (kind === 'vest') { // 오래 빨아 바랜 반사띠: 빛을 받아도 하얗게 튀지 않게 회색, 군데군데 벗겨짐
-      F(x, 0, 5, W, 2, '#5c5f57'); F(x, 0, 11, W, 2, '#5c5f57'); F(x, 0, 5, W, 1, '#666960');
+      F(x, 0, 5, W, 2, '#5a5c55'); F(x, 0, 11, W, 2, '#5a5c55'); F(x, 0, 5, W, 1, '#62645c');
       for (let i = 0; i < 6; i++) P(x, rnd() * W, rnd() < 0.5 ? R(5, 7) : R(11, 13), sh(hex, 0.9));
       for (let i = 0; i < 22; i++) P(x, rnd() * W, rnd() * H, sh('#2a2a20', 1, 0.55));
     }
@@ -498,10 +619,11 @@ export function faceTex(kind) {
 //   foot: u 0.5 = 발등, 0/1 = 밑창 / hand, skirt(코트 자락), hair(긴 머리카락 껍질)
 // 얼굴은 생김새를 그리지 않고 그늘만: 눈두덩·코 밑·입·턱 밑이 조금 어두울 뿐. 귀엽거나 만화 같은 기호 금지.
 const FIG = {
-  senior: { top: '#2a303d', bottom: '#24262b', shoe: '#141414', skin: '#6a5547', hair: '#4a4844', vest: '#555a35', band: '#62655c', collar: '#2a303d' },
-  drunk: { top: '#3a3b41', bottom: '#2b2c32', shoe: '#1d1814', skin: '#8a6d5e', hair: '#181615', shirt: '#7c776a', tie: '#3d2426' },
-  passenger: { top: '#3c3f47', bottom: '#2a2e38', shoe: '#55565a', skin: '#8a7062', hair: '#191716', quilt: true },
-  seated: { top: '#2e3336', bottom: '#25262b', shoe: '#18191b', skin: '#7d6659', hair: '#171514', hood: true },
+  // 조끼는 형광 라임이 아니라 오래 빨아 바랜 올리브 회색, 피부는 손전등(따뜻한 빛)에 주황으로 뜨지 않게 채도를 낮춤
+  senior: { top: '#2a303d', bottom: '#24262b', shoe: '#141414', skin: '#665649', hair: '#4a4844', vest: '#4b4e3d', band: '#5a5c55', collar: '#2a303d' },
+  drunk: { top: '#3a3b41', bottom: '#2b2c32', shoe: '#1d1814', skin: '#826c60', hair: '#181615', shirt: '#7c776a', tie: '#3d2426' },
+  passenger: { top: '#3c3f47', bottom: '#2a2e38', shoe: '#55565a', skin: '#836f64', hair: '#191716', quilt: true },
+  seated: { top: '#2e3336', bottom: '#25262b', shoe: '#18191b', skin: '#78665b', hair: '#171514', hood: true },
   faceless: { top: '#3b342e', bottom: '#1d1b1c', shoe: '#121212', skin: '#cfc6b8', hair: '#0e0d0e', coat: true, egg: true },
 };
 export function figureTex(kind, M) {
@@ -572,7 +694,7 @@ export function figureTex(kind, M) {
       for (let i = 0; i < 24; i++) { const [cx, cy, cw, ch] = A.torso; P(x, cx + rnd() * cw, cy + 3 + rnd() * (ch - 6), sh('#2a2a20', 1, 0.5)); }
     }
     if (S.shirt) { // 풀어헤친 양복: 앞에 탁한 셔츠 V, 느슨한 넥타이
-      rowV('torso', 0.36, 1, (u, v) => { const w = 0.035 + 0.12 * Math.pow((v - 0.36) / 0.64, 1.4); return Math.abs(u - 0.5) < w ? sh(S.shirt, (Math.abs(u - 0.5) > w - 0.03 ? 0.78 : 0.92) + R(-0.08, 0.04)) : null; });
+      rowV('torso', 0.36, 1, (u, v) => { const w = 0.035 + 0.12 * Math.pow((v - 0.36) / 0.64, 1.4); return Math.abs(u - 0.5) < w ? sh(S.shirt, Math.abs(u - 0.5) > w - 0.03 ? 0.78 : 0.92) : null; }); // 잡음 없이 매끈하게(얼룩이 토사물처럼 읽히지 않게)
       rowV('torso', 0.4, 0.97, (u, v) => Math.abs(u - 0.508 - 0.03 * (1 - v)) < 0.022 ? sh(S.tie, 1 + R(-0.12, 0.1)) : null);
       rowV('torso', 0.86, 1, (u, v) => Math.abs(u - 0.5) < 0.09 ? sh(S.shirt, 0.85) : null);
       rowV('hip', 0.55, 1, sh(S.top, 0.95)); // 재킷 자락이 엉덩이를 덮음
