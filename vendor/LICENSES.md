@@ -7,3 +7,7 @@
   - 근거: 저장소 LICENSE.md C절 "The assets ... base mesh and proxies, Targets and modifiers ... have been released under CC0 1.0 Universal", 각 파일 머리말 "This asset was explicitly released as CC0 in september 2020", mhskel/mhw의 "license": "CC0"
   - 가공본: vendor/makehuman/figures.glb (체형 4개, 뼈 21개로 줄이고 옷 모양·간략화·UV를 입힘). 만드는 도구: vendor/makehuman/tools/ (이 프로젝트 코드)
 - meshoptimizer — MIT — https://github.com/zeux/meshoptimizer (figures.glb를 만들 때 간략화에만 씀. 저장소·게임에는 들어 있지 않음, npm i meshoptimizer)
+- Song Myung — SIL Open Font License 1.1 — https://github.com/google/fonts/tree/main/ofl/songmyung (vendor/fonts/SongMyung-sub.woff2, OFL-songmyung.txt). 쓰는 글자만 남긴 서브셋
+- Noto Sans KR — SIL Open Font License 1.1 — https://github.com/google/fonts/tree/main/ofl/notosanskr (vendor/fonts/NotoSansKR-sub.woff2, OFL-notosanskr.txt). 쓰는 글자만 남긴 서브셋
+- Nanum Pen Script — SIL Open Font License 1.1 — https://github.com/google/fonts/tree/main/ofl/nanumpenscript. 예약 이름 때문에 서브셋 판은 "Solgogae Pen"으로 이름을 바꿈 (vendor/fonts/SolgogaePen.woff2, OFL-nanumpenscript.txt)
+- Nanum Gothic Coding — SIL Open Font License 1.1 — https://github.com/google/fonts/tree/main/ofl/nanumgothiccoding. 예약 이름 때문에 서브셋 판은 "Solgogae Type"으로 이름을 바꿈 (vendor/fonts/SolgogaeType.woff2, OFL-nanumgothiccoding.txt)

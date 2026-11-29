@@ -4,6 +4,11 @@
 
 @font-face { font-family: "Galmuri11"; src: url(../vendor/fonts/Galmuri11.woff2) format("woff2"); font-display: swap; }
 @font-face { font-family: "Galmuri9"; src: url(../vendor/fonts/Galmuri9.woff2) format("woff2"); font-display: swap; }
+/* 한글 글꼴은 전부 vendor/fonts에 넣어 둔다(오프라인·스팀 빌드에서도 같은 글씨). tools/subset_fonts.py로 만든 서브셋 */
+@font-face { font-family: "Song Myung"; src: url(../vendor/fonts/SongMyung-sub.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "Noto Sans KR"; src: url(../vendor/fonts/NotoSansKR-sub.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Solgogae Pen"; src: url(../vendor/fonts/SolgogaePen.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "Solgogae Type"; src: url(../vendor/fonts/SolgogaeType.woff2) format("woff2"); font-display: swap; }
 
 :root {
   color-scheme: dark;
@@ -11,8 +16,8 @@
   --red: #b3261e; --pen: #c0261c; --olive: #7a8a52; --focus: #e8b54a;
   --f-title: "Song Myung", "Noto Serif KR", "Noto Serif CJK KR", serif;
   --f-body: "Noto Sans KR", "Noto Sans CJK KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
-  --f-type: "Nanum Gothic Coding", "D2Coding", "Noto Sans Mono CJK KR", ui-monospace, monospace;
-  --f-pen: "Nanum Pen Script", "Nanum Pen", cursive;
+  --f-type: "Solgogae Type", "Nanum Gothic Coding", "D2Coding", "Noto Sans Mono CJK KR", ui-monospace, monospace;
+  --f-pen: "Solgogae Pen", "Nanum Pen Script", cursive;
   --f-num: "Galmuri11", ui-monospace, monospace;
   --f-num9: "Galmuri9", "Galmuri11", ui-monospace, monospace;
   --pad: clamp(12px, 2.2vw, 32px);
