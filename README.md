@@ -15,6 +15,7 @@
 
 1장 앞부분(00:30~02:40)을 브라우저에서 해볼 수 있는 수직 슬라이스. 처음 하는 사람 기준 10~15분.
 
+- 대사는 자막으로만 나온다(전화·무전은 잡음, 사람은 숨소리 정도). 목소리 녹음은 나중에
 - 오프닝 구청 전화 → 선임에게 수칙지 받기 → CCTV에 찍힌 사람 확인(비추면 정해진다) → 개찰구 승객 얼굴 확인 → 무전 속 선임 목소리 → 02:30 노크 → 수칙지의 여덟째 줄
 - 수칙을 어기면 '손님'이 승강장 끝 → 개찰구 안 → 역무실 유리창 밖으로 한 칸씩. 세 번이면 끝
 
@@ -44,7 +45,7 @@ python3 -m http.server 8100
 
 ## 핵심 장치
 
-- **손전등 원 = 해상도 경계.** 어둠은 160×90, 손전등 원 안만 480×270으로 그려 합성한다. 원 경계는 일부러 계단처럼 남긴다.
+- **손전등이 닿는 곳만 또렷하게.** 어둠은 160×90, 손전등 빛 안쪽은 480×270으로 그려 합성한다. 테두리 없이, 빛이 약해지는 만큼 화질도 서서히 내려간다.
 - **비추면 정해진다.** 어둠 속 흐릿한 덩어리는 손전등을 비추는 순간 정체가 정해진다. 수칙을 많이 어길수록 나쁜 쪽으로.
 - **다가오는 손님.** 추격도 숨기도 없다. 수칙을 어길 때마다 손님이 한 칸씩 가까워지고, 움직이는 순간은 절대 보이지 않는다.
 
@@ -79,6 +80,7 @@ python3 tests/shot.py http://localhost:8100/index.html out.png 1500             
 
 - [three.js](https://github.com/mrdoob/three.js) r187 — MIT
 - [갈무리 Galmuri](https://github.com/quiple/galmuri) — SIL OFL 1.1
+- [MakeHuman](https://github.com/makehumancommunity/makehuman) 기본 메시·체형 타깃·골격 — CC0 1.0 (인물 모델 `vendor/makehuman/figures.glb`의 바탕)
 - Google Fonts: Song Myung, Noto Sans KR, Nanum Gothic Coding, Nanum Pen Script — SIL OFL 1.1
 
 자세한 내용은 `vendor/LICENSES.md`. 이 프로젝트 자체의 라이선스는 아직 정하지 않았다.

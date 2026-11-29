@@ -491,6 +491,106 @@ export function faceTex(kind) {
   });
   return tex(name);
 }
+// ── MakeHuman 인물(props.js figures.glb)용 64×64 아틀라스 ──
+// 칸(캔버스 픽셀 x,y,w,h)과 칸 안 좌표: u 0..1 = 몸을 한 바퀴(0.5 = 앞 가운데, 0/1 = 등 이음매), v 0..1 = 칸 아래→위.
+//   torso: v 0 허리띠 → 1 어깨·깃 / hip: v 0 가랑이 → 1 허리띠 / arm: v 1 어깨 → 0 손목 / leg: v 1 가랑이 → 0 발목
+//   head: v 0 깃(목 밑) → 1 정수리, 머리카락 경계는 meta.head.hairDrop(방위각별 정수리에서 내려온 거리)로 기하와 같게 계산
+//   foot: u 0.5 = 발등, 0/1 = 밑창 / hand, skirt(코트 자락), hair(긴 머리카락 껍질)
+// 얼굴은 생김새를 그리지 않고 그늘만: 눈두덩·코 밑·입·턱 밑이 조금 어두울 뿐. 귀엽거나 만화 같은 기호 금지.
+const FIG = {
+  senior: { top: '#2a303d', bottom: '#24262b', shoe: '#141414', skin: '#6a5547', hair: '#4a4844', vest: '#555a35', band: '#62655c', collar: '#2a303d' },
+  drunk: { top: '#3a3b41', bottom: '#2b2c32', shoe: '#1d1814', skin: '#8a6d5e', hair: '#181615', shirt: '#7c776a', tie: '#3d2426' },
+  passenger: { top: '#3c3f47', bottom: '#2a2e38', shoe: '#55565a', skin: '#8a7062', hair: '#191716', quilt: true },
+  seated: { top: '#2e3336', bottom: '#25262b', shoe: '#18191b', skin: '#7d6659', hair: '#171514', hood: true },
+  faceless: { top: '#3b342e', bottom: '#1d1b1c', shoe: '#121212', skin: '#cfc6b8', hair: '#0e0d0e', coat: true, egg: true },
+};
+export function figureTex(kind, M) {
+  const name = 'fig:' + kind;
+  if (!DEFS[name]) def(name, M.atlasSize[0], M.atlasSize[1], {}, (x, W, H) => {
+    const S = FIG[kind] || FIG.passenger, A = M.atlas;
+    F(x, 0, 0, W, H, S.top);
+    // 칸 안 좌표 → 캔버스 픽셀
+    const cell = (k, u, v) => { const [cx, cy, cw, ch] = A[k]; return [cx + 0.5 + u * (cw - 1), cy + 0.5 + (1 - v) * (ch - 1)]; };
+    const fillCell = (k, hex, n = 0.5, k2 = 0.1) => { const [cx, cy, cw, ch] = A[k]; F(x, cx, cy, cw, ch, hex); speck(x, cx, cy, cw, ch, hex, cw * ch * n, k2); };
+    const rowV = (k, v0, v1, c, u0 = 0, u1 = 1) => { const [cx, cy, cw, ch] = A[k]; for (let j = 0; j < ch; j++) { const v = 1 - (j + 0.5) / ch; if (v < v0 || v > v1) continue; for (let i = 0; i < cw; i++) { const u = (i + 0.5) / cw; if (u < u0 || u > u1) continue; const col = typeof c === 'function' ? c(u, v) : c; if (col) P(x, cx + i, cy + j, col); } } };
+    const folds = (k, hex, n, dark = 0.8) => { const [cx, cy, cw, ch] = A[k]; for (let i = 0; i < n; i++) { const X = cx + RI(0, cw - 1), Y = cy + RI(0, ch - 3), L = RI(2, Math.max(3, ch / 3)); for (let j = 0; j < L && Y + j < cy + ch; j++) P(x, X + (rnd() < 0.2 ? 1 : 0), Y + j, sh(hex, dark + R(-0.04, 0.04))); } };
+    // 몸통·팔(상의), 엉덩이·다리(하의)
+    fillCell('torso', S.top); folds('torso', S.top, 10);
+    rowV('torso', 0, 0.12, sh(S.top, 0.82));                    // 허리 아래 그늘
+    fillCell('arm', S.top); folds('arm', S.top, 6);
+    rowV('arm', 0, 0.06, sh(S.top, 0.72));                       // 소매 끝
+    rowV('arm', 0.92, 1, sh(S.top, 0.9));
+    fillCell('hip', S.bottom, 0.6); rowV('hip', 0.8, 1, sh(S.bottom, 0.7)); // 허리띠
+    fillCell('leg', S.bottom); folds('leg', S.bottom, 8, 0.78);
+    rowV('leg', 0.42, 0.5, (u, v) => rnd() < 0.5 ? sh(S.bottom, 0.82) : S.bottom); // 무릎 주름
+    rowV('leg', 0, 0.05, sh(S.bottom, 0.7));                     // 바짓단
+    fillCell('foot', S.shoe, 0.3); rowV('foot', 0, 1, sh(S.shoe, 0.55), 0, 0.14); rowV('foot', 0, 1, sh(S.shoe, 0.55), 0.86, 1);
+    fillCell('hand', S.skin, 0.4, 0.06); rowV('hand', 0, 0.4, sh(S.skin, 0.9));
+    fillCell('hair', S.hair, 0.4, 0.15); { const [cx, cy, cw, ch] = A.hair; for (let i = cx; i < cx + cw; i += 2) F(x, i, cy, 1, ch, sh(S.hair, 0.6)); }
+    fillCell('skirt', S.top); folds('skirt', S.top, 10, 0.75); rowV('skirt', 0, 0.06, sh(S.top, 0.7));
+    // 머리: 피부 + 머리카락(기하와 같은 경계) + 얼굴 그늘
+    const hd = M.head, hc = A.head;
+    fillCell('head', S.skin, S.egg ? 0.08 : 0.35, 0.05);
+    const drop = hd.hairDrop, degs = [0, 50, 78, 118, 180];
+    const hairY = az => { const a = Math.abs(az) * 180 / Math.PI; for (let k = 1; k < degs.length; k++) if (a <= degs[k]) { const t = (a - degs[k - 1]) / (degs[k] - degs[k - 1]); return hd.crown - (drop[k - 1] + (drop[k] - drop[k - 1]) * t); } return hd.crown - drop[drop.length - 1]; };
+    for (let j = 0; j < hc[3]; j++) for (let i = 0; i < hc[2]; i++) {
+      const u = i / (hc[2] - 1), v = 1 - j / (hc[3] - 1), az = (u - 0.5) * Math.PI * 2, y = hd.collar + v * (hd.crown - hd.collar);
+      if (y > hairY(az)) P(x, hc[0] + i, hc[1] + j, sh(S.hair, 1 + R(-0.12, 0.12)));
+      else if (y > hairY(az) - 0.012 && rnd() < 0.45) P(x, hc[0] + i, hc[1] + j, sh(S.hair, 1.25)); // 머리카락 경계는 성기게
+    }
+    const vAt = yy => (yy - hd.collar) / (hd.crown - hd.collar);
+    const eyes = M.eyes || [];
+    if (!S.egg && eyes.length) {
+      const ey = eyes[0].v, eu = eyes.map(e => e.u);
+      const at = (u, yy) => cell('head', u, vAt(yy));
+      for (const u of eu) { const [px, py] = cell('head', u, ey); P(x, px, py, sh(S.skin, 0.62)); P(x, px + (u < 0.5 ? -1 : 1), py, sh(S.skin, 0.78)); P(x, px, py - 1, sh(S.skin, 0.84)); }
+      const mid = (eu[0] + eu[1]) / 2, eyeY = hd.collar + ey * (hd.crown - hd.collar);
+      { const [px, py] = at(mid, eyeY - 0.038); P(x, px, py, sh(S.skin, 0.78)); }                 // 코 밑
+      { const [px, py] = at(mid, eyeY - 0.06); F(x, px - 1, py, 2, 1, sh(S.skin, 0.7)); }        // 입
+      { const [px, py] = at(mid, eyeY - 0.088); F(x, px - 2, py, 4, 1, sh(S.skin, 0.82)); }      // 턱 밑
+      { const [px, py] = at(mid, eyeY + 0.018); F(x, px - 3, py, 7, 1, sh(S.hair, 1.1, 0.7)); }   // 눈썹 그늘
+      if (kind === 'senior') { // 근무모 챙 그늘: 이마~눈 아래까지 어둡고 아래로 풀림
+        const [, p0] = at(mid, eyeY + 0.05), [, p1] = at(mid, eyeY - 0.014), [, p2] = at(mid, eyeY - 0.03);
+        for (let py = Math.round(p0); py <= Math.round(p2); py++) for (let i = -6; i <= 6; i++) {
+          const [px] = at(mid + i / (hc[2] - 1), eyeY); const k = py <= p1 ? 0.34 : 0.55 + (py - p1) * 0.1;
+          if (Math.abs(i) < 6 || rnd() < 0.5) P(x, px, py, sh(S.skin, Math.min(1, k + R(-0.04, 0.04))));
+        }
+        for (let i = 0; i < 12; i++) { const [px, py] = at(mid + R(-0.12, 0.12), eyeY - R(0.04, 0.09)); P(x, px, py, sh(S.skin, R(0.65, 0.8))); } // 거뭇한 턱
+      }
+      if (kind === 'drunk') { for (let i = 0; i < 6; i++) { const [px, py] = at(mid + R(-0.1, 0.1), eyeY - R(0.0, 0.03)); P(x, px, py, sh('#9a5a50', 1, 0.35)); } } // 술기운
+    }
+    if (S.egg) { // 달걀귀신: 매끈한 얼굴, 아주 옅은 그늘만
+      const [px, py] = cell('head', 0.5, 0.42); F(x, px - 3, py, 6, 2, sh(S.skin, 0.96));
+    }
+    // 종류별 옷
+    if (S.collar) rowV('head', 0, 0.06, S.collar);
+    if (S.vest) { // 오래 입어 바랜 조끼(앞은 지퍼선), 회색 반사띠 두 줄, 군데군데 벗겨짐
+      rowV('torso', 0.04, 1, (u, v) => (v > 0.8 && Math.abs(u - 0.5) < 0.03 + (v - 0.8) * 0.5) ? null : sh(S.vest, 1 + R(-0.08, 0.08))); // 앞은 V자 목선(근무복이 보임)
+      for (const b of [0.3, 0.56]) rowV('torso', b, b + 0.07, (u, v) => rnd() < 0.12 ? S.vest : sh(S.band, 1 + R(-0.06, 0.06)));
+      rowV('torso', 0.04, 0.8, sh(S.vest, 0.55), 0.485, 0.515);
+      rowV('torso', 0.04, 0.08, sh(S.vest, 0.7));
+      for (let i = 0; i < 24; i++) { const [cx, cy, cw, ch] = A.torso; P(x, cx + rnd() * cw, cy + 3 + rnd() * (ch - 6), sh('#2a2a20', 1, 0.5)); }
+    }
+    if (S.shirt) { // 풀어헤친 양복: 앞에 탁한 셔츠 V, 느슨한 넥타이
+      rowV('torso', 0.36, 1, (u, v) => { const w = 0.035 + 0.12 * Math.pow((v - 0.36) / 0.64, 1.4); return Math.abs(u - 0.5) < w ? sh(S.shirt, (Math.abs(u - 0.5) > w - 0.03 ? 0.78 : 0.92) + R(-0.08, 0.04)) : null; });
+      rowV('torso', 0.4, 0.97, (u, v) => Math.abs(u - 0.508 - 0.03 * (1 - v)) < 0.022 ? sh(S.tie, 1 + R(-0.12, 0.1)) : null);
+      rowV('torso', 0.86, 1, (u, v) => Math.abs(u - 0.5) < 0.09 ? sh(S.shirt, 0.85) : null);
+      rowV('hip', 0.55, 1, sh(S.top, 0.95)); // 재킷 자락이 엉덩이를 덮음
+      rowV('leg', 0, 1, sh(S.bottom, 0.86), 0.49, 0.51); // 바지 주름선
+    }
+    if (S.quilt) { for (const k of ['torso', 'arm']) { const [cx, cy, cw, ch] = A[k]; for (let j = cy + 2; j < cy + ch; j += 4) F(x, cx, j, cw, 1, sh(S.top, 0.8)); } rowV('torso', 0, 0.95, sh(S.top, 0.6), 0.49, 0.51); rowV('leg', 0, 1, (u, v) => rnd() < 0.3 ? sh(S.bottom, 1.15) : null, 0.42, 0.58); }
+    if (S.hood) { rowV('torso', 0.82, 1, (u, v) => (u < 0.3 || u > 0.7) ? sh(S.top, 0.85) : null); { const [px, py] = cell('torso', 0.5, 0.22); F(x, px - 4, py - 2, 8, 4, sh(S.top, 0.86)); } rowV('head', 0, 0.12, (u, v) => (u < 0.25 || u > 0.75) ? sh(S.top, 0.85) : null); }
+    if (S.coat) { // 무릎 아래까지 오는 긴 코트: 앞섶 선, 단추, 허리끈
+      for (const k of ['torso', 'skirt']) rowV(k, 0, 1, sh(S.top, 0.62), 0.495, 0.525);
+      for (let v = 0.25; v < 0.9; v += 0.2) { const [px, py] = cell('torso', 0.53, v); P(x, px, py, sh(S.top, 0.45)); }
+      rowV('torso', 0.02, 0.1, sh(S.top, 0.75)); rowV('hip', 0, 1, S.top); rowV('hip', 0.8, 0.95, sh(S.top, 0.75));
+      rowV('leg', 0.55, 1, S.top); rowV('torso', 0.9, 1, sh(S.top, 1.1));
+    }
+  });
+  const t = tex(name);
+  return t;
+}
+
 // 흐릿한 테두리용 디더 알파(블롭·그림자 껍질)
 def('fuzz', 16, 16, { rep: [0.25, 0.25], alpha: true }, (x, W, H) => { for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (((i + j) % 2 === 0 && rnd() < 0.8) || rnd() < 0.12) P(x, i, j, '#000000'); });
 def('blob', 16, 16, { rep: [0.5, 0.5] }, (x, W, H) => { F(x, 0, 0, W, H, '#131315'); speck(x, 0, 0, W, H, '#1c1c20', 60, 0.3); });

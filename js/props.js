@@ -1,9 +1,11 @@
 // 인수인계 / Unclaimed — 인물과 '정해지는' 물건 (World 담당)
 // makeFigure(kind, opts?) → THREE.Group. 발이 y=0, 앞이 -z. userData.kind = kind, userData.headY = 판정점 높이.
-// 뼈대 없음: 관절 '점'을 자세별로 정하고 그 사이를 저폴리 원기둥으로 잇는다. 사람 300~800폴리곤.
+// 사람(senior·drunk·faceless·passenger·seated·guest)은 MakeHuman(CC0) 기본 메시를 줄인 스킨 메시(vendor/makehuman/figures.glb)에
+//   뼈 회전으로 '정지 자세'를 잡아 쓴다. 게임 시작 전에 await loadFigureAssets() (main.js, tests). 못 불러오면 아래 절차적 모델(뼈대 없음,
+//   관절 점 사이를 저폴리 원기둥으로 이음)로 대체. shadow·blob·extinguisher는 절차적 모델 그대로.
 // 괴물 원칙: 사람과 거의 같지만 비율이 틀림, 얼굴은 끝까지 흐림, 만화 기호 없음.
 import * as THREE from 'three';
-import { clothTex, faceTex, tex } from './textures.js';
+import { clothTex, faceTex, tex, figureTex } from './textures.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0);
@@ -378,12 +380,274 @@ function extinguisher() {
   return g;
 }
 
+// ─────────────────────────────────────────────
+// MakeHuman 기반 사람 (vendor/makehuman/figures.glb: 만드는 법은 vendor/makehuman/tools/build_figs.py 머리말)
+// 체형 4개(man·senior·woman·guest), 뼈 21개. 뼈의 쉼 자세는 회전 없음(축이 몸 축과 같음):
+//   x 회전 + = 팔다리가 앞(-z)으로 / 몸통·고개가 뒤로 젖혀짐(숙임은 -), z 회전 + = 몸의 왼쪽(-x)으로 기울어짐.
+//   '.L' = 인물의 왼쪽(-x). 팔을 벌리면 L은 z -, R은 z +.
+const RIG_PARENT = { hips: null, spine: 'hips', chest: 'spine', neck: 'chest', head: 'neck' };
+for (const s of ['L', 'R']) Object.assign(RIG_PARENT, { ['shoulder.' + s]: 'chest', ['upperarm.' + s]: 'shoulder.' + s, ['forearm.' + s]: 'upperarm.' + s, ['hand.' + s]: 'forearm.' + s, ['fingers.' + s]: 'hand.' + s, ['thigh.' + s]: 'hips', ['shin.' + s]: 'thigh.' + s, ['foot.' + s]: 'shin.' + s });
+const KIND_VARIANT = { senior: 'senior', drunk: 'man', passenger: 'man', seated: 'man', faceless: 'woman', guest: 'guest' };
+let ASSETS = null, loading = null;
+export const figureAssets = () => ASSETS;
+// 게임 시작 전에 한 번 await. 실패해도 throw하지 않음(false → 절차적 모델).
+export function loadFigureAssets(url) {
+  if (ASSETS) return Promise.resolve(true);
+  if (loading) return loading;
+  loading = (async () => {
+    try {
+      const { GLTFLoader } = await import('../vendor/jsm/loaders/GLTFLoader.js');
+      const gltf = await new GLTFLoader().loadAsync(url || new URL('../vendor/makehuman/figures.glb', import.meta.url).href);
+      const out = {};
+      gltf.scene.traverse(o => { if (o.isSkinnedMesh && o.userData && o.userData.bones) out[o.name] = prepVariant(o); });
+      for (const k of new Set(Object.values(KIND_VARIANT))) if (!out[k]) throw new Error('figures.glb에 체형 ' + k + ' 없음');
+      ASSETS = out;
+      return true;
+    } catch (e) {
+      console.warn('[props] 인물 모델(figures.glb)을 못 불러와 절차적 모델로 대체:', (e && e.message) || e);
+      loading = null;
+      return false;
+    }
+  })();
+  return loading;
+}
+function prepVariant(o) {
+  const meta = o.userData, geo = o.geometry, P = meta.pivots, hd = meta.head;
+  const inverses = meta.bones.map(n => new THREE.Matrix4().makeTranslation(-P[n][0], -P[n][1], -P[n][2]));
+  const uvOf = p => ({ u: 0.5 + Math.atan2(p[0], -(p[2] - hd.zc)) / (Math.PI * 2), v: (p[1] - hd.collar) / (hd.crown - hd.collar) });
+  meta.eyes = [uvOf(meta.eyeL), uvOf(meta.eyeR)];
+  const v3 = a => new THREE.Vector3(a[0], a[1], a[2]);
+  // 쉼 자세에서 뼈 방향(팔 IK용)과 머리 판정점(두 눈 높이, 머리 가운데 깊이)의 머리뼈 기준 위치
+  const dir = {};
+  for (const s of ['L', 'R']) {
+    dir['upperarm.' + s] = v3(P['forearm.' + s]).sub(v3(P['upperarm.' + s]));
+    dir['forearm.' + s] = v3(P['hand.' + s]).sub(v3(P['forearm.' + s]));
+    dir['hand.' + s] = v3(s === 'L' ? meta.tipL : meta.tipR).sub(v3(P['hand.' + s]));
+  }
+  const eyeMid = v3(meta.eyeL).add(v3(meta.eyeR)).multiplyScalar(0.5);
+  const headC = new THREE.Vector3(0, eyeMid.y, hd.zc).sub(v3(P.head));
+  const forehead = new THREE.Vector3(0, eyeMid.y + 0.04, hd.front + 0.02).sub(v3(P.head));
+  return { geo, meta, inverses, dir, headC, eyeMid, forehead };
+}
+
+const _e = new THREE.Euler(), _qa = new THREE.Quaternion();
+function makeRig(V, mat) {
+  const bones = {}, list = [];
+  for (const n of V.meta.bones) {
+    const b = new THREE.Bone(); b.name = n;
+    const p = V.meta.pivots[n], par = RIG_PARENT[n], q = par ? V.meta.pivots[par] : [0, 0, 0];
+    b.position.set(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+    b.userData.rest = b.position.clone();
+    if (par) bones[par].add(b);
+    bones[n] = b; list.push(b);
+  }
+  const mesh = new THREE.SkinnedMesh(V.geo, mat);
+  mesh.name = 'body';
+  mesh.add(bones.hips);
+  mesh.bind(new THREE.Skeleton(list, V.inverses.map(m => m.clone())), new THREE.Matrix4());
+  return { mesh, bones, V, M: V.meta };
+}
+function resetRig(R) { for (const n in R.bones) { const b = R.bones[n]; b.quaternion.identity(); b.position.copy(b.userData.rest); b.scale.set(1, 1, 1); } }
+function rot(R, n, x = 0, y = 0, z = 0) { R.bones[n].quaternion.setFromEuler(_e.set(x, y, z, 'XYZ')); }
+// 몸(메시) 기준 회전·위치
+function mq(b) { return b.parent && b.parent.isBone ? mq(b.parent).multiply(b.quaternion) : b.quaternion.clone(); }
+function mp(b) { if (!(b.parent && b.parent.isBone)) return b.position.clone(); return b.position.clone().multiply(b.parent.scale).applyQuaternion(mq(b.parent)).add(mp(b.parent)); }
+// 뼈를 몸 기준 방향 target으로 (쉼 방향 rest에서 최소 회전)
+// (부모가 이미 돌려 놓은 방향에서 최소 회전: 손바닥 방향 같은 비틀림이 부모를 따라감)
+function aim(R, n, rest, target) {
+  const b = R.bones[n], pq = b.parent && b.parent.isBone ? mq(b.parent) : new THREE.Quaternion();
+  const cur = rest.clone().applyQuaternion(pq).normalize();
+  _qa.setFromUnitVectors(cur, target.clone().normalize());
+  b.quaternion.copy(pq.clone().invert().multiply(_qa).multiply(pq));
+}
+// 두 마디 IK: 손목을 target(몸 기준)으로, 팔꿈치는 pole 쪽, 손끝은 handDir로
+function armIK(R, s, target, pole, handDir) {
+  const D = R.V.dir, up = 'upperarm.' + s, fo = 'forearm.' + s;
+  const S = mp(R.bones[up]);
+  const a = D[up].length() * R.bones[up].scale.y, b = D[fo].length();
+  const d = target.clone().sub(S); const L = Math.min(a + b - 1e-3, Math.max(Math.abs(a - b) + 1e-3, d.length()));
+  const dir = d.normalize();
+  const ca = (a * a + L * L - b * b) / (2 * a * L), sa = Math.sqrt(Math.max(0, 1 - ca * ca));
+  const pp = pole.clone().sub(dir.clone().multiplyScalar(pole.dot(dir))).normalize();
+  const E = S.clone().addScaledVector(dir, a * ca).addScaledVector(pp, a * sa);
+  aim(R, up, D[up], E.clone().sub(S));
+  aim(R, fo, D[fo], S.clone().addScaledVector(dir, L).sub(E));
+  if (handDir) aim(R, 'hand.' + s, D['hand.' + s], handDir);
+}
+const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+// 스킨이 적용된 정점으로 상자(몸 기준). 자세를 바꾼 뒤 바닥·유리에 맞출 때
+function skinnedBox(R) {
+  const m = R.mesh; m.updateMatrixWorld(true);
+  const pos = m.geometry.attributes.position, box = new THREE.Box3(), w = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) { m.getVertexPosition(i, w); box.expandByPoint(w); }
+  return box;
+}
+
+// ── 자세 ── (R → 뼈 회전. 몸 기준 미터 단위)
+const POSES = {
+  // 선임: 지친 어깨, 고개를 숙여 근무모 챙 그늘이 눈을 덮음
+  senior(R) {
+    rot(R, 'spine', -0.04); rot(R, 'chest', -0.12); rot(R, 'neck', -0.1); rot(R, 'head', -0.34, 0, 0.04);
+    rot(R, 'shoulder.L', 0, 0, 0.03); rot(R, 'shoulder.R', 0, 0, -0.03);
+    rot(R, 'upperarm.L', 0.08, 0, -0.02); rot(R, 'forearm.L', 0.26); rot(R, 'upperarm.R', 0.04, 0, 0.02); rot(R, 'forearm.R', 0.14);
+    rot(R, 'thigh.L', 0.02, 0, -0.02); rot(R, 'thigh.R', -0.02, 0, 0.02);
+  },
+  // 취객: 한쪽으로 쏠린 몸, 풀린 무릎, 갸웃 숙인 고개, 한 팔은 축 늘어짐
+  drunk(R) {
+    rot(R, 'hips', 0, 0.12, 0.05);
+    rot(R, 'spine', -0.1, 0, -0.06); rot(R, 'chest', -0.12, -0.06, -0.05); rot(R, 'neck', -0.14, 0, 0.04); rot(R, 'head', -0.28, 0.12, 0.2);
+    rot(R, 'shoulder.L', 0, 0, 0.05);
+    rot(R, 'upperarm.L', 0.12, 0, -0.04); rot(R, 'forearm.L', 0.08);
+    rot(R, 'upperarm.R', 0.18, 0, 0.16); rot(R, 'forearm.R', 0.55, 0, 0);
+    rot(R, 'thigh.L', 0.14, 0, -0.07); rot(R, 'shin.L', -0.24); rot(R, 'foot.L', 0.1);
+    rot(R, 'thigh.R', -0.04, 0, 0.03); rot(R, 'shin.R', -0.06);
+  },
+  // 달걀귀신 승객: 흐트러짐 없이 똑바로. 사람보다 조금 더 가만히
+  faceless(R) {
+    rot(R, 'neck', -0.03); rot(R, 'head', 0.03);
+    rot(R, 'upperarm.L', 0.02, 0, 0.03); rot(R, 'forearm.L', 0.04); rot(R, 'upperarm.R', 0.02, 0, -0.03); rot(R, 'forearm.R', 0.04);
+  },
+  passenger(R) {
+    rot(R, 'hips', 0, -0.06, -0.03); rot(R, 'spine', -0.03, 0, 0.03); rot(R, 'neck', -0.1); rot(R, 'head', -0.22, -0.1, 0);
+    rot(R, 'upperarm.L', 0.05, 0, -0.02); rot(R, 'forearm.L', 0.2); rot(R, 'upperarm.R', 0.1, 0, 0.05); rot(R, 'forearm.R', 0.35);
+    rot(R, 'thigh.R', 0.08, 0, 0.03); rot(R, 'shin.R', -0.14); rot(R, 'foot.R', 0.06);
+  },
+  // 벤치에 앉음: 원점 = 좌판 앞 가장자리(엉덩이는 +z 0.3 뒤), 등이 굽고 고개를 깊이 떨굼, 손은 허벅지 위
+  seated(R) {
+    const P = R.M.pivots;
+    R.bones.hips.position.set(0, 0.56, 0.3);
+    rot(R, 'hips', 0.16);
+    rot(R, 'spine', -0.3); rot(R, 'chest', -0.18); rot(R, 'neck', -0.2); rot(R, 'head', -0.55, 0, 0.06);
+    rot(R, 'thigh.L', 1.4, 0, -0.07); rot(R, 'shin.L', -1.48); rot(R, 'foot.L', -0.06);
+    rot(R, 'thigh.R', 1.38, 0, 0.05); rot(R, 'shin.R', -1.44); rot(R, 'foot.R', -0.08);
+    R.mesh.updateMatrixWorld(true);
+    for (const [s, sx] of [['L', -1], ['R', 1]]) {
+      const kn = mp(R.bones['shin.' + s]), hip = mp(R.bones['thigh.' + s]);
+      armIK(R, s, hip.clone().lerp(kn, 0.62).add(V3(sx * 0.02, 0.09, 0)), V3(sx * 1, -0.3, 0.6), V3(sx * 0.1, -0.55, -1));
+    }
+  },
+  // 손님: 등 돌림(승강장 끝) — 고개를 앞으로 꺾어 떨군 채, 긴 팔이 늘어짐
+  'guest:back'(R) {
+    rot(R, 'spine', -0.03); rot(R, 'chest', -0.06); rot(R, 'neck', -0.3); rot(R, 'head', -0.36, 0, 0.05);
+    rot(R, 'upperarm.L', 0.02, 0, -0.05); rot(R, 'forearm.L', 0.03); rot(R, 'upperarm.R', 0.03, 0, 0.04); rot(R, 'forearm.R', 0.02);
+  },
+  // 정면: 작은 머리를 옆으로 꺾고, 무릎 아래까지 오는 팔을 몸에서 조금 떼어 실루엣에서 읽히게
+  'guest:facing'(R) {
+    rot(R, 'spine', -0.02); rot(R, 'chest', -0.03); rot(R, 'neck', -0.1, 0, -0.08); rot(R, 'head', -0.06, 0.05, 0.34);
+    R.bones.head.scale.setScalar(0.88);
+    rot(R, 'shoulder.L', 0, 0, 0.04); rot(R, 'shoulder.R', 0, 0, -0.02);
+    rot(R, 'upperarm.L', 0.03, 0, -0.11); rot(R, 'forearm.L', 0.05); rot(R, 'upperarm.R', 0.06, 0, 0.1); rot(R, 'forearm.R', 0.02);
+  },
+  // 유리창: 긴 손바닥 둘을 유리에 펴 대고 이마를 붙임(유리 = 몸 기준 z -0.45 평면, 원점은 창에서 0.45m)
+  'guest:glass'(R) {
+    rot(R, 'spine', -0.05); rot(R, 'chest', -0.05, 0, -0.03); rot(R, 'neck', -0.16, 0, -0.06); rot(R, 'head', 0.04, 0, -0.1);
+    // 이마(머리뼈 기준)를 유리 면으로 삼고, 손목을 그 면 바로 뒤 머리 양옆(머리보다 조금 위)에 둠 → 손바닥과 이마가 같은 유리에 닿음.
+    // 팔이 길어 팔꿈치가 어깨보다 한참 아래·바깥으로 꺾임(W자)
+    const F = R.V.forehead.clone().applyQuaternion(mq(R.bones.head)).add(mp(R.bones.head));
+    for (const [s, sx, dy] of [['L', -1, 0.1], ['R', 1, -0.02]]) armIK(R, s, V3(sx * 0.34, F.y + dy, F.z + 0.03), V3(sx * 0.9, -1, 0.35), V3(sx * 0.2, 1, -0.03));
+    R.bones.hips.position.x += 0.06; // 창 가운데 문설주에 머리가 숨지 않게 몸을 조금 오른쪽(인물 기준)으로
+  },
+};
+POSES.guest = POSES['guest:back'];
+
+// 자세 뒤 마무리: 바닥(또는 유리)에 맞추고 판정점·경계구 갱신
+function settle(R, g, kind, pose) {
+  if (kind !== 'seated') {
+    const box = skinnedBox(R);
+    R.bones.hips.position.y -= box.min.y;
+    if (pose === 'glass') { const b2 = skinnedBox(R); R.bones.hips.position.z += -0.44 - b2.min.z; }
+  }
+  R.mesh.updateMatrixWorld(true);
+  const hq = mq(R.bones.head), hp = mp(R.bones.head);
+  const c = R.V.headC.clone().multiply(R.bones.head.scale).applyQuaternion(hq).add(hp);
+  g.userData.headY = c.y; g.userData.headFwd = -c.z;
+  R.mesh.computeBoundingSphere(); R.mesh.boundingSphere.radius += 0.15;
+}
+function figMat(kind, V) { return phong('fig:' + kind, () => new THREE.MeshPhongMaterial({ map: figureTex(kind, V.meta), shininess: 0, specular: 0x000000 })); }
+
+// 근무모: 머리뼈에 붙임(머리 기준 좌표). 낮은 둥근 정수리 + 깊이 내려온 챙, 챙 밑은 빛을 받아도 검게
+function seniorCap(R) {
+  const M = R.M, hd = M.head, pv = M.pivots.head, r = hd.halfW * 1.08;
+  const cy = hd.crown - 0.066 - pv[1], cz = hd.zc - pv[2] + 0.003;
+  const crown = new THREE.SphereGeometry(r, 9, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.86, 1.13).translate(0, cy, cz);
+  const band = new THREE.CylinderGeometry(r, r * 1.01, 0.026, 9, 1, true).scale(1, 1, 1.13).translate(0, cy - 0.011, cz);
+  const by = cy - 0.02, bz = hd.front - pv[2] - 0.016;
+  const brim = boxAt(V(0, by, bz), 0.165, 0.01, 0.085, -0.3);
+  const cap = new THREE.Mesh(merge([crown, band, brim]), cloth('#1a1e28', 'plain')); cap.name = 'cap';
+  const under = new THREE.Mesh(boxAt(V(0, by - 0.008, bz + 0.004), 0.16, 0.004, 0.075, -0.28), phong('brimUnder', () => new THREE.MeshBasicMaterial({ color: 0x0b0a0a })));
+  R.bones.head.add(cap, under);
+}
+// 취객 눈: 손전등을 비춰야 읽히는 작은 검은 사각 둘(머리뼈에 붙음)
+function eyesOn(R) {
+  const M = R.M, pv = M.pivots.head, eyeM = phong('eye', () => new THREE.MeshBasicMaterial({ color: 0x050505 }));
+  const eyes = [];
+  for (const e of [M.eyeL, M.eyeR]) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.009, 0.01), eyeM);
+    m.position.set(e[0] * 1.02 - pv[0], e[1] - 0.001 - pv[1], e[2] - 0.0115 - pv[2]); m.name = 'eye';
+    R.bones.head.add(m); eyes.push(m);
+  }
+  R.bones.head.userData.eyes = eyes;
+  return eyes;
+}
+// 선임·취객이 걸어갈 때만 쓰는 아주 단순한 걸음(위치는 game이 옮김). phase 라디안, null이면 원래 자세
+function walker(R, g, kind) {
+  const base = {};
+  for (const n in R.bones) base[n] = R.bones[n].quaternion.clone();
+  const hipY = R.bones.hips.position.y;
+  const add = (n, x, y = 0, z = 0) => R.bones[n].quaternion.copy(base[n]).multiply(_qa.setFromEuler(_e.set(x, y, z, 'XYZ')));
+  return phase => {
+    if (phase == null || !isFinite(phase)) { for (const n in base) R.bones[n].quaternion.copy(base[n]); R.bones.hips.position.y = hipY; g.userData.walking = false; return; }
+    const s = Math.sin(phase), c = Math.cos(phase), k = kind === 'drunk' ? 0.8 : 1;
+    add('thigh.L', 0.36 * s * k); add('thigh.R', -0.36 * s * k);
+    add('shin.L', -0.5 * Math.max(0, -c) * k - 0.06); add('shin.R', -0.5 * Math.max(0, c) * k - 0.06);
+    add('foot.L', 0.12 * Math.max(0, -s)); add('foot.R', 0.12 * Math.max(0, s));
+    add('upperarm.L', -0.22 * s * k); add('upperarm.R', 0.22 * s * k);
+    add('forearm.L', 0.12 + 0.1 * Math.max(0, -s)); add('forearm.R', 0.12 + 0.1 * Math.max(0, s));
+    add('hips', 0, 0.06 * s, kind === 'drunk' ? 0.05 * Math.sin(phase * 0.5) : 0);
+    add('chest', 0, -0.08 * s);
+    R.bones.hips.position.y = hipY - 0.018 * Math.abs(c);
+    g.userData.walking = true;
+  };
+}
+function mhFigure(kind) {
+  const V = ASSETS[KIND_VARIANT[kind]];
+  const g = new THREE.Group(); g.name = kind;
+  const R = makeRig(V, kind === 'guest' ? VOID() : figMat(kind, V));
+  g.add(R.mesh);
+  g.userData.rig = R;
+  g.userData.face = R.bones.head;
+  g.userData.hasEyes = false;
+  g.userData.height = V.meta.height;
+  if (kind === 'senior') seniorCap(R);
+  if (kind === 'drunk') { g.userData.eyes = eyesOn(R); g.userData.hasEyes = true; }
+  const apply = pose => {
+    resetRig(R);
+    (POSES[kind === 'guest' ? 'guest:' + pose : kind] || POSES.faceless)(R);
+    settle(R, g, kind, pose);
+  };
+  if (kind === 'guest') {
+    g.userData.pose = 'back';
+    g.userData.setPose = pose => { if (!POSES['guest:' + pose]) pose = 'back'; apply(pose); g.userData.pose = pose; };
+    g.userData.setPose('back');
+    g.userData.height = 1.9;
+  } else {
+    apply(null);
+    if (kind !== 'seated') g.userData.setWalk = walker(R, g, kind);
+  }
+  g.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = kind !== 'guest'; } });
+  return g;
+}
+
 const MAKERS = { senior, drunk, faceless, guest, extinguisher, blob, seated, shadow, passenger };
 export const FIGURE_KINDS = Object.keys(MAKERS);
 export function makeFigure(kind, opts = {}) {
   const mk = MAKERS[kind];
   if (!mk) throw new Error('makeFigure: 모르는 종류 ' + kind);
-  const o = mk(opts);
+  let o = null;
+  if (ASSETS && KIND_VARIANT[kind] && !opts.procedural) {
+    try { o = mhFigure(kind); } catch (e) { console.error('[props] ' + kind + ' (MakeHuman) 실패, 절차적 모델로', e); o = null; }
+  }
+  if (!o) o = mk(opts);
   o.userData.kind = kind;
   if (o.userData.hasEyes == null) o.userData.hasEyes = false;
   return o;

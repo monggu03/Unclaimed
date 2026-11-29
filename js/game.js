@@ -448,9 +448,13 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
         s.obj.rotation.y += wrapAng(yawTo(dx, dz) - s.obj.rotation.y) * Math.min(1, STEP * 8);
         s.stride = (s.stride || 0) + st;
         if (s.stride > 0.72) { s.stride = 0; audio.play('stepOther', { pos: o.clone() }); }
+        s.walkPhase = (s.walkPhase || 0) + st / 1.44; // 한 걸음 주기 ≈ 1.44m (발소리 0.72m마다)
+        if (typeof s.obj.userData.setWalk === 'function') s.obj.userData.setWalk(s.walkPhase % 1);
         yield;
       }
     }
+    const s = slots.get(name);
+    if (s && typeof s.obj.userData.setWalk === 'function') s.obj.userData.setWalk(null); // 다 걸으면 원래 자세
   }
 
   // ── 문·게이트 ──

@@ -17,7 +17,8 @@
 // 조작은 window.T (아래). 각도는 도 단위, yaw 0 = -z(북쪽 반대=남쪽을 봄 아님: -z), 90 = -x(서쪽).
 import * as THREE from 'three';
 import { buildWorld } from '../js/world.js';
-import { makeFigure, FIGURE_KINDS, triCount } from '../js/props.js';
+import { makeFigure, FIGURE_KINDS, triCount, loadFigureAssets } from '../js/props.js';
+await loadFigureAssets(); // 인물 모델(figures.glb). 실패하면 절차적 모델
 import { tex, texNames, texDef, fontsReady } from '../js/textures.js';
 import { ANCHORS, CCTV } from '../js/const.js';
 

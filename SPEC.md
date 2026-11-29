@@ -54,7 +54,7 @@ import { makeFigure } from './props.js';
 const obj = makeFigure(kind, opts?) // THREE.Object3D, 발이 y=0, 앞이 -z(기본). userData.kind = kind
 ```
 kind: `senior`(선임 역무원, 조끼, 얼굴은 픽셀 몇 개 수준으로 뭉개짐) · `drunk`(취객, 손전등을 비추면 보이는 눈 = 검은 사각 2개) · `faceless`(달걀귀신 승객, 얼굴이 매끈) · `guest`(손님: 사람보다 10% 큰 키, 팔이 무릎 아래, 완전 검정이라 빛을 받아도 구멍처럼 보임; `obj.userData.setPose('back'|'facing'|'glass')`) · `extinguisher`(소화기) · `blob`(정해지기 전 어두운 흐릿한 덩어리) · `seated`(벤치에 앉은 사람 형체) · `shadow`(어둑시니: 사람 모양 그림자, `obj.userData.setGrowth(0..1)`로 커짐).
-- 사람 형체는 300~800폴리곤 저폴리, 뼈대 없이 자세별 모델. 얼굴이 있는 kind는 `userData.face`(머리 메시)와 `userData.hasEyes`(bool)를 둔다.
+- 사람 형체는 MakeHuman(CC0) 기반 메시(`vendor/makehuman/figures.glb`, 사람당 1300~2400 삼각형, 뼈 21개). `loadFigureAssets()`를 게임 시작 전에 await, 실패하면 절차적 모델로 대체. 걸을 때 `userData.setWalk(phase|null)`. 얼굴이 있는 kind는 `userData.face`(머리 메시)와 `userData.hasEyes`(bool)를 둔다.
 - 괴물 원칙: 틀린 비율, 사람과 거의 같음, 얼굴은 끝까지 흐림. 귀엽거나 만화 같은 기호(X자 눈 등) 금지.
 
 ### render.js
@@ -72,7 +72,7 @@ r.onScreen(pos)                  // 0..1 — 시야 중앙에 가까울수록 1(
 r.fx                             // { flash, red, fade(1=보임), collapse(0..1: 160→80→40으로 뭉개짐), shake, lowres(bool) }
 r.render(dt, t)
 ```
-- 합성 셰이더: 손전등 원 안은 480×270 장면, 밖은 160×90 장면. 원 경계는 부드럽게 섞지 말고 계단 테두리가 남게(스크린샷 정체성). 디더링, 색 단계 줄이기, 필름 잡음, 비네트. 레퍼런스: 숨바꼭질 프로토타입의 render.js.
+- 합성 셰이더: 손전등 원 안은 480×270 장면, 밖은 160×90 장면. 원 테두리는 보이지 않게, 빛이 약해지는 만큼 화질도 서서히 내려가게(플레이테스트: 테두리가 어색함). 디더링, 색 단계 줄이기, 필름 잡음, 비네트. 레퍼런스: 숨바꼭질 프로토타입의 render.js.
 - 손전등이 꺼지면 원 반경 0. 켜면 원 반경 약 화면 높이의 30%.
 
 ### audio.js
