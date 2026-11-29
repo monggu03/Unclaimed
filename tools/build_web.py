@@ -4,6 +4,7 @@
 
 .glb를 못 올리는 호스트(예: Claude 아티팩트)를 위해 figures.glb를 glTF JSON(버퍼를 data URI로 넣음)
 figures.gltf.json으로 바꾸고, dist/index.html에 <meta name="unclaimed-figures">로 그 경로를 알려 준다.
+js/ 아래는 하위 폴더(장 폴더 js/ch1/ 등)까지 전부 넣는다.
 테스트 페이지, 원본 three(비최소화), 도구 스크립트는 넣지 않는다.
 """
 import base64, json, pathlib, re, shutil, struct
@@ -12,7 +13,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 DIST = ROOT / 'dist'
 KEEP = [
     'index.html', 'css/ui.css',
-    *[f'js/{p.name}' for p in sorted((ROOT / 'js').glob('*.js'))],
+    *[p.relative_to(ROOT).as_posix() for p in sorted((ROOT / 'js').rglob('*.js'))],   # js/*.js + 장 폴더(js/ch1/ …)
     'vendor/three.module.min.js', 'vendor/three.core.min.js',
     'vendor/jsm/loaders/GLTFLoader.js', 'vendor/jsm/utils/BufferGeometryUtils.js', 'vendor/jsm/utils/SkeletonUtils.js',
     *[f'vendor/fonts/{p.name}' for p in sorted((ROOT / 'vendor/fonts').iterdir()) if p.suffix in ('.woff2', '.md', '.txt')],
