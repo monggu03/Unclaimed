@@ -1,4 +1,4 @@
-<!-- VOICE: 담담한 근무 안내문(합니다체), 짧고 낮게 — 겁주지 않고 사실만 · IDEA: 막차 끊긴 역무실 책상 위, 누렇게 바랜 1985년 수칙지 한 장과 빨간 펜 · COLOUR: 먹색 #0b0a0d 바탕, 바랜 종이색 글자, 빨간 펜·직인 한 가지 빨강, 0호선 쑥색은 작은 노선 표시에만 · TYPE: 제목 Song Myung / 본문 Noto Sans KR / 숫자·시계·CCTV Galmuri / 수칙지 Nanum Gothic Coding 타자기 / 메모 Nanum Pen Script -->
+<!-- VOICE: 담담한 근무 안내문(합니다체), 짧고 낮게 — 겁주지 않고 사실만 · IDEA: 막차 끊긴 역무실 책상 위, 누렇게 바랜 1985년 수칙지 한 장과 빨간 펜 · COLOUR: 먹색 #0b0a0d 바탕, 바랜 종이색 글자, 빨간 펜·직인 한 가지 빨강, 0호선 쑥색은 작은 노선 표시에만 · TYPE: 제목 Song Myung / 본문 Noto Sans KR / 숫자·시계·CCTV Galmuri / 수칙지 Solgogae Type(Nanum Gothic Coding 서브셋) 타자기 / 메모 Solgogae Pen(Nanum Pen Script 서브셋) -->
 <!DOCTYPE html>
 <html lang="ko">
 <head>
@@ -8,10 +8,43 @@
 <meta name="description" content="막차가 끊긴 지하철역, 첫 야간 근무. 수칙지 한 장으로 버티는 1인칭 저해상도 공포 게임의 수직 슬라이스.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0b0a0d">
-<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nanum+Gothic+Coding&family=Nanum+Pen+Script&family=Noto+Sans+KR:wght@400;500;700&family=Song+Myung&display=swap">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%230b0a0d'/%3E%3Ccircle cx='8' cy='8' r='5' fill='none' stroke='%237a8a52' stroke-width='2'/%3E%3Ccircle cx='8' cy='8' r='1.6' fill='%23b3261e'/%3E%3C/svg%3E">
+<script>
+// 실행할 수 없는 환경(WebGL2·importmap 없음)이면 빈 화면 대신 안내를 띄운다. main.js도 실패하면 이걸 부른다.
+(function () {
+  var MSG = {
+    webgl: '이 브라우저에서는 3D 그래픽(WebGL 2)을 쓸 수 없습니다. 최신 Chrome·Edge·Firefox·Safari에서 열거나, 브라우저 설정에서 하드웨어 가속을 켜 주세요.',
+    importmap: '이 브라우저는 너무 오래되어 게임을 불러올 수 없습니다. 최신 Chrome·Edge·Firefox·Safari(16.4 이상)에서 열어 주세요.'
+  };
+  window.__unclaimedFatal = function (why) {
+    if (window.__unclaimedFatalShown) return; window.__unclaimedFatalShown = true;
+    var show = function () {
+      var box = document.createElement('div');
+      box.setAttribute('role', 'alert');
+      box.style.cssText = 'position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:#0b0a0d;color:#e2dacb;font:16px/1.7 system-ui,sans-serif;padding:24px;text-align:center';
+      box.innerHTML = '<div style="max-width:34em"><p style="font-size:20px;margin:0 0 .6em">인수인계 / Unclaimed</p><p style="margin:0"></p></div>';
+      box.querySelector('p:last-child').textContent = MSG[why] || MSG.webgl;
+      document.body.appendChild(box);
+    };
+    if (document.body) show(); else document.addEventListener('DOMContentLoaded', show);
+  };
+  var okMap = typeof HTMLScriptElement !== 'undefined' && typeof HTMLScriptElement.supports === 'function' && HTMLScriptElement.supports('importmap');
+  var okGL = false;
+  try { okGL = !!document.createElement('canvas').getContext('webgl2'); } catch (e) { okGL = false; }
+  if (!okMap) window.__unclaimedFatal('importmap');
+  else if (!okGL) window.__unclaimedFatal('webgl');
+})();
+</script>
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
+<link rel="modulepreload" href="vendor/three.core.min.js">
+<link rel="modulepreload" href="vendor/three.module.min.js">
+<link rel="preload" href="vendor/makehuman/figures.glb" as="fetch" type="model/gltf-binary" crossorigin>
+<link rel="preload" href="vendor/fonts/Galmuri11.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="vendor/fonts/Galmuri9.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="vendor/fonts/NotoSansKR-sub.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="vendor/fonts/SongMyung-sub.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="vendor/fonts/SolgogaeType.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="vendor/fonts/SolgogaePen.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/ui.css">
 </head>
 <body>
@@ -30,14 +63,14 @@
   </div>
 
   <ul class="keys col" aria-label="조작법">
-    <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 걷기</li>
+    <li><kbd data-k="forward">W</kbd><kbd data-k="left">A</kbd><kbd data-k="back">S</kbd><kbd data-k="right">D</kbd> 걷기</li>
     <li>마우스 · <kbd>←</kbd><kbd>→</kbd> 둘러보기</li>
-    <li><kbd>Shift</kbd> 빠른 걸음</li>
-    <li><kbd>C</kbd> 웅크리기</li>
-    <li><kbd>F</kbd> 손전등</li>
-    <li><kbd>Q</kbd> 수칙지</li>
-    <li><kbd>E</kbd> 살피기 · 문</li>
-    <li><kbd>R</kbd> 누르고 무전</li>
+    <li><kbd data-k="brisk">Shift</kbd> 빠른 걸음</li>
+    <li><kbd data-k="crouch">C</kbd> 웅크리기</li>
+    <li><kbd data-k="light">F</kbd> 손전등</li>
+    <li><kbd data-k="rules">Q</kbd> 수칙지</li>
+    <li><kbd data-k="use">E</kbd> 살피기 · 문</li>
+    <li><kbd data-k="radio">R</kbd> 누르고 무전</li>
     <li><kbd>Esc</kbd> 멈춤</li>
     <li class="sep">CCTV <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>5</kbd></li>
   </ul>
@@ -45,11 +78,8 @@
   <section class="lower col" aria-label="설정과 소개">
     <form class="settings" aria-labelledby="set-h" autocomplete="off">
       <h2 id="set-h">설정</h2>
-      <label>마우스 감도 <input type="range" data-setting="sens" min="0.3" max="2.5" step="0.1" value="1"><output data-out="sens">1.0</output></label>
-      <label>소리 <input type="range" data-setting="volume" min="0" max="1" step="0.05" value="0.8"><output data-out="volume">80%</output></label>
-      <label><input type="checkbox" data-setting="subs" checked> 소리 자막 (노크·발소리)</label>
-      <label><input type="checkbox" data-setting="lowres" checked> 어둠 속 저해상도</label>
-      <p class="hint">대사 자막은 늘 나옵니다. '어둠 속 저해상도'를 끄면 손전등 밖도 선명하게 보입니다(비교용).</p>
+      <div data-u-settings></div>
+      <p class="hint">대사 자막은 늘 나옵니다. ‘효과음 자막’은 노크·전화벨처럼 듣지 못하면 막히는 소리를 글로 보여 줍니다. ‘어둠 속 저해상도’를 끄면 손전등 밖도 선명하게 보입니다(비교용). 조작 키는 게임 화면의 설정에서 바꿉니다.</p>
     </form>
 
     <div class="cards">
@@ -63,7 +93,7 @@
       </section>
       <section class="card warn">
         <h3>읽고 시작하세요</h3>
-        <p>죽음, 고독사, 무연고 사망을 다룹니다. 갑자기 놀라는 장면이 한 번 있습니다. 헤드폰을 권장합니다. 1장 앞부분(<span class="num">00:30</span>–<span class="num">02:40</span>)만 담은 수직 슬라이스입니다.</p>
+        <p>죽음, 고독사, 무연고 사망을 다룹니다. 갑자기 놀라는 장면이 한 번 있습니다. 깜빡이는 조명과 화면 번쩍임이 있습니다(설정의 ‘깜빡임 줄이기’로 약하게 할 수 있습니다). 헤드폰을 권장합니다. 1장 앞부분(<span class="num">00:30</span>–<span class="num">02:40</span>)만 담은 수직 슬라이스입니다.</p>
       </section>
     </div>
 

@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>UI 테스트 — 인수인계 / Unclaimed</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nanum+Gothic+Coding&family=Nanum+Pen+Script&family=Noto+Sans+KR:wght@400;500;700&family=Song+Myung&display=swap">
 <link rel="stylesheet" href="../css/ui.css">
 <style>
   .tbar { margin: 40px auto 0; padding: 14px; border: 1px dashed #3a3440; border-radius: 8px; display: flex; flex-wrap: wrap; gap: 8px; }
@@ -17,93 +16,280 @@
 <script type="module">
 // main.js 없이 ui.js만 불러서 기능을 하나씩 띄워 보는 페이지.
 // 페이지 뼈대는 ../index.html의 body를 그대로 가져온다(스크립트 제외) → 실제 페이지와 같은 배치.
-// 사용: window.T.show('clipboard') 등. 이름 목록은 T.list. T.play()는 전부 차례로.
+// 사용: window.T.show('clipboard') 등. 이름 목록은 T.list. T.play()는 전부 차례로. T.checks()는 새 API 자동 확인(결과 배열).
+// ?capture 를 붙이면 캡처 모드(HUD 없음, 화면 1920×1080 장치 픽셀).
 import { ui } from '../js/ui.js';
-import { RULEBOOK, SCRIPT, CLOCK } from '../js/const.js';
+import { RULEBOOK, SCRIPT, CLOCK, JOURNAL } from '../js/const.js';
+import { KEYMAP } from '../js/input.js';
 
 const html = await (await fetch('../index.html')).text();
 const doc = new DOMParser().parseFromString(html, 'text/html');
 doc.querySelectorAll('script').forEach(s => s.remove());
 document.body.innerHTML = doc.body.innerHTML;
 
-// 캔버스 자리: 어두운 회색 그라데이션 (480×270, 픽셀 그대로 늘림)
+// 캔버스 자리: 어두운 회색 그라데이션 (480×270, 픽셀 그대로 늘림). bright=true면 손전등에 비친 밝은 바닥(자막 대비 확인용)
 const cv = document.getElementById('game'), g = cv.getContext('2d');
-const grd = g.createRadialGradient(240, 120, 10, 240, 135, 300);
-grd.addColorStop(0, '#3a3a3e'); grd.addColorStop(.55, '#1d1d21'); grd.addColorStop(1, '#09090b');
-g.fillStyle = grd; g.fillRect(0, 0, 480, 270);
-const lin = g.createLinearGradient(0, 0, 0, 270);
-lin.addColorStop(0, 'rgba(0,0,0,.35)'); lin.addColorStop(.6, 'rgba(0,0,0,0)'); lin.addColorStop(1, 'rgba(0,0,0,.4)');
-g.fillStyle = lin; g.fillRect(0, 0, 480, 270);
-for (let i = 0; i < 2600; i++) { g.fillStyle = `rgba(255,255,255,${Math.random() * .035})`; g.fillRect((Math.random() * 480) | 0, (Math.random() * 270) | 0, 1, 1); }
+function paint(bright = false) {
+  const grd = g.createRadialGradient(240, bright ? 200 : 120, 10, 240, 135, 300);
+  if (bright) { grd.addColorStop(0, '#ffffff'); grd.addColorStop(.5, '#e8e4da'); grd.addColorStop(1, '#3a3a3e'); }
+  else { grd.addColorStop(0, '#3a3a3e'); grd.addColorStop(.55, '#1d1d21'); grd.addColorStop(1, '#09090b'); }
+  g.fillStyle = grd; g.fillRect(0, 0, 480, 270);
+  if (bright) { g.fillStyle = '#ffffff'; g.fillRect(60, 200, 360, 70); }
+  const lin = g.createLinearGradient(0, 0, 0, 270);
+  lin.addColorStop(0, 'rgba(0,0,0,.35)'); lin.addColorStop(.6, 'rgba(0,0,0,0)'); lin.addColorStop(1, bright ? 'rgba(0,0,0,0)' : 'rgba(0,0,0,.4)');
+  g.fillStyle = lin; g.fillRect(0, 0, 480, 270);
+  const r = (() => { let s = 7; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
+  for (let i = 0; i < 2600; i++) { g.fillStyle = `rgba(255,255,255,${r() * .035})`; g.fillRect((r() * 480) | 0, (r() * 270) | 0, 1, 1); }
+}
+paint();
 
 ui.init();
-const log = (...a) => console.log('[T]', ...a);
-const unsub = ui.onSettings(s => log('settings', JSON.stringify(s)));
-void unsub;
+const logs = [];
+const log = (...a) => { logs.push(a.join(' ')); console.log('[T]', ...a); };
+ui.onSettings(s => log('settings', JSON.stringify(s)));
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const NAMES = [{ name: '박영식', red: true }, { name: '이춘자', red: true }, { name: '최동훈', red: true }, { name: '김정수', red: true }];
+const NAMES = JOURNAL.redNames.map(n => ({ name: n.name, red: true, date: n.date }));
 const clip = (struck = [], extra = false) => ({
   title: RULEBOOK.title, stamp: RULEBOOK.stamp, preface: RULEBOOK.preface, redNote: RULEBOOK.redNote,
   lines: RULEBOOK.lines.map(l => ({ ...l, struck: struck.includes(l.n) })),
   extra: extra ? RULEBOOK.fake8 : undefined,
 });
 const hudBase = (t = 'b0030') => { ui.clock(CLOCK[t]); ui.radio('idle'); };
+const say = (line, o = {}) => ui.subtitle(line.t, { speaker: line.s, src: line.src, where: line.where, ...o });
 
 const SCENES = {
   title: async () => { ui.title(() => log('start')); await sleep(600); },
+  titleSettings: async () => { ui.title(() => log('start')); await sleep(100); document.querySelector('.u-title [data-act=settings]').click(); await sleep(600); },
   hud: async () => {
     hudBase(); ui.objective('수칙지 확인 (Q)'); ui.prompt('문 열기'); ui.toast('[F] 손전등 · [Q] 수칙지'); await sleep(700);
   },
   hold: async () => { hudBase('b0105'); ui.objective('개찰구 승객 확인'); ui.prompt('E 꾹 눌러 비상게이트 열기'); ui.hold(.62); await sleep(400); },
   clipboard: async () => { hudBase(); ui.objective('수칙지 확인 (Q)'); ui.clipboard.open(clip()); await sleep(1200); },
-  clipboard8: async () => {
-    hudBase('b0240'); ui.objective('수칙지 확인');
-    ui.clipboard.open(clip([1, 6], true)); await sleep(1500);
+  clipboard8: async () => { // 02:40: 닫힌 채 여덟째 줄이 생김 → 열면 인쇄되듯 나타남
+    hudBase('b0240'); ui.objective('수칙지 확인 (Q)');
+    ui.clipboard.open(clip([1, 6])); await sleep(150); ui.clipboard.close(); await sleep(400);
+    ui.clipboard.update(clip([1, 6], true)); ui.clipboard.open(clip([1, 6], true)); await sleep(1100);
   },
+  clipboard8Done: async () => { await SCENES.clipboard8(); await sleep(2600); },
   clipboardLive: async () => { // 열린 채로 위반 → 그 줄만 새로 그어짐
     hudBase('b0140'); ui.clipboard.open(clip([1])); await sleep(900);
-    ui.subtitle(SCRIPT.stairsVoice.t, { src: 'voice', ms: 99999 });
-    ui.clipboard.open(clip([1, 4])); await sleep(1400);
+    say(SCRIPT.stairsVoice, { ms: 99999 });
+    ui.ruleBroken(4); ui.clipboard.update(clip([1, 4])); await sleep(1400);
   },
   subPhone: async () => {
     ui.hud(false); await ui.fadeBlack(true, 0);
-    ui.subtitle(SCRIPT.intro[2].t, { speaker: 'cityhall', src: 'phone', ms: 99999 }); await sleep(400);
+    ui.subtitle('전화벨', { src: 'sound', ms: 99999 });
+    say(SCRIPT.intro[2], { ms: 99999 }); await sleep(400);
   },
   subRadio: async () => {
-    hudBase('b0140'); ui.objective('계단 쪽 확인'); ui.radio('rx');
-    ui.subtitle(SCRIPT.fakeRadio.t, { speaker: 'senior', src: 'radio', ms: 99999 }); await sleep(500);
+    hudBase('b0140'); ui.radio('rx');
+    say(SCRIPT.controlReply, { ms: 99999 }); await sleep(450);
   },
-  subSound: async () => { hudBase('b0230'); ui.subtitle('문 두드리는 소리, 세 번', { src: 'sound', ms: 99999 }); await sleep(400); },
+  subRadioDone: async () => { await SCENES.subRadio(); await sleep(4200); },
+  subVoiceWhere: async () => { hudBase('b0140'); ui.objective('관제에 확인 (R)'); say(SCRIPT.stairsVoice, { ms: 99999 }); await sleep(400); },
+  subSound: async () => { hudBase('b0230'); ui.subtitle('똑똑똑 — 역무실 문을 두드린다', { src: 'sound', ms: 99999, dir: 1 }); await sleep(400); },
+  subGuest: async () => { // 노크 + 손님 목소리: 소리 줄 + 대사 줄(한 자씩)
+    hudBase('b0230'); ui.objective('불 끄기 (스위치)');
+    ui.subtitle('똑똑똑 — 역무실 문을 두드린다', { src: 'sound', ms: 99999, dir: 1 });
+    say(SCRIPT.knock1, { ms: 99999 }); await sleep(1500);
+  },
+  subGuestDone: async () => { await SCENES.subGuest(); await sleep(2500); },
+  subStack: async () => { // 무전이 떠 있는 동안 목소리는 덮지 않음 + 소리 자막은 다른 줄
+    hudBase('b0140'); ui.radio('rx');
+    say(SCRIPT.controlReply, { ms: 99999 }); await sleep(300);
+    say(SCRIPT.stairsVoice, { ms: 3000 });
+    ui.subtitle('발소리', { src: 'sound', ms: 99999, dir: -1 }); await sleep(4300);
+  },
+  subBright: async () => { // 밝은 바닥 위 대비 확인
+    paint(true); hudBase('b0140'); ui.radio('rx');
+    ui.subtitle('똑똑똑', { src: 'sound', ms: 99999, dir: -1 });
+    say(SCRIPT.controlReply, { ms: 99999 }); await sleep(4600);
+  },
+  subBrightL: async () => { ui.setSettings({ subSize: 'L' }); await SCENES.subBright(); },
+  subNoBg: async () => { ui.setSettings({ subBg: false }); await SCENES.subBright(); },
   radio: async () => { hudBase('b0140'); ui.radio('rx'); await sleep(500); },
-  radioTx: async () => { hudBase('b0140'); ui.radio('tx'); ui.subtitle(SCRIPT.controlCall.t, { src: 'radio', ms: 99999 }); await sleep(500); },
+  radioTx: async () => { hudBase('b0140'); ui.radio('tx'); say(SCRIPT.controlCall, { ms: 99999 }); await sleep(2600); },
   cctv: async () => { hudBase('b0040'); ui.objective('CCTV 2번 확인'); ui.cctv({ ch: 2, label: '대합실', time: CLOCK.b0040 }); await sleep(1300); },
+  cctvObjective: async () => { // CCTV 중 할 일이 바뀌면 토스트
+    hudBase('b0105'); ui.objective('CCTV 2번 확인'); ui.cctv({ ch: 1, label: '개찰구', time: CLOCK.b0105 }); await sleep(300);
+    ui.objective(null); await sleep(350); ui.objective('개찰구 승객 확인'); await sleep(900);
+  },
   timeCard: async () => { ui.hud(false); ui.fadeBlack(true, 0); ui.timeCard('솔고개역, 00:30', 6000); await sleep(1500); },
   timeCard2: async () => { ui.hud(false); ui.timeCard('석 달 뒤', 6000); await sleep(1500); },
   journal: async () => {
     hudBase('b0040');
-    ui.journal.show({
-      title: '근무일지', names: [...NAMES, { name: '김지우', red: false }],
-      rows: [{ time: '00:05', text: '막차 통과. 이상 없음.' }, { time: '00:20', text: '셔터 내림.' }, { time: '00:30', text: '신입 인수인계.' }, { time: '00:40', text: 'CCTV 2번 — 발권기 옆 확인.' }],
-    });
+    ui.journal.show({ title: JOURNAL.title, names: [...NAMES, { name: '김정수', red: false }], rows: JOURNAL.lastRows });
     await sleep(900);
   },
+  ruleBroken: async () => { hudBase('b0105'); ui.objective('개찰구 승객 확인'); ui.ruleBroken(3); await sleep(800); },
+  ruleBroken1: async () => { hudBase('b0040'); ui.objective('발권기 옆 확인'); ui.ruleBroken(1); await sleep(800); },
   gameOver: async () => { ui.gameOver({ names: NAMES }, () => log('retry')); await sleep(5400); },
+  gameOverRule: async () => { ui.gameOver({ names: NAMES, rule: 4 }, () => log('retry')); await sleep(4200); },
+  gameOverQuick: async () => { ui.gameOver({ names: NAMES, rule: 1, quick: true }, () => log('retry')); await sleep(2000); },
   gameOverWriting: async () => { ui.gameOver({ names: NAMES }, () => log('retry')); await sleep(1650); },
-  endCard: async () => { ui.endCard({ violations: 1, time: '02:40' }, () => log('restart')); await sleep(700); },
+  endCard: async () => { ui.endCard({ violations: 1, time: '02:40', playTime: '9:12' }, () => log('restart')); await sleep(4400); },
+  endCard0: async () => { ui.endCard({ violations: 0, time: '02:40', playTime: '7:48' }, () => log('restart')); await sleep(4400); },
+  endCardWriting: async () => { ui.endCard({ violations: 2, time: '02:40' }, () => log('restart')); await sleep(2000); },
   pause: async () => { hudBase(); ui.objective('수칙지 확인 (Q)'); ui.pause(true, { resume: () => log('resume'), restart: () => log('restart') }); await sleep(700); },
+  pauseConfirm: async () => { await SCENES.pause(); document.querySelector('.u-pause [data-act=restart]').click(); await sleep(400); },
+  pauseKeys: async () => { await SCENES.pause(); document.querySelector('.u-pause [data-act=keys]').click(); await sleep(300); document.querySelector('.u-pause [data-bind=light]').click(); await sleep(300); },
+  skip: async () => { ui.hud(false); await ui.fadeBlack(true, 0); say(SCRIPT.intro[0], { ms: 99999 }); ui.skipHint(.45); await sleep(400); },
 };
 
 window.T = {
-  ui, list: Object.keys(SCENES),
+  ui, logs, list: Object.keys(SCENES),
   async show(name) {
     if (!SCENES[name]) throw new Error('없는 장면: ' + name);
-    ui.reset();
+    ui.reset(); paint(); ui.setSettings({ subSize: 'M', subBg: true, subs: true, keys: {} });
     await sleep(60);
     await SCENES[name]();
     return name;
   },
   async play(gap = 2200) { for (const n of Object.keys(SCENES)) { await window.T.show(n); await sleep(gap); } ui.reset(); },
+  // 새 API 자동 확인. [{name, ok, detail}] 를 돌려줌
+  async checks() {
+    const out = [], ok = (name, v, detail = '') => out.push({ name, ok: !!v, detail: String(detail) });
+    const q = s => document.querySelector(s), on = s => !!q(s) && q(s).classList.contains('on');
+    const subText = () => (on('.u-sub') ? q('.u-sub').textContent : null), capText = () => (on('.u-cap') ? q('.u-cap').textContent : null);
+    ui.reset(); ui.setSettings({ subs: true, subSize: 'M', subBg: true, keys: {} }); await sleep(50);
+
+    // 1. 우선순위: 무전이 떠 있으면 목소리는 덮지 않고, 무전이 끝난 뒤 남은 시간만큼
+    ui.subtitle('무전 줄', { src: 'radio', ms: 1000 });
+    const pv = ui.subtitle('목소리 줄', { src: 'voice', ms: 2200 });
+    await sleep(150);
+    ok('우선순위: 목소리가 무전을 덮지 않음', subText() && subText().includes('무전 줄'), subText());
+    await sleep(1300);
+    ok('무전이 끝난 뒤 남은 목소리가 나옴', subText() === '목소리 줄', subText());
+    await pv; ok('남은 시간만큼만(끝나면 꺼짐)', !on('.u-sub'));
+    ui.subtitle('무전 길게', { src: 'radio', ms: 1500 });
+    const dropped = ui.subtitle('짧은 목소리', { src: 'voice', ms: 600 });
+    await sleep(1900);
+    ok('이미 지난 목소리는 버림', subText() === null, subText());
+    await dropped;
+    ui.subtitle('목소리 먼저', { src: 'voice', ms: 3000 }); await sleep(100);
+    ui.subtitle('전화가 덮음', { src: 'phone', ms: 800 }); await sleep(100);
+    ok('높은 줄(전화)은 낮은 줄을 덮음', subText() === '[전화]전화가 덮음', subText());
+    ui.subtitle(null); await sleep(50);
+
+    // 2. 소리 자막은 다른 줄(.u-cap), 방향, where, 설정 subs
+    ui.subtitle('대사', { src: 'voice', ms: 2000 });
+    ui.subtitle('똑똑똑', { src: 'sound', ms: 2000, dir: 1 }); await sleep(80);
+    ok('소리 자막은 .u-cap, 대사는 그대로', capText() === '(똑똑똑)' && subText() === '대사', `${capText()} / ${subText()}`);
+    ok('방향 표시(→)', !!q('.u-cap svg.dir[aria-label="오른쪽에서"]'));
+    ui.subtitle('똑똑똑', { src: 'sound', ms: 2000, where: '문 밖에서' }); await sleep(50);
+    ok('소리 where', capText() === '(문 밖에서 똑똑똑)', capText());
+    ui.subtitle('신입아, 여기야.', { src: 'voice', where: '계단 아래에서', ms: 2000 }); await sleep(50);
+    ok('대사 where 접두', subText() === '(계단 아래에서) 신입아, 여기야.', subText());
+    ui.setSettings({ subs: false }); await sleep(30);
+    ok('효과음 자막 끄면 떠 있던 소리 자막도 사라짐', !on('.u-cap'));
+    ui.subtitle('똑똑똑', { src: 'sound', ms: 800 }); await sleep(50);
+    ok('효과음 자막 꺼짐: 안 보임', !on('.u-cap'));
+    ui.setSettings({ subs: true }); ui.subtitle(null); await sleep(30);
+
+    // 3. 손님·무전: 한 자씩. 손님은 페이드 없이 사라짐
+    ui.subtitle('계세요? 불 켜진 거 다 보여요.', { speaker: 'guest', src: 'voice', ms: 500 }); await sleep(30);
+    const chs = [...document.querySelectorAll('.u-sub .ch')];
+    ok('손님: 한 자에 150ms 이상', chs.length > 10 && parseInt(chs[3].style.getPropertyValue('--d')) >= 450, chs[3] && chs[3].style.cssText);
+    ok('손님: guest 클래스, 전체 글은 처음부터 textContent에', q('.u-sub').classList.contains('guest') && subText().startsWith('계세요'));
+    ok('손님: 전환 없음(툭 사라짐)', getComputedStyle(q('.u-sub')).transitionDuration.split(',').every(x => parseFloat(x) === 0), getComputedStyle(q('.u-sub')).transitionDuration);
+    ok('손님: 자간 .12em', Math.abs(parseFloat(getComputedStyle(q('.u-sub')).letterSpacing) / parseFloat(getComputedStyle(q('.u-sub')).fontSize) - .12) < .01);
+    ui.subtitle('솔고개 관제입니다.', { src: 'radio', ms: 500 }); await sleep(30);
+    const rd = [...document.querySelectorAll('.u-sub .ch')].map(c => parseInt(c.style.getPropertyValue('--d')));
+    const steps = rd.slice(1).map((v, i) => v - rd[i]);
+    ok('무전: 한 자에 60~90ms(문장부호 뒤 조금 더)', steps.every(s => s >= 60 && s <= 165) && steps.filter(s => s <= 90).length >= steps.length - 2, steps.join(','));
+    ui.subtitle(null);
+
+    // 4. 멈춤: 자막·시간 카드 타이머가 멈췄다가 남은 시간으로
+    ui.subtitle('멈춤 시험', { src: 'voice', ms: 700 });
+    await sleep(200); ui.pause(true, { resume: () => log('resume'), restart: () => log('restart') });
+    await sleep(1000);
+    ok('멈춤 중: 자막 타이머 멈춤(아직 on)', on('.u-sub'));
+    ok('멈춤 중: 자막은 가림', getComputedStyle(q('.u-subs')).visibility === 'hidden');
+    ui.pause(false); await sleep(100);
+    ok('재개: 자막 다시 보임', on('.u-sub') && getComputedStyle(q('.u-subs')).visibility === 'visible');
+    await sleep(650);
+    ok('재개 뒤 남은 시간만큼 지나 꺼짐', !on('.u-sub'));
+    let cardDone = false;
+    ui.timeCard('석 달 뒤', 800).then(() => { cardDone = true; });
+    await sleep(300); ui.pause(true); await sleep(900);
+    ok('멈춤 중: 시간 카드도 멈춤', !cardDone && on('.u-card'));
+    ui.pause(false); await sleep(700);
+    ok('재개 뒤 시간 카드 끝남', cardDone);
+
+    // 5. '처음부터' 확인
+    ui.pause(true); await sleep(50);
+    let restarted = 0; ui.pause(true, { restart: () => restarted++ });
+    q('.u-pause [data-act=restart]').click(); await sleep(50);
+    ok('처음부터: 한 번 더 묻기', restarted === 0 && !q('.p-confirm').hidden);
+    q('.u-pause [data-act=restartNo]').click(); await sleep(50);
+    ok('취소하면 그대로', restarted === 0 && q('.p-confirm').hidden && on('.u-pause'));
+    q('.u-pause [data-act=restart]').click(); q('.u-pause [data-act=restartYes]').click(); await sleep(50);
+    ok('확인하면 처음부터', restarted === 1 && !on('.u-pause'));
+
+    // 6. 설정: 새 키, 시작 화면에서 열기(같은 DOM)
+    const s = ui.settings;
+    ok('설정 키', ['reduceFlicker', 'shake', 'subSize', 'subBg', 'boost', 'invertY', 'sens', 'volume', 'subs', 'lowres'].every(k => k in s), Object.keys(s).join(','));
+    let got = null; const off = ui.onSettings(x => { got = x; });
+    q('.u-pause [data-setting=shake]').value = '0.4'; q('.u-pause [data-setting=shake]').dispatchEvent(new Event('input', { bubbles: true }));
+    ok('흔들림 슬라이더 → onSettings', got && Math.abs(got.shake - 0.4) < 1e-6, got && got.shake);
+    q('.u-pause input[data-setting=subSize][value=L]').click();
+    ok('자막 크기 L', got.subSize === 'L' && q('#overlay').dataset.sub === 'L');
+    q('.u-pause [data-setting=subBg]').click();
+    ok('자막 배경 끄기', got.subBg === false && !q('#overlay').classList.contains('sub-bg'));
+    off(); ui.setSettings({ shake: 1, subSize: 'M', subBg: true });
+    ui.title(() => log('start')); await sleep(30);
+    const pset = q('.p-set');
+    q('.u-title [data-act=settings]').click(); await sleep(30);
+    ok('시작 화면 → 설정(멈춤 메뉴와 같은 DOM)', on('.u-set') && q('.u-set .p-set') === pset);
+    q('.u-set [data-act=setBack]').click(); await sleep(30);
+    ok('돌아가기 → 시작 화면, 설정은 멈춤 메뉴로', on('.u-title') && q('.u-pause .p-set') === pset);
+    ui.title(false);
+
+    // 7. 키 바꾸기
+    ui.pause(true); q('.u-pause [data-act=keys]').click(); q('.u-pause [data-bind=light]').click();
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyG', key: 'g', bubbles: true }));
+    await sleep(30);
+    ok('키 바꾸기: 손전등 F → G', KEYMAP.light[0] === 'KeyG' && ui.settings.keys.light === 'KeyG' && document.querySelector('.keys [data-k=light]').textContent === 'G', JSON.stringify(ui.settings.keys));
+    q('.u-pause [data-bind=light]').click();
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyQ', key: 'q', bubbles: true }));
+    ok('이미 쓰는 키면 맞바꿈(수칙지 ↔ 손전등)', KEYMAP.light[0] === 'KeyQ' && KEYMAP.rules[0] === 'KeyG');
+    ui.objective('수칙지 확인 (Q)');
+    ok('할 일의 (Q)도 바뀐 키로', q('.u-objective span').textContent === '수칙지 확인 (G)', q('.u-objective span').textContent);
+    q('.u-pause [data-act=keysReset]').click();
+    ok('기본 키로', KEYMAP.light[0] === 'KeyF' && KEYMAP.rules[0] === 'KeyQ' && Object.keys(ui.settings.keys).length === 0);
+    ui.pause(false); ui.reset();
+
+    // 8. ruleBroken, skipHint, gameOver(rule, quick), CCTV 중 할 일
+    ui.ruleBroken(4); await sleep(100);
+    ok('ruleBroken: 엿보기 뜸(입력 안 막음: pointer-events none)', on('.u-peek') && getComputedStyle(q('.u-peek')).pointerEvents === 'none' && !q('#overlay').classList.contains('modal'));
+    ok('ruleBroken: 그 줄이 그어짐', !!q('.u-peek .c-line.struck[data-n="4"]'));
+    await sleep(1700);
+    ok('ruleBroken: 1.6초 뒤 사라짐', !on('.u-peek'));
+    ui.clipboard.open(clip([])); await sleep(50); ui.ruleBroken(2); await sleep(50);
+    ok('수칙지가 열려 있으면 그 줄만', !on('.u-peek') && !!q('.u-clip .c-line.struck.fresh[data-n="2"]'));
+    ui.clipboard.close();
+    ui.skipHint(.5); ok('skipHint 0.5', on('.u-skip') && q('.u-skip').style.getPropertyValue('--v') === '0.5');
+    ui.skipHint(null); ok('skipHint null = 숨김', !on('.u-skip'));
+    const t0 = performance.now(); let readyAt = 0;
+    ui.gameOver({ names: NAMES, rule: 4, quick: true }, () => log('retry'));
+    while (performance.now() - t0 < 3500 && !readyAt) { await sleep(50); if (q('.u-over.ready')) readyAt = performance.now() - t0; }
+    ok('gameOver quick: 3초 안에 다시 하기', readyAt > 0 && readyAt < 3000, Math.round(readyAt) + 'ms');
+    ok('gameOver 이유 줄', q('.o-why').textContent.startsWith('수칙 4 — '), q('.o-why').textContent);
+    ok('게임오버 이름 옆 날짜', q('.o-names li.red .d') && q('.o-names li.red .d').textContent === NAMES[0].date);
+    ui.gameOver(null); ok('gameOver(null) = 닫기', !on('.u-over'));
+    ui.cctv({ ch: 1, label: '개찰구', time: '01:05' }); ui.objective('CCTV 2번 확인'); await sleep(700);
+    ok('CCTV 중 할 일 보임', parseFloat(getComputedStyle(q('.u-objective')).opacity) > .9, getComputedStyle(q('.u-objective')).opacity);
+    ui.objective('개찰구 승객 확인'); await sleep(30);
+    ok('CCTV 중 할 일 바뀌면 토스트', on('.u-toast') && q('.u-toast').textContent.includes('개찰구 승객 확인'));
+    ui.reset();
+    // 9. 끝 카드: 옛 셀렉터 유지
+    ui.endCard({ violations: 0, time: '02:40', playTime: '7:00' }, () => log('again'));
+    ok('끝 카드: h2 .num = 02:40, .e-v .num = 0', q('.u-end h2 .num').textContent === '02:40' && q('.e-v .num').textContent === '0');
+    ok('끝 카드: 만드는 중 문구는 맨 아래 작은 줄', q('.e-s').textContent.startsWith('수직 슬라이스'));
+    ui.reset();
+    return out;
+  },
 };
 
 // 손으로 눌러 보는 줄 (페이지 맨 아래)

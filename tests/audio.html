@@ -26,13 +26,17 @@ window.__AC_COUNT = 0;
 </head>
 <body>
 <h1>Audio 테스트 <span class="muted">— js/audio.js (모든 소리는 코드 합성)</span></h1>
-<div class="muted">첫 클릭에 audio.init(). 청자 = 역무실 playerStart, 동쪽(창)을 봄. 헤드폰 권장.</div>
+<div class="muted">첫 클릭에 audio.init(). 청자 = 역무실 playerStart, 동쪽(창)을 봄. 헤드폰 권장.
+  대사는 합성 말소리 없이 무전 '지직'·전화 '웅웅'·현장 숨/몸짓·손님 때 환경음 가라앉음만 난다(자막은 UI 몫).</div>
 
 <h2>상태</h2>
 <div class="row">
   <button id="amb">환경음 켜기</button>
   <span>위반</span><button data-v="0" class="viol on">0</button><button data-v="1" class="viol">1</button><button data-v="2" class="viol">2</button>
   <button id="sil">silence(0.7)</button>
+  <button id="hush">hush</button>
+  <button id="boost">작은 소리 키우기</button>
+  <button id="susp">suspend</button>
   <span>볼륨</span><input id="vol" type="range" min="0" max="1" step="0.05" value="0.8">
   <span>위치</span>
   <select id="pos">
@@ -54,7 +58,7 @@ window.__AC_COUNT = 0;
 <div id="out"></div>
 
 <script type="module">
-import { audio, Engine, PLAY_NAMES, EXTRA_NAMES, SPEAKERS, planVoice, voiceDuration } from '../js/audio.js';
+import { audio, Engine, PLAY_NAMES, EXTRA_NAMES, planVoice, readTime, voiceDuration } from '../js/audio.js';
 import { SCRIPT, ANCHORS } from '../js/const.js';
 
 const $ = (s) => document.querySelector(s);
@@ -70,10 +74,10 @@ function posOpt() {
   return o;
 }
 const VARIANTS = [['beep', { count: 1 }, 'beep×1'], ['door', { close: true }, 'door 닫힘'], ['door', { lock: true }, 'door 잠금'], ['gate', { close: true }, 'gate 닫힘'],
-  ['footstep', { mode: 'brisk' }, 'footstep 빠름'], ['footstep', { mode: 'crouch' }, 'footstep 웅크림']];
+  ['footstep', { mode: 'brisk' }, 'footstep 빠름'], ['footstep', { mode: 'crouch' }, 'footstep 웅크림'], ['switch', { volume: 0.35, pos: undefined }, '손전등 딸깍(switch, pos 없음)']];
 for (const [n, o, label] of PLAY_NAMES.map((n) => [n, {}, n]).concat(EXTRA_NAMES.map((n) => [n, {}, n + '*']), VARIANTS)) {
   const b = document.createElement('button'); b.textContent = label;
-  b.onclick = () => { ensure(); const po = posOpt(); if (n === 'stepOther' && po.pos === undefined) po.pos = [LP.x + 3, 0.05, LP.z + 1.5]; audio.play(n, { ...o, ...po }); };
+  b.onclick = () => { ensure(); const po = posOpt(); if (n === 'stepOther' && po.pos === undefined) po.pos = [LP.x + 3, 0.05, LP.z + 1.5]; audio.play(n, { ...po, ...o }); };
   $('#sounds').append(b);
 }
 const LINES = [];
@@ -83,7 +87,9 @@ for (const [k, l] of LINES) {
   b.onclick = async () => {
     ensure(); const po = posOpt(); b.classList.add('on');
     const o = { radio: l.src === 'radio' || $('#radioAll').checked };
-    if (po.pos !== undefined) o.pos = po.pos; else if (k === 'stairsVoice') o.pos = [LP.x + 6, -2, LP.z + 3];
+    if (po.pos !== undefined) o.pos = po.pos;
+    else if (k === 'stairsVoice') o.pos = [ANCHORS.stairsVoice[0], ANCHORS.stairsVoice[1] + 1.5, ANCHORS.stairsVoice[2]]; // 실제 자리(약 25m, 아래쪽)
+    else if (l.src === 'voice' && l.s !== 'jiwoo') o.pos = [LP.x + 2, LP.y, LP.z - 0.8];
     await audio.voice(l.s, l.t, o); b.classList.remove('on');
   };
   $('#voices').append(b);
@@ -92,6 +98,10 @@ let ambOn = false;
 $('#amb').onclick = () => { ensure(); ambOn = !ambOn; audio.ambience(ambOn); $('#amb').textContent = ambOn ? '환경음 끄기' : '환경음 켜기'; $('#amb').classList.toggle('on', ambOn); };
 document.querySelectorAll('.viol').forEach((b) => b.onclick = () => { ensure(); audio.setViolation(+b.dataset.v); document.querySelectorAll('.viol').forEach((x) => x.classList.toggle('on', x === b)); });
 $('#sil').onclick = () => { ensure(); audio.silence(0.7); };
+let hushOn = false, boostOn = false, suspOn = false;
+$('#hush').onclick = () => { ensure(); hushOn = !hushOn; audio.hush(hushOn); $('#hush').classList.toggle('on', hushOn); };
+$('#boost').onclick = () => { ensure(); boostOn = !boostOn; audio.setBoost(boostOn); $('#boost').classList.toggle('on', boostOn); };
+$('#susp').onclick = () => { ensure(); suspOn = !suspOn; (suspOn ? audio.suspend() : audio.resume()); $('#susp').classList.toggle('on', suspOn); $('#susp').textContent = suspOn ? 'resume' : 'suspend'; };
 $('#vol').oninput = (e) => audio.setVolume(+e.target.value);
 setInterval(() => { $('#st').textContent = audio.ready ? `ctx ${audio.ctx.state} · ${audio.ctx.sampleRate}Hz · t=${audio.ctx.currentTime.toFixed(1)}` : 'init 전'; }, 300);
 
@@ -136,37 +146,94 @@ function lowShare(buf, f = 200) { // f 아래 에너지 비율
   const x = buf.getChannelData(0), y = iir(x, lowpassCoef(f, buf.sampleRate)); let a = 0, b = 0;
   for (let i = 0; i < x.length; i++) { a += x[i] * x[i]; b += y[i] * y[i]; } return a > 0 ? b / a : 0;
 }
-async function off(dur, fn, sr = 48000) {
-  const ctx = new OfflineAudioContext(2, Math.ceil(dur * sr), sr), e = new Engine(ctx, { volume: 0.8 });
-  e.setListener(LP, LF); await fn(e, ctx); return ctx.startRendering();
+// 음높이(주기성): 40ms 창마다 70~400Hz 주기의 정규화 자기상관 최대값, 소리가 있는 창의 중앙값.
+// 성문 펄스 같은 음높이 있는 소리 ≈ 0.8~1, 잡음(지직) ≈ 0.1~0.3
+function periodicity(buf, t0, t1) {
+  const sr = buf.sampleRate, x = buf.getChannelData(0), W = Math.floor(sr * 0.04), lo = Math.floor(sr / 400), hi = Math.floor(sr / 70), v = [];
+  const end = Math.min(x.length - W - hi - 1, Math.floor(t1 * sr));
+  for (let i = Math.floor(t0 * sr); i < end; i += W) {
+    let e = 0; for (let j = 0; j < W; j++) e += x[i + j] * x[i + j];
+    if (e / W < 1e-6) continue;
+    let best = 0;
+    for (let L = lo; L <= hi; L++) { let s = 0, e2 = 0; for (let j = 0; j < W; j++) { const y = x[i + j + L]; s += x[i + j] * y; e2 += y * y; } if (e2 > 0) best = Math.max(best, s / Math.sqrt(e * e2)); }
+    v.push(best);
+  }
+  v.sort((a, b) => a - b); return { med: r2(v[v.length >> 1] ?? 0, 3), n: v.length };
 }
+// 끊김(리듬): 15ms 창(5ms 간격, 3점 평균) 에너지(dB)가 p10~p90 중간을 넘었다 내려오는 횟수 = 덩어리 수.
+// 무전 잡음 자체의 탁탁 끊김에 덜 흔들리게 살짝 부드럽게 봄
+function bursts(buf, t0, t1) {
+  const sr = buf.sampleRate, L = buf.getChannelData(0), W = Math.floor(sr * 0.015), H = Math.floor(sr * 0.005), fr = [];
+  for (let i = Math.floor(t0 * sr); i + W < Math.min(L.length, t1 * sr); i += H) { let s = 0; for (let j = i; j < i + W; j++) s += L[j] * L[j]; fr.push(s / W); }
+  const sm = fr.map((v, i) => 10 * Math.log10((fr[i - 1] ?? v) / 3 + v / 3 + (fr[i + 1] ?? v) / 3 + 1e-12));
+  const so = [...sm].sort((a, b) => a - b), p10 = so[Math.floor(so.length * 0.1)], p90 = so[Math.floor(so.length * 0.9)], th = (p10 + p90) / 2;
+  let n = 0, up = false; for (const v of sm) { if (!up && v > th + 2) { n++; up = true; } else if (up && v < th - 2) up = false; }
+  return { n, depthDb: r2(p90 - p10, 1) };
+}
+const hpf = (x, sr, f = 2000) => iir(x, highpassCoef(f, sr));
+function ild(buf) { // 2kHz 위 오른쪽-왼쪽 에너지 차(dB). + = 오른쪽
+  const L = hpf(buf.getChannelData(0), buf.sampleRate), Rr = hpf(buf.getChannelData(1), buf.sampleRate); let l = 0, r = 0;
+  for (let i = 0; i < L.length; i++) { l += L[i] * L[i]; r += Rr[i] * Rr[i]; } return r2(10 * Math.log10(r / Math.max(1e-20, l)), 1);
+}
+let OFFN = 0, OFF_RETRY = 0;
+// 오프라인 렌더 하나. 헤드리스 크롬이 몹시 바쁠 때 startRendering이 드물게 안 끝나는 일이 있어(같은 렌더 160번 반복으로는 재현 안 됨)
+// 30초 넘으면 한 번만 새 컨텍스트로 다시 렌더하고, 또 안 되면 실패로 보고한다(멈춰 있지 않게).
+async function off(dur, fn, o = {}, retry = 1) { // o: { L, F, boost, sr }
+  const sr = o.sr || 48000, ctx = new OfflineAudioContext(2, Math.ceil(dur * sr), sr), e = new Engine(ctx, { volume: 0.8, boost: !!o.boost });
+  e.setListener(o.L || LP, o.F || LF); await fn(e, ctx);
+  const n = ++OFFN, t = performance.now();
+  let to; const r = await Promise.race([ctx.startRendering(), new Promise((res) => { to = setTimeout(() => res(null), 30000); })]);
+  clearTimeout(to);
+  if (window.__CHECK_LOG) console.log('[off]', n, dur, r ? 'ok' : 'TIMEOUT', Math.round(performance.now() - t));
+  if (r) return r;
+  if (retry > 0) { OFF_RETRY++; return off(dur, fn, o, retry - 1); }
+  throw new Error(`오프라인 렌더가 30초 안에 안 끝남 (#${n}, ${dur}s, state ${ctx.state})`);
+}
+const at = (ctx, t, fn) => ctx.suspend(t).then(() => { fn(); return ctx.resume(); }); // 렌더 도중 t초에 fn 실행
+const v3 = (a, dy = 0) => ({ x: a[0], y: a[1] + dy, z: a[2] });
+const EAST = { x: 1, y: 0, z: 0 }, NORTH = { x: 0, y: 0, z: 1 };
 
 // ── 자동 검사 ──
-const SND = { knock: [2.2], beep: [1], chime: [5.2], switch: [0.8], door: [1.6], gate: [2], radioIn: [0.8], radioOut: [0.9], static: [2], footstep: [0.6],
-  stepOther: [1, { pos: [LP.x + 2.5, 0.05, LP.z + 1] }], paper: [1], flicker: [1.4], phoneRing: [7], phoneHang: [0.8], stinger: [2.6], gameover: [2.6], decide: [0.6],
-  breath: [3.2], warn: [2.4], clunk: [1.6], 'door:close': [1.6, { close: true }], 'door:lock': [0.8, { lock: true }], 'gate:close': [2, { close: true }] };
-const VOX = [['cityhall', SCRIPT.intro[0].t, {}], ['cityhall', SCRIPT.intro[2].t, {}], ['jiwoo', SCRIPT.intro[5].t, {}], ['jiwoo', SCRIPT.intro[3].t, {}, 'silent'],
-  ['senior', SCRIPT.senior.t, {}], ['senior', SCRIPT.fakeRadio.t, { radio: true }], ['senior', SCRIPT.senior.t, { radio: true }, 'radioCmp'], ['control', SCRIPT.controlReply.t, { radio: true }],
-  ['control', SCRIPT.controlReply.t, {}], ['drunk', SCRIPT.drunkAsk.t, {}], ['guest', SCRIPT.knock1.t, {}], ['guest', SCRIPT.knock2.t, {}], ['jiwoo', SCRIPT.controlCall.t, { radio: true }]];
+const SND = { knock: [2.2], beep: [1], chime: [5.2], switch: [0.8, { pos: [6.92, 1.3, 4.5] }], flashlight: [0.6], 'switch:flash': [0.6, { volume: 0.35 }], door: [1.6], gate: [2],
+  radioIn: [0.8], radioOut: [0.9], static: [2], footstep: [0.6], stepOther: [1, { pos: [LP.x + 2.5, 0.05, LP.z + 1] }], paper: [1], flicker: [1.4], phoneRing: [7], phoneHang: [0.8],
+  stinger: [2.6], gameover: [2.6], decide: [0.6], breath: [3.2], warn: [2.4], clunk: [1.6], chain: [1.6], handset: [0.8], handle: [1.6],
+  'door:close': [1.6, { close: true }], 'door:lock': [0.8, { lock: true }], 'gate:close': [2, { close: true }] };
+const NEAR = (dx, dz) => ({ pos: [LP.x + dx, 1.55, LP.z + dz] });
+// [화자, 대사, opts, 종류] 종류: radio | phone | field | far | guest | silent
+const VOX = [['cityhall', SCRIPT.intro[0].t, { phone: true }, 'phone'], ['cityhall', SCRIPT.intro[2].t, { phone: true }, 'phone'],
+  ['jiwoo', SCRIPT.intro[5].t, {}, 'field'], ['jiwoo', SCRIPT.intro[3].t, {}, 'silent'], ['senior', SCRIPT.senior.t, NEAR(1.6, -1.2), 'field'],
+  ['senior', SCRIPT.stairsVoice.t, { pos: v3(ANCHORS.stairsVoice, 1.5) }, 'far'], ['senior', SCRIPT.fakeRadio.t, { radio: true }, 'radio'],
+  ['control', SCRIPT.controlReply.t, { radio: true }, 'radio'], ['drunk', SCRIPT.drunkAsk.t, NEAR(2.2, 2), 'field'], ['drunk', SCRIPT.drunkLeave.t, NEAR(-2, 2), 'field'],
+  ['guest', SCRIPT.knock1.t, { pos: v3(ANCHORS.officeDoorOut, 1.5) }, 'guest'], ['guest', SCRIPT.knock2.t, { pos: v3(ANCHORS.officeDoorOut, 1.5) }, 'guest'],
+  ['jiwoo', SCRIPT.controlCall.t, { radio: true }, 'radio']];
 
 async function check() {
-  const R = { ok: true, fails: [], preInit: {}, sounds: {}, voices: {}, ambience: {}, tests: {}, order: {}, rt: {} };
+  try { return await check1(); } catch (e) { const R = window.RESULT_PARTIAL || {}; R.ok = false; (R.fails = R.fails || []).push('검사 중 에러: ' + e.message); R.summary = 'FAIL · 검사 중 에러'; window.RESULT = R; show(R); return R; }
+}
+async function check1() {
+  const R = window.RESULT_PARTIAL = { ok: true, fails: [], preInit: {}, sounds: {}, voices: {}, chatter: {}, ambience: {}, mix: {}, tests: {}, order: {}, rt: {} };
   const fail = (m) => { R.ok = false; R.fails.push(m); };
-  const t00 = performance.now();
-  // 1) init 전: AudioContext가 없어야 하고, 무엇을 불러도 에러 없이 무시
+  const t00 = performance.now(); let tl = t00; R.steps = {};
+  const step = (name) => { const n = performance.now(); R.steps[name] = Math.round(n - tl); tl = n; if (window.__CHECK_LOG) console.log('[check]', name, R.steps[name]); };
+  // 1) init 전: AudioContext가 없어야 하고, 무엇을 불러도 에러 없이 무시 (새 API 포함)
   R.preInit.acAtLoad = window.__AC_COUNT;
   if (!audio.ready) {
     try {
       audio.setListener(LP, LF); audio.ambience(true); audio.setViolation(1); audio.setVolume(0.5); audio.silence(0.7);
-      for (const n of PLAY_NAMES) if (audio.play(n, { pos: [0, 0, 0] }) !== null) fail('init 전 play가 null이 아님: ' + n);
+      audio.hush(true); audio.hush(false, 0.2); audio.setBoost(true); audio.setBoost(false);
+      const sp = audio.suspend(), rp = audio.resume(); R.preInit.suspendPromise = sp instanceof Promise && rp instanceof Promise;
+      R.preInit.suspendResult = await sp; R.preInit.resumeResult = await rp;
+      for (const n of PLAY_NAMES.concat(EXTRA_NAMES)) if (audio.play(n, { pos: [0, 0, 0] }) !== null) fail('init 전 play가 null이 아님: ' + n);
       const p = audio.voice('senior', '…밥은 먹고 다니냐.'); R.preInit.voicePromise = p instanceof Promise;
       const t = performance.now(); await audio.voice('guest', '네.'); R.preInit.voiceWaitMs = Math.round(performance.now() - t);
       audio.ambience(false); audio.setViolation(0); audio.setVolume(0.8);
     } catch (e) { fail('init 전 호출에서 에러: ' + e.message); }
     R.preInit.acAfterCalls = window.__AC_COUNT;
     if (window.__AC_COUNT !== 0) fail('init 전에 AudioContext가 만들어짐');
+    if (R.preInit.suspendResult !== false || R.preInit.resumeResult !== false) fail('init 전 suspend/resume이 조용히 무시되지 않음');
   } else R.preInit.skipped = 'already init';
 
+  step('preInit');
   // 2) 모든 play 이름을 OfflineAudioContext로 렌더
   for (const [key, [dur, o = {}]] of Object.entries(SND)) {
     const name = key.split(':')[0];
@@ -176,27 +243,50 @@ async function check() {
     if (s.peak < 0.004) fail(`${key}: 무음 (peak ${s.peak})`);
     if (s.peak >= 0.95 || s.clip) fail(`${key}: 클리핑 (peak ${s.peak})`);
   }
-  // 3) 대사
-  for (const [sp, text, o, tag] of VOX) {
-    const key = `${sp}${o.radio ? '/radio' : ''}${tag ? ':' + tag : ''}`;
-    const exp = voiceDuration(sp, text, o), plan = planVoice(sp, text);
-    let h; const buf = await off(exp + 1.2, (e) => { e.revIn.gain.value = 0; h = e.voice(sp, text, o); }); // 길이는 리버브 꼬리 빼고 잼
-    const s = stats(buf);
-    s.expect = r2(exp, 3); s.handle = r2(h.t1 - h.t0, 3); s.contract = r2(plan.chars * 0.07 * SPEAKERS[sp].speed, 3); s.ratio = r2(plan.total / Math.max(0.01, plan.chars * 0.07 * SPEAKERS[sp].speed), 2);
-    s.low200 = r2(lowShare(buf), 3);
+  step('sounds');
+  // 3) 대사: 길이(핸들 = voiceDuration, 무전·전화는 실제 소리 길이도), NaN·클리핑, 종류별 크기
+  for (const [sp, text, o, kind] of VOX) {
+    let key = `${sp}/${kind}`; for (let i = 2; R.voices[key]; i++) key = `${sp}/${kind}#${i}`;
+    const exp = voiceDuration(sp, text, o);
+    if (window.__CHECK_LOG) console.log('[check] voice', key);
+    let h; const buf = await off(exp + 1.2, (e) => { if (kind !== 'far') e.revIn.gain.value = 0; h = e.voice(sp, text, o); }); // 길이는 리버브 꼬리 빼고 잼
+    const s = stats(buf); s.expect = r2(exp, 3); s.handle = r2(h.t1 - h.t0, 3);
     R.voices[key] = s;
     if (s.nan) fail(`voice ${key}: NaN`);
-    if (s.peak < 0.004) fail(`voice ${key}: 무음`);
-    if (s.peak >= 0.95) fail(`voice ${key}: 클리핑 ${s.peak}`);
-    if (tag !== 'silent' && Math.abs(s.dur - (exp - (o.radio ? 0 : 0.05))) > 0.35) fail(`voice ${key}: 길이 ${s.dur} vs 예상 ${exp}`);
-    if (tag !== 'silent' && (s.ratio < 0.7 || s.ratio > 1.45)) fail(`voice ${key}: 글자수×0.07×speed 대비 ${s.ratio}`);
+    if (s.peak >= 0.95 || s.clip) fail(`voice ${key}: 클리핑 ${s.peak}`);
+    if (Math.abs(s.handle - exp) > 0.02) fail(`voice ${key}: 핸들 길이 ${s.handle} ≠ voiceDuration ${r2(exp, 3)}`);
+    if ((kind === 'radio' || kind === 'phone') && Math.abs(s.dur - (exp - (kind === 'phone' ? 0.05 : 0))) > 0.35) fail(`voice ${key}: 소리 길이 ${s.dur} vs 예상 ${r2(exp, 3)}`);
+    if (kind === 'radio' && s.lufsM < -34) fail(`voice ${key}: 무전이 너무 작음 ${s.lufsM}`);
+    if (kind === 'phone' && (s.lufsM < -38 || s.lufsM > -24)) fail(`voice ${key}: 전화 크기 ${s.lufsM} (−38~−24)`);
+    if (kind === 'field' && s.peak < 0.004) fail(`voice ${key}: 현장 대사에 숨·몸짓 소리가 없음`);
+    if (kind === 'guest' && (s.peak > 0.03 || s.lufsM > -45)) fail(`voice ${key}: 손님 소리가 너무 큼 (peak ${s.peak}, ${s.lufsM}) — 거의 무음이어야 함`);
   }
-  if (!(R.voices['senior/radio:radioCmp'].low200 < R.voices['senior'].low200 * 0.3)) fail('무전 필터: 저역이 충분히 안 빠짐');
-  // 4) 환경음 + 위반 단계
+  step('voices');
+  // 4) 무전·전화 '지직': 음높이 없음(주기성 낮음) + 음절 박자로 끊김 + 저역은 빠짐. 양성 대조: 같은 무전 체인에 120Hz 톱니파
+  {
+    const ref = await off(1.5, (e) => { const d = e._dest({ pos: null }, null, 0, 0.3, e.vbus); const r = e._radioChain(d); e._osc(r, 0, 1.2, { type: 'sawtooth', f: 120, f2: 140, env: [[0, 0], [0.02, 0.6], [1.15, 0.6], [1.2, 0]] }); });
+    R.chatter.pitchedRef = periodicity(ref, 0.1, 1.1).med;
+    if (!(R.chatter.pitchedRef > 0.7)) fail('주기성 검사기가 음높이 있는 소리를 못 잡음 ' + R.chatter.pitchedRef);
+    for (const [sp, line, o] of [['senior', SCRIPT.fakeRadio, { radio: true }], ['control', SCRIPT.controlReply, { radio: true }], ['jiwoo', SCRIPT.controlCall, { radio: true }], ['cityhall', SCRIPT.intro[0], { phone: true }], ['cityhall', SCRIPT.intro[4], { phone: true }]]) {
+      const T = readTime(line.t), vt = o.radio ? 0.13 : 0, key = sp + (o.radio ? '/radio' : '/phone');
+      const buf = await off(T + 0.8, (e) => { e.revIn.gain.value = 0; e.voice(sp, line.t, o); });
+      const syl = planVoice(sp, line.t).syl, bu = bursts(buf, vt + 0.02, vt + T), pe = periodicity(buf, vt + 0.05, vt + T - 0.05);
+      const body = stats(buf, vt + 0.25, vt + T - 0.15);
+      const c = { syl, bursts: bu.n, depthDb: bu.depthDb, period: pe.med, frames: pe.n, bodyLufs: body.lufsM, low200: r2(lowShare(buf), 3) };
+      R.chatter[key + (R.chatter[key] ? '#2' : '')] = c;
+      if (!(c.period < 0.45)) fail(`${key}: 음높이가 들림 (주기성 ${c.period}) — 음높이 없는 지직이어야 함`);
+      if (!(c.bursts >= syl * 0.45 && c.bursts <= syl * 1.15 + 1)) fail(`${key}: 끊김 ${c.bursts}개 vs 음절 ${syl} — 음절 박자로 끊겨야 함`);
+      if (!(c.depthDb > 6)) fail(`${key}: 끊김이 약함 (${c.depthDb}dB)`);
+      if (o.radio && !(c.low200 < 0.1)) fail(`${key}: 무전 필터 저역이 안 빠짐 ${c.low200}`);
+    }
+  }
+  step('chatter');
+  // 5) 환경음 + 위반 단계
   const amb = {};
   for (const n of [0, 1, 2]) {
     const buf = await off(7, (e) => { e.setViolation(n, true); e.ambience(true, { fade: 0.05 }); e.clunk(3.0); });
     const s = stats(buf, 1, 7); s.hum120 = r2(goertzel(buf, 120, 1, 7) * 1e5, 2); s.hum113 = r2(goertzel(buf, 113.3, 1, 7) * 1e5, 2);
+    s.floor = r2([104, 108.5, 125.5, 131].reduce((a, f) => a + goertzel(buf, f, 1, 7), 0) / 4 * 1e5, 2); // 주변 주파수 = 팬 잡음 바닥
     s.clunkWin = stats(buf, 2.95, 3.6).st50;
     amb[n] = s; R.ambience['v' + n] = s;
     if (s.nan || s.peak < 0.0005) fail(`ambience v${n}: 무음/NaN`);
@@ -204,9 +294,39 @@ async function check() {
   if (!(amb[0].rms > amb[1].rms && amb[1].rms > amb[2].rms)) fail('ambience: 위반이 늘어도 층이 안 줄어듦');
   if (!(amb[0].hum120 > 3 * amb[0].hum113)) fail('ambience v0: 형광등 120Hz가 안 보임');
   if (!(amb[1].hum113 > 3 * amb[1].hum120)) fail('ambience v1: 형광등 음높이가 안 내려감');
-  if (!(amb[2].hum113 < amb[1].hum113 * 0.1 && amb[2].hum120 < amb[0].hum120 * 0.1)) fail('ambience v2: 형광등이 남아 있음');
+  if (!(amb[2].hum113 < Math.max(amb[1].hum113 * 0.1, amb[2].floor * 4) && amb[2].hum120 < Math.max(amb[0].hum120 * 0.1, amb[2].floor * 4))) fail('ambience v2: 형광등이 남아 있음');
   if (!(amb[0].clunkWin > amb[1].clunkWin * 2)) fail('ambience: 에스컬레이터 덜컥이 v0에서 안 들리거나 v1에서 남음');
-  // 5) 차임 위반 단계 (음 하나 반음 틀림, 한 음 빠짐)
+  step('ambience');
+  // 6) hush: 환경음 바닥만 꺼지고(효과음은 그대로), 끄면 돌아옴
+  {
+    const run = (h) => off(8, (e, c) => { e.ambience(true, { fade: 0.05 }); e.revIn.gain.value = 0;
+      if (h) { at(c, 2, () => e.hush(true, 0.3)); at(c, 5, () => e.hush(false, 0.3)); }
+      e.play('stepOther', { pos: [LP.x + 2, 0.05, LP.z], delay: 3.5 }); });
+    const a = await run(false), b = await run(true), w = (buf, t0, t1) => stats(buf, t0, t1).rms;
+    const H = { before: r2(w(b, 1, 1.9) / w(a, 1, 1.9), 3), during: r2(w(b, 2.5, 3.4) / w(a, 2.5, 3.4), 3), after: r2(w(b, 6, 7.8) / w(a, 6, 7.8), 3),
+      stepDuring: stats(b, 3.5, 3.8).peak, stepRef: stats(a, 3.5, 3.8).peak };
+    R.tests.hush = H;
+    if (!(H.during < 0.03)) fail('hush: 환경음이 안 꺼짐 ' + H.during);
+    if (!(H.after > 0.8 && H.after < 1.25 && H.before > 0.8)) fail('hush: 되돌아오지 않음');
+    if (!(H.stepDuring > H.stepRef * 0.7)) fail('hush: 효과음까지 줄어듦');
+  }
+  step('hush');
+  // 7) 손님 대사: 환경음이 0.3초에 걸쳐 0.25로 가라앉았다 끝나면 돌아옴 (압력 서브는 vbus라 끄고 환경음만 비교)
+  {
+    const gt = SCRIPT.knock1.t, gd = voiceDuration('guest', gt), t0 = 2;
+    const run = (g, stopAt) => off(t0 + gd + 3.5, (e, c) => { e.ambience(true, { fade: 0.05 }); e.vbus.gain.value = 0;
+      if (g) { const h = e.voice('guest', gt, { pos: v3(ANCHORS.officeDoorOut, 1.5), delay: t0 }); if (stopAt) at(c, stopAt, () => e.stopAll()); } });
+    const a = await run(false), b = await run(true), c2 = await run(true, t0 + 0.8), w = (buf, x, y) => stats(buf, x, y).rms;
+    const G = { before: r2(w(b, 0.8, 1.9) / w(a, 0.8, 1.9), 3), ramp: r2(w(b, t0 + 0.05, t0 + 0.15) / w(a, t0 + 0.05, t0 + 0.15), 3), during: r2(w(b, t0 + 0.4, t0 + gd - 0.05) / w(a, t0 + 0.4, t0 + gd - 0.05), 3),
+      after: r2(w(b, t0 + gd + 1.0, t0 + gd + 3.3) / w(a, t0 + gd + 1.0, t0 + gd + 3.3), 3), afterStop: r2(w(c2, t0 + 1.5, t0 + gd - 0.05) / w(a, t0 + 1.5, t0 + gd - 0.05), 3) };
+    R.tests.guestDuck = G;
+    if (!(G.during > 0.18 && G.during < 0.33)) fail('손님 대사 중 환경음이 0.25로 안 내려감 ' + G.during);
+    if (!(G.ramp > G.during * 1.4)) fail('손님 대사: 환경음이 0.3초에 걸쳐 내려가지 않고 뚝 끊김');
+    if (!(G.before > 0.85 && G.after > 0.85 && G.after < 1.2)) fail('손님 대사 뒤 환경음이 안 돌아옴');
+    if (!(G.afterStop > 0.8)) fail('손님 대사를 멈춰도(stopAll) 환경음이 안 돌아옴');
+  }
+  step('guestDuck');
+  // 8) 차임 위반 단계 (음 하나 반음 틀림, 한 음 빠짐)
   const ch = {};
   for (const n of [0, 1, 2]) {
     const buf = await off(5.2, (e) => { e.setViolation(n, true); e.play('chime'); });
@@ -215,11 +335,11 @@ async function check() {
   if (!(ch[0].d587 > 4 * ch[0].cs554)) fail('chime v0: 둘째 음 레(587)가 아님');
   if (!(ch[1].cs554 > 4 * ch[1].d587)) fail('chime v1: 둘째 음이 도#(554)로 안 틀어짐');
   if (!(ch[2].c523 < ch[0].c523 * 0.15)) fail('chime v2: 마지막 음이 안 빠짐');
-  // 6) silence(0.7)
+  step('chime');
+  // 9) silence(0.7)
   {
     const buf = await off(4, (e) => { e.ambience(true, { fade: 0.05 }); e.play('warn', { dur: 3.4, volume: 0.3 }); e.silence(0.7, 2.0); });
     const b = stats(buf, 1.2, 1.9).rms, d = stats(buf, 2.1, 2.65).rms, a = stats(buf, 2.85, 3.4).rms;
-    // 0.7초 끝에 바로 부른 beep 첫머리가 살아 있는지 (게임이 silence(3) 직후 beep을 부름)
     const bb = await off(1.2, (e) => { e.silence(0.7); e.play('beep', { delay: 0.7 }); });
     const onset = stats(bb, 0.7, 0.74).peak, ref = stats(bb, 0.74, 0.78).peak;
     R.tests.silence = { before: b, during: d, after: a, dropDb: r2(db(d) - db(b), 1), beepOnsetRatio: r2(onset / Math.max(1e-6, ref), 2) };
@@ -227,37 +347,86 @@ async function check() {
     if (!(d < b * 0.02)) fail('silence: 0.7초 동안 충분히 안 줄어듦');
     if (!(a > b * 0.5)) fail('silence: 복귀 안 됨');
   }
-  // 7) gameover: 환경음 + 대사 도중 → 빨려 들어가 무음 → 그 뒤 beep은 정상
+  step('silence');
+  // 10) gameover: 환경음 + 대사 도중 → 빨려 들어가 무음 → 그 뒤 beep은 정상
   {
     const buf = await off(4.6, (e) => { e.ambience(true, { fade: 0.05 }); e.voice('control', SCRIPT.controlReply.t, { radio: true }); e.play('gameover', { delay: 1.0 }); e.play('beep', { delay: 3.6 }); });
-    const pre = stats(buf, 0.3, 0.95), suck = stats(buf, 1.0, 2.8), tail = stats(buf, 2.9, 3.55), beep = stats(buf, 3.6, 3.95);
-    R.tests.gameover = { pre: pre.rms, suckPeak: suck.peak, tailRms: tail.rms, tailPeak: tail.peak, beepAfter: beep.peak };
+    const pre = stats(buf, 0.3, 0.95), tail = stats(buf, 2.9, 3.55), beep = stats(buf, 3.6, 3.95);
+    R.tests.gameover = { pre: pre.rms, tailRms: tail.rms, tailPeak: tail.peak, beepAfter: beep.peak };
     if (!(tail.peak < 0.002)) fail('gameover: 끝난 뒤에도 소리가 남음 ' + tail.peak);
     if (!(beep.peak > 0.05)) fail('gameover 뒤 beep이 안 들림');
   }
-  // 8) HRTF: 오른쪽(+z)에 둔 구두 소리는 오른쪽 채널이 더 큼 (리버브 끄고)
+  step('gameover');
+  // 11) HRTF: 오른쪽(+z)에 둔 소리는 오른쪽 채널이 더 큼 (리버브 끄고). 체인·문손잡이도 pos를 따름
   {
-    const buf = await off(1.0, (e) => { e.revIn.gain.value = 0; e.play('stepOther', { pos: [LP.x, LP.y, LP.z + 2] }); });
-    const hp = (x) => iir(x, highpassCoef(2000, buf.sampleRate)); // 저역 쿵은 양쪽 귀 차이가 거의 없으니 2kHz 위로만 비교
-    const L = hp(buf.getChannelData(0)), Rr = hp(buf.getChannelData(1)); let l = 0, r = 0; for (let i = 0; i < L.length; i++) { l += L[i] * L[i]; r += Rr[i] * Rr[i]; }
-    R.tests.hrtfRightDb = r2(10 * Math.log10(r / l), 1);
-    if (!(r > l * 2)) fail('HRTF: 오른쪽 소리가 오른쪽에서 안 들림');
+    const dir = async (name, o) => ild(await off(1.6, (e) => { e.revIn.gain.value = 0; e.play(name, o); }));
+    R.tests.hrtfRightDb = await dir('stepOther', { pos: [LP.x, LP.y, LP.z + 2] });
+    R.tests.hrtfChainDb = await dir('chain', { pos: [LP.x, LP.y, LP.z + 2] });
+    R.tests.hrtfHandleLeftDb = await dir('handle', { pos: [LP.x, LP.y, LP.z - 2] });
+    if (!(R.tests.hrtfRightDb > 3)) fail('HRTF: 오른쪽 발소리가 오른쪽에서 안 들림');
+    if (!(R.tests.hrtfChainDb > 3)) fail('chain: pos 방향이 안 먹음');
+    if (!(R.tests.hrtfHandleLeftDb < -3)) fail('handle: pos 방향이 안 먹음');
   }
-  // 8b) 작은 신호 이득: 마스터 체인(컴프 메이크업 상쇄)이 볼륨 0.8 그대로 나오는지
+  step('hrtf');
+  // 12) 작은 신호 이득(볼륨 0.8 그대로) + 작은 소리 키우기(boost): 작은 신호 +7~11dB, 위반 신호는 ±2dB 안, 클리핑 없음
   {
-    const buf = await off(1.0, (e, c) => { const o = c.createOscillator(); o.frequency.value = 1000; const g = c.createGain(); g.gain.value = 0.01; o.connect(g); g.connect(e.sfx); o.start(0); });
-    R.tests.smallGain = r2(stats(buf, 0.5, 1).peak / (0.01 * 0.8), 3);
+    const small = async (boost) => r2(stats(await off(1.0, (e, c) => { const o = c.createOscillator(); o.frequency.value = 1000; const g = c.createGain(); g.gain.value = 0.01; o.connect(g); g.connect(e.sfx); o.start(0); }, { boost }), 0.5, 1).peak / (0.01 * 0.8), 3);
+    const viol = async (boost) => stats(await off(3, (e) => { e.play('beep'); e.play('stinger'); e.play('flicker'); }, { boost }));
+    R.tests.smallGain = await small(false); R.tests.smallGainBoost = await small(true);
+    const vn = await viol(false), vb = await viol(true);
+    R.tests.boost = { smallDb: r2(db(R.tests.smallGainBoost / R.tests.smallGain), 1), violN: vn.lufsM, violB: vb.lufsM, peakB: vb.peak };
+    // 실시간으로 켰다 끄기(setTargetAtTime): 1초 뒤 켜면 그 뒤 작은 신호가 커짐
+    const sw = await off(2.5, (e, c) => { const o = c.createOscillator(); o.frequency.value = 1000; const g = c.createGain(); g.gain.value = 0.01; o.connect(g); g.connect(e.sfx); o.start(0); at(c, 1, () => e.setBoost(true)); });
+    R.tests.boost.ramp = r2(db(stats(sw, 2, 2.5).peak / stats(sw, 0.5, 0.95).peak), 1);
+    if (Math.abs(R.tests.smallGain - 1) > 0.05) fail('마스터 체인 작은 신호 이득이 1이 아님 ' + R.tests.smallGain);
+    if (!(R.tests.boost.smallDb > 7 && R.tests.boost.smallDb < 11)) fail('boost: 작은 신호가 +7~11dB 안 커짐 ' + R.tests.boost.smallDb);
+    if (Math.abs(vb.lufsM - vn.lufsM) > 2) fail('boost: 위반 신호 크기가 2dB 넘게 바뀜');
+    if (vb.peak >= 0.95 || vb.clip) fail('boost: 클리핑');
+    if (Math.abs(R.tests.boost.ramp - R.tests.boost.smallDb) > 1) fail('boost: 실시간 전환이 안 먹음 ' + R.tests.boost.ramp);
   }
-  // 9) 상대 크기: 환경음 << 대사 < beep < stinger (LUFS-M 최대)
-  const vk = Object.entries(R.voices).filter(([k]) => !k.includes(':')).map(([, v]) => v.lufsM);
-  R.order = { ambience: amb[0].lufsM, voiceMin: Math.min(...vk), voiceMax: Math.max(...vk), voiceAvg: r2(vk.reduce((a, b) => a + b, 0) / vk.length, 1), beep: R.sounds.beep.lufsM, stinger: R.sounds.stinger.lufsM };
+  step('boost');
+  // 13) 믹스: 실제 자리에서 잰 LUFS-M. 환경음 바닥 위로 남 발소리·decide·현장 대사가 +3~+8dB(여유 +10),
+  //     계단 아래 목소리는 −56~−44에서 방향이 들리고, 위반 신호가 가장 큼
+  {
+    const M = R.mix, L = (b, a, z) => stats(b, a, z).lufsM, PS = { x: 4.2, y: 1.6, z: 3.4 };
+    const avg = async (n, f) => { let s = 0; for (let i = 0; i < n; i++) s += 10 ** (await f() / 10); return r2(10 * Math.log10(s / n), 1); }; // 잡음 시작점이 무작위라 몇 번 평균
+    M.amb = L(await off(6, (e) => e.ambience(true, { fade: 0.05 }), { L: PS, F: EAST }), 1, 6);
+    M.stepOther5m = await avg(3, async () => L(await off(1.2, (e) => e.play('stepOther', { pos: { x: 4.2, y: 0.05, z: -1.6 } }), { L: PS, F: EAST })));
+    M.decide3m = await avg(4, async () => L(await off(0.8, (e) => e.play('decide', { pos: { x: 7.2, y: 0.6, z: 3.4 } }), { L: PS, F: EAST })));
+    M.senior2m = L(await off(3, (e) => e.voice('senior', SCRIPT.senior.t, { pos: { x: 3.0, y: 1.55, z: 2.2 } }), { L: PS, F: { x: -1.2, y: 0, z: -1.2 } }));
+    M.drunk3m = L(await off(4, (e) => e.voice('drunk', SCRIPT.drunkAsk.t, { pos: { x: 13, y: 1.5, z: 9.3 } }), { L: { x: 11, y: 1.6, z: 6.5 }, F: NORTH }));
+    const st = await off(4, (e) => e.voice('senior', SCRIPT.stairsVoice.t, { pos: v3(ANCHORS.stairsVoice, 1.5) }), { L: { x: 16, y: 1.6, z: 15 }, F: EAST });
+    M.stairsTop = L(st); M.stairsIldEast = ild(st); // 계단 위에서 동쪽을 보면 계단 아래(북쪽)는 오른쪽
+    M.flashlight = L(await off(1, (e) => e.play('switch', { volume: 0.35 }), { L: PS, F: EAST }));
+    M.phone = L(await off(4, (e) => e.voice('cityhall', SCRIPT.intro[0].t, { phone: true }), { L: PS, F: EAST }));
+    M.radio = L(await off(5, (e) => e.voice('senior', SCRIPT.fakeRadio.t, { radio: true }), { L: PS, F: EAST }));
+    M.knock = L(await off(2, (e) => e.play('knock', { pos: v3(ANCHORS.officeDoorOut, 1.25) }), { L: PS, F: EAST }));
+    const vc = await off(4, (e) => { e.play('beep'); e.play('stinger'); e.play('flicker'); }, { L: PS, F: EAST });
+    M.violation = L(vc); M.violationPeak = stats(vc).peak;
+    for (const k of ['stepOther5m', 'decide3m', 'senior2m', 'drunk3m']) {
+      M[k + 'OverAmb'] = r2(M[k] - M.amb, 1);
+      if (!(M[k] >= M.amb + 3)) fail(`믹스: ${k} ${M[k]}이 환경음 ${M.amb}보다 3dB 넘게 안 올라옴`);
+      if (!(M[k] <= M.amb + 10)) fail(`믹스: ${k} ${M[k]}이 환경음보다 너무 큼`);
+    }
+    if (!(M.stairsTop > -56 && M.stairsTop < -44)) fail(`믹스: 계단 아래 목소리 ${M.stairsTop} (−56~−44)`);
+    if (!(M.stairsIldEast > 3)) fail('믹스: 계단 아래 목소리 방향이 안 들림 ' + M.stairsIldEast);
+    const others = Object.entries(M).filter(([k]) => !/violation|OverAmb|Ild/.test(k));
+    for (const [k, v] of others) if (!(v < M.violation - 2)) fail(`믹스: ${k} ${v} ≥ 위반 신호 ${M.violation}`);
+    if (M.violationPeak >= 0.95) fail('믹스: 위반 신호 클리핑');
+  }
+  step('mix');
+  // 14) 크기 순서 (마스터 체인 포함, 기본 자리)
+  const fieldK = Object.entries(R.voices).filter(([k]) => /\/field/.test(k)).map(([, v]) => v.lufsM);
+  const commK = Object.entries(R.voices).filter(([k]) => /\/(radio|phone)/.test(k)).map(([, v]) => v.lufsM);
+  R.order = { ambience: amb[0].lufsM, fieldMin: Math.min(...fieldK), fieldMax: Math.max(...fieldK), commMin: Math.min(...commK), commMax: Math.max(...commK), beep: R.sounds.beep.lufsM, stinger: R.sounds.stinger.lufsM };
   const O = R.order;
-  if (!(O.ambience + 12 < O.voiceMin)) fail('크기 순서: 환경음이 대사보다 충분히 작지 않음');
-  if (!(O.voiceMax < O.beep)) fail('크기 순서: 대사 ≥ beep');
+  if (!(O.commMax < O.beep)) fail('크기 순서: 무전·전화 ≥ beep');
+  if (!(O.fieldMax < O.commMin)) fail('크기 순서: 현장 숨소리 ≥ 무전·전화');
   if (!(O.beep < O.stinger)) fail('크기 순서: beep ≥ stinger');
   R.offlineMs = Math.round(performance.now() - t00);
 
-  // 10) 실제 AudioContext (init 뒤): 상태, AnalyserNode로 신호 확인, voice Promise 길이
+  step('order');
+  // 15) 실제 AudioContext (init 뒤): 상태, AnalyserNode로 신호 확인, voice Promise 길이, suspend/resume
   try {
     const before = window.__AC_COUNT; audio.init(); audio.setListener(LP, LF);
     R.rt.acCreated = window.__AC_COUNT - before; R.rt.state0 = audio.ctx.state;
@@ -269,7 +438,13 @@ async function check() {
     R.rt.beepPeak = r2(pk, 3);
     const t = performance.now(), txt = '확인.'; await audio.voice('control', txt, { volume: 0.4 });
     R.rt.voiceMs = Math.round(performance.now() - t); R.rt.voiceExpectMs = Math.round(voiceDuration('control', txt) * 1000);
-    audio.ambience(true); audio.setViolation(1); audio.silence(0.2); audio.setVolume(0.8); await sleep(300); audio.ambience(false); audio.setViolation(0);
+    audio.ambience(true); audio.setViolation(1); audio.silence(0.2); audio.setVolume(0.8); audio.hush(true, 0.1); audio.setBoost(true); await sleep(300);
+    R.rt.hushed = audio.engine.hushed; R.rt.boost = audio.engine.boost; audio.hush(false, 0.1); audio.setBoost(false); audio.ambience(false); audio.setViolation(0);
+    // suspend → 시계가 멈춤, init()을 다시 불러도 그대로, resume → 다시 감
+    R.rt.suspendOk = await audio.suspend(); R.rt.stateSuspended = audio.ctx.state;
+    const ct = audio.ctx.currentTime; await sleep(150); R.rt.clockFrozen = audio.ctx.currentTime === ct;
+    audio.init(); await sleep(60); R.rt.stateAfterInitWhilePaused = audio.ctx.state;
+    R.rt.resumeOk = await audio.resume(); R.rt.stateResumed = audio.ctx.state;
     // 게임오버(실시간): 타이머로 리버브/에코를 새로 만들고, 그 뒤 beep이 다시 들려야 함. init 두 번째는 컨텍스트를 새로 안 만듦
     audio.init(); R.rt.acAfterSecondInit = window.__AC_COUNT - before;
     audio.ambience(true); const fx0 = audio.engine.fx; audio.play('gameover', { volume: 0.3 }); await sleep(2300);
@@ -281,10 +456,18 @@ async function check() {
     if (R.rt.acAfterSecondInit !== 1) fail('init 두 번째에 AudioContext가 또 만들어짐');
     if (!R.rt.fxRebuilt || R.rt.ambAfterGameover) fail('실시간 게임오버 정리(리버브 재생성/환경음 끔)가 안 됨');
     if (!R.rt.listenerArray) fail('setListener 배열 입력이 안 먹음');
-    if (R.rt.state === 'running' && !(pk > 0.01 && pk2 > 0.01)) fail('실제 컨텍스트: beep 신호가 Analyser에 안 잡힘');
+    if (!R.rt.hushed || !R.rt.boost) fail('실제 컨텍스트: hush/setBoost 상태가 안 바뀜');
+    if (R.rt.state === 'running') {
+      if (!(pk > 0.01 && pk2 > 0.01)) fail('실제 컨텍스트: beep 신호가 Analyser에 안 잡힘');
+      if (!R.rt.suspendOk || R.rt.stateSuspended !== 'suspended' || !R.rt.clockFrozen) fail('suspend가 안 됨');
+      if (R.rt.stateAfterInitWhilePaused !== 'suspended') fail('suspend 중 init()이 멋대로 resume함');
+      if (!R.rt.resumeOk || R.rt.stateResumed !== 'running') fail('resume이 안 됨');
+    }
     if (Math.abs(R.rt.voiceMs - R.rt.voiceExpectMs) > 250) fail('voice Promise 길이가 예상과 다름');
   } catch (e) { fail('실제 컨텍스트 검사 에러: ' + e.message); }
 
+  step('rt');
+  R.offlineRenders = OFFN; R.offlineRetries = OFF_RETRY;
   R.summary = `${R.ok ? 'OK' : 'FAIL'} · 소리 ${Object.keys(R.sounds).length} · 대사 ${Object.keys(R.voices).length} · 실패 ${R.fails.length} · ${R.offlineMs}ms`;
   window.RESULT = R; show(R); return R;
 }
@@ -293,16 +476,20 @@ function CHIME_TEST(buf) {
   return { d587: r2(goertzel(buf, 587.33, g + 0.03, g + 0.5) * k, 2), cs554: r2(goertzel(buf, 554.37, g + 0.03, g + 0.5) * k, 2), c523: r2(goertzel(buf, 523.25, 3 * g + 0.03, 3 * g + 0.5) * k, 2) };
 }
 function table(title, obj, cols) {
+  obj = obj || {};
   let h = `<h2>${title}</h2><table><tr><th></th>${cols.map((c) => `<th>${c}</th>`).join('')}</tr>`;
   for (const [k, v] of Object.entries(obj)) h += `<tr><td>${k}</td>${cols.map((c) => `<td class="${c === 'peak' && v[c] > 0.9 ? 'bad' : ''}">${v[c] ?? ''}</td>`).join('')}</tr>`;
   return h + '</table>';
 }
 function show(R) {
   $('#sum').textContent = R.summary; $('#sum').className = R.ok ? 'ok' : 'bad';
-  $('#out').innerHTML = (R.fails.length ? `<div class="bad">${R.fails.join('<br>')}</div>` : '')
+  $('#out').innerHTML = ((R.fails || []).length ? `<div class="bad">${R.fails.join('<br>')}</div>` : '')
     + table('play (offline 렌더, 마스터 체인 포함)', R.sounds, ['lufsM', 'st50', 'rmsAct', 'peak', 'dur', 'nan', 'clip'])
-    + table('voice', R.voices, ['lufsM', 'st50', 'peak', 'dur', 'expect', 'contract', 'ratio', 'low200'])
-    + table('ambience (1~7초)', R.ambience, ['lufsM', 'rms', 'peak', 'hum120', 'hum113', 'clunkWin'])
+    + table('voice (합성 말소리 없음: 무전 지직·전화 웅웅·현장 숨/몸짓·손님 무음)', R.voices, ['lufsM', 'st50', 'peak', 'dur', 'expect', 'handle'])
+    + table('무전·전화 지직: 음높이 없음 + 음절 박자 끊김', Object.fromEntries(Object.entries(R.chatter || {}).filter(([, v]) => typeof v === 'object')), ['syl', 'bursts', 'depthDb', 'period', 'bodyLufs', 'low200'])
+    + `<div class="muted">주기성 양성 대조(120Hz 톱니파, 같은 무전 체인): ${(R.chatter || {}).pitchedRef}</div>`
+    + table('믹스 (실제 자리, LUFS-M 최대)', Object.fromEntries(Object.entries(R.mix || {}).map(([k, v]) => [k, { value: v }])), ['value'])
+    + table('ambience (1~7초)', R.ambience, ['lufsM', 'rms', 'peak', 'hum120', 'hum113', 'floor', 'clunkWin'])
     + `<h2>기타</h2><pre>${JSON.stringify({ order: R.order, tests: R.tests, preInit: R.preInit, rt: R.rt }, null, 1)}</pre>`;
 }
 $('#run').onclick = () => check();
@@ -317,7 +504,7 @@ async function wav(kind, a, b, o = {}, dur = 3) {
   let s = ''; const u = new Uint8Array(ab); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
   return btoa(s);
 }
-window.T = { check, stats, off, goertzel, wav };
+window.T = { check, stats, off, goertzel, wav, periodicity, bursts, ild };
 </script>
 </body>
 </html>

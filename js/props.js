@@ -152,13 +152,13 @@ function senior() {
     dims: { hipY: 0.9 },
     // 고개를 숙여 근무모 챙이 눈을 가림: 1m에서 봐도 얼굴은 챙 그늘 아래 어두운 면일 뿐
     pose: { lean: 0.1, headFwd: 0.06, headRx: 0.42, arms: [{ rx: 0.1, rz: 0.06, eb: 0.25 }, { rx: 0.05, rz: 0.07, eb: 0.15 }] },
-    mats: { top: cloth('#262c3a', 'plain'), bottom: cloth('#222428', 'plain'), skin: plainM(0x67544a), shoes: plainM(0x151515), head: faceM('senior') },
+    mats: { top: cloth('#262c3a', 'plain'), bottom: cloth('#222428', 'plain'), skin: plainM(0x65564b), shoes: plainM(0x151515), head: faceM('senior') },
     extra(J, d, parts) {
       // 낡은 반사 조끼(오래 입어 누렇게 바랜 쑥색, 회색 반사띠) — 형광색 장난감 느낌 없게
       const v = limb(J.pel.clone().add(V(0, 0.08, 0)), J.chest.clone().add(V(0, -0.02, 0)), d.waistR + 0.018, d.chestR + 0.012, 8, d.depth + 0.04);
       // 근무복 깃(목을 덮음: 가까이서 손전등에 목이 하얗게 뜨지 않게)
       const collar = limb(J.chest.clone().add(V(0, -0.01, 0)), J.neckTop.clone().add(V(0, -0.025, 0)), 0.068, 0.058, 8, 0.95);
-      parts.more = [[cloth('#525834', 'vest'), [v]], [cloth('#262c3a', 'plain'), [collar]]];
+      parts.more = [[cloth('#4b4e3d', 'vest'), [v]], [cloth('#262c3a', 'plain'), [collar]]];
     },
     onHead(h, d) { // 근무모(천 모자): 머리를 감싸는 낮은 둥근 정수리 + 크고 깊게 내려온 챙. 머리 숙임과 합쳐 눈까지 가림
       const crown = new THREE.SphereGeometry(d.headR * 1.05, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.84, 1.08).translate(0, d.headR * 0.27, 0.004);
@@ -284,44 +284,88 @@ function guest() {
 }
 
 // 어둑시니: 사람 모양 그림자. 손님(부피 있는 완전 검정 사람, 테두리가 칼같음)과 달리 '벽면에 번진 사람 모양 어둠':
-// 앞뒤로 거의 납작하고(종이 한 장), 낮은 빛에 던져진 그림자처럼 위가 넓고, 테두리가 반투명 껍질 두 겹으로 번져(반그림자) 윤곽이 확실하지 않다.
+// 사람 체형(figures.glb의 man, 팔만 조금 김)을 앞뒤로 종이 한 장(z 0.08)만큼 납작하게 눌러, 낮은 빛에 던져진 그림자처럼 위로 갈수록 넓게(사다리꼴).
+// 테두리는 같은 자리(어긋남 없이)에서 법선으로 부풀린 껍질 두 겹을 화면 공간 디더(4×4 Bayer)로 듬성듬성 찍어 반그림자처럼 번지게 한다.
 // 그림자라서 손전등 그림자를 드리우지 않는다. setGrowth(0..1)로 길게 늘어나며 위가 앞(-z, 보는 사람 쪽)으로 숙어 천장을 타고 넘어온다.
 const SHADOW_LEAN = 0.65, SHADOW_TALL = 0.8;
-function inflate(geo, off) { // 법선 방향으로 부풀린 껍질(균일 확대와 달리 팔·머리가 바깥으로 밀려나지 않음)
-  const g = geo.clone(), p = g.attributes.position, n = g.attributes.normal;
-  for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) + n.getX(i) * off, p.getY(i) + n.getY(i) * off, p.getZ(i) + n.getZ(i) * off);
+// 법선 방향으로 부풀린 껍질. 같은 자리 정점(UV 이음매로 쪼개진 것)은 법선을 합쳐서 밀어 틈이 안 생기게
+function inflate(geo, off) {
+  const g = geo.clone(), p = g.attributes.position, n = g.attributes.normal, acc = new Map();
+  const key = i => Math.round(p.getX(i) * 2000) + ',' + Math.round(p.getY(i) * 2000) + ',' + Math.round(p.getZ(i) * 2000);
+  for (let i = 0; i < p.count; i++) { const k = key(i); const a = acc.get(k) || [0, 0, 0]; a[0] += n.getX(i); a[1] += n.getY(i); a[2] += n.getZ(i); acc.set(k, a); }
+  for (let i = 0; i < p.count; i++) {
+    const a = acc.get(key(i)), l = Math.hypot(a[0], a[1], a[2]) || 1;
+    p.setXYZ(i, p.getX(i) + a[0] / l * off, p.getY(i) + a[1] / l * off, p.getZ(i) + a[2] / l * off);
+  }
   g.computeBoundingSphere();
   return g;
 }
-const HALO = op => phong('halo:' + op, () => new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: op, depthWrite: false, side: THREE.DoubleSide }));
-function shadow() {
-  const g = new THREE.Group(); g.name = 'shadow';
+// 화면 공간 디더 알파: 불투명 패스에서 op 비율만큼만 픽셀을 남김(정렬·이중 패스 없음, 160×90에서 점묘처럼 번짐)
+const DITHER = op => phong('dither:' + op, () => {
+  const m = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide });
+  m.onBeforeCompile = sh => {
+    sh.fragmentShader = sh.fragmentShader.replace('void main() {', `
+const float BAYER4[16] = float[16](0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.);
+void main() {
+  { ivec2 q = ivec2(mod(gl_FragCoord.xy, 4.0)); if ((BAYER4[q.x + q.y * 4] + .5) / 16.0 > ${op.toFixed(3)}) discard; }`);
+  };
+  m.customProgramCacheKey = () => 'unclaimed-dither-' + op;
+  return m;
+});
+const keystone = ge => { const p = ge.attributes.position; for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) * (1 + 0.35 * Math.min(1.45, Math.max(0, p.getY(i))) / 1.45)); ge.computeBoundingSphere(); return ge; };
+// 사람 체형을 한 번 굽기(공용: 모든 어둑시니가 같이 씀 → dispose에서 안 지움)
+let SHADOW_BAKED = null;
+function bakeShadowGeo() {
+  if (SHADOW_BAKED) return SHADOW_BAKED;
+  const V = ASSETS.man, R = makeRig(V, VOID());
+  resetRig(R);
+  POSES.shadow(R);
+  R.mesh.updateMatrixWorld(true);
+  const src = V.geo, pos = src.attributes.position, w = new THREE.Vector3(), out = new Float32Array(pos.count * 3);
+  let minY = Infinity;
+  for (let i = 0; i < pos.count; i++) { R.mesh.getVertexPosition(i, w); out[i * 3] = w.x; out[i * 3 + 1] = w.y; out[i * 3 + 2] = w.z; minY = Math.min(minY, w.y); }
+  for (let i = 0; i < pos.count; i++) out[i * 3 + 1] -= minY;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+  geo.setIndex(src.index ? src.index.clone() : null);
+  geo.computeVertexNormals();
+  const hc = R.V.headC.clone().multiply(R.bones.head.scale).applyQuaternion(mq(R.bones.head)).add(mp(R.bones.head));
+  const core = keystone(geo.clone()), rim = keystone(inflate(geo, 0.045)), rim2 = keystone(inflate(geo, 0.12));
+  for (const g of [core, rim, rim2]) { g.deleteAttribute('normal'); g.userData.shared = true; }
+  R.mesh.skeleton.dispose();
+  SHADOW_BAKED = { core, rim, rim2, headY: hc.y - minY };
+  return SHADOW_BAKED;
+}
+// 절차적 대체(모델을 못 불러왔을 때): 원기둥 사람 모양을 같은 방식으로
+function shadowGeoProcedural() {
   const d = Object.assign({}, ADULT, { upper: 0.33, fore: 0.32, hand: 0.22, shW: 0.21, headR: 0.11, thigh: 0.45, shin: 0.43, hipY: 0.95 });
   const J = standJoints(d, { lean: 0.05, headRx: 0.2, headFwd: 0.04, arms: [{ rx: 0.05, rz: 0.13, eb: 0.05 }, { rx: 0.05, rz: 0.11, eb: 0.05 }] });
   const P = bodyGeo(J, d, { handW: 0.06 });
-  // 신발 없음: 다리가 바닥 웅덩이로 번져 들어감. 머리는 세로로 조금 늘어남
   const geo = merge([...P.top, ...P.bottom, ...P.skin, new THREE.SphereGeometry(d.headR, 8, 6).scale(1, 1.32, 1.1).translate(J.head.x, J.head.y + 0.015, J.head.z)]);
-  // 낮은 빛에 벽으로 던져진 그림자처럼 위로 갈수록 넓어짐(사다리꼴): 발은 사람 폭, 어깨 위는 1.35배(머리는 더 넓히지 않음 — 모자처럼 보임)
-  const keystone = ge => { const p = ge.attributes.position; for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) * (1 + 0.35 * Math.min(1.45, Math.max(0, p.getY(i))) / 1.45)); ge.computeBoundingSphere(); return ge; };
+  return { core: keystone(geo.clone()), rim: keystone(inflate(geo, 0.05)), rim2: keystone(inflate(geo, 0.13)), headY: J.head.y };
+}
+function shadow() {
+  const g = new THREE.Group(); g.name = 'shadow';
+  let G = null;
+  if (ASSETS) try { G = bakeShadowGeo(); } catch (e) { console.error('[props] 어둑시니 체형 굽기 실패, 절차적 모델로', e); }
+  if (!G) G = shadowGeoProcedural();
   const body = new THREE.Group(); body.name = 'shadowBody';
-  const core = new THREE.Mesh(keystone(geo.clone()), VOID()); core.name = 'face';
-  // 테두리 번짐(반그림자): 안쪽 껍질(진함) + 바깥 껍질(옅음). 납작해서 앞뒤 면이 겹쳐 실제로는 약 .75 / .45. 전체 폭은 이전 rim 1.09배 → 약 1.3배
-  const rim = new THREE.Mesh(keystone(inflate(geo, 0.06)), HALO(0.5)); rim.name = 'rim';
-  const rim2 = new THREE.Mesh(keystone(inflate(geo, 0.16)), HALO(0.26)); rim2.name = 'rim2';
-  rim.renderOrder = 1; rim2.renderOrder = 2;
-  rim.position.set(0.03, -0.025, 0); rim2.position.set(-0.05, 0.04, 0); // 껍질끼리 조금씩 어긋남: 동심원 고리가 아니라 여러 형광등에 겹쳐 던져진 번짐
+  const core = new THREE.Mesh(G.core, VOID()); core.name = 'face';
+  // 테두리 번짐(반그림자): 안쪽 껍질 55% + 바깥 껍질 25% 디더, 위치 어긋남 없음(동심 껍질이라 글리치처럼 읽히지 않음)
+  const rim = new THREE.Mesh(G.rim, DITHER(0.55)); rim.name = 'rim';
+  const rim2 = new THREE.Mesh(G.rim2, DITHER(0.25)); rim2.name = 'rim2';
   body.add(core, rim, rim2);
   body.scale.z = 0.08;
   g.add(body);
   // 발밑 웅덩이: 바닥에 번진 어둠(몸과 따로, 숙지 않음). 자랄수록 넓어짐
   const pool = new THREE.Group(); pool.name = 'shadowPool';
-  for (const [rx, rz, op, y] of [[0.36, 0.24, 0.62, 0.006], [0.62, 0.42, 0.34, 0.005], [0.95, 0.66, 0.16, 0.004]]) {
-    const m = new THREE.Mesh(new THREE.CircleGeometry(1, 12).rotateX(-Math.PI / 2).scale(rx, 1, rz).translate(0, y, 0.02), HALO(op));
-    m.renderOrder = 1; pool.add(m);
+  for (const [rx, rz, op, y] of [[0.36, 0.24, 0.7, 0.006], [0.62, 0.42, 0.4, 0.005], [0.95, 0.66, 0.18, 0.004]]) {
+    const m = new THREE.Mesh(new THREE.CircleGeometry(1, 12).rotateX(-Math.PI / 2).scale(rx, 1, rz).translate(0, y, 0.02), DITHER(op));
+    pool.add(m);
   }
   g.add(pool);
   g.userData.face = core; g.userData.hasEyes = false;
-  const baseHead = J.head.y;
+  const baseHead = G.headY;
   g.userData.setGrowth = k => {
     k = Math.max(0, Math.min(1, k || 0));
     const a = SHADOW_LEAN * k, sy = 1 + SHADOW_TALL * k;
@@ -330,9 +374,10 @@ function shadow() {
     pool.scale.set(1 + 0.7 * k, 1, 1 + 1.1 * k); pool.position.z = -0.35 * k; // 웅덩이는 숙는 쪽(앞)으로 번짐
     g.userData.growth = k;
     g.userData.headY = baseHead * sy * Math.cos(a);
-    g.userData.headFwd = baseHead * sy * Math.sin(a); // 참고: 머리가 발 위치보다 앞(보는 쪽)으로 나온 거리
+    g.userData.headFwd = baseHead * sy * Math.sin(a); // 참고: 머리가 발 위치보다 앞(보는 사람 쪽)으로 나온 거리
   };
   g.userData.setGrowth(0);
+  g.userData.height = baseHead + 0.12;
   g.traverse(c => { if (c.isMesh) { c.castShadow = false; c.receiveShadow = false; } }); // 그림자는 그림자를 드리우지 않음
   return g;
 }
@@ -427,6 +472,7 @@ function prepVariant(o) {
   const eyeMid = v3(meta.eyeL).add(v3(meta.eyeR)).multiplyScalar(0.5);
   const headC = new THREE.Vector3(0, eyeMid.y, hd.zc).sub(v3(P.head));
   const forehead = new THREE.Vector3(0, eyeMid.y + 0.04, hd.front + 0.02).sub(v3(P.head));
+  geo.userData.shared = true;   // 같은 체형 인물이 모두 씀: 인물 dispose()에서 지우지 않음
   return { geo, meta, inverses, dir, headC, eyeMid, forehead };
 }
 
@@ -548,6 +594,12 @@ const POSES = {
     R.bones.hips.position.x += 0.06; // 창 가운데 문설주에 머리가 숨지 않게 몸을 조금 오른쪽(인물 기준)으로
   },
 };
+// 어둑시니(굽기용): 팔을 몸에서 조금 떼고(실루엣에서 팔이 읽히게) 팔은 10% 김, 고개는 살짝 떨굼
+POSES.shadow = R => {
+  rot(R, 'spine', -0.02); rot(R, 'neck', -0.1); rot(R, 'head', -0.18, 0, 0.07);
+  rot(R, 'upperarm.L', 0.04, 0, -0.14); rot(R, 'forearm.L', 0.06); rot(R, 'upperarm.R', 0.03, 0, 0.12); rot(R, 'forearm.R', 0.04);
+  R.bones['upperarm.L'].scale.setScalar(1.1); R.bones['upperarm.R'].scale.setScalar(1.1);
+};
 POSES.guest = POSES['guest:back'];
 
 // 자세 뒤 마무리: 바닥(또는 유리)에 맞추고 판정점·경계구 갱신
@@ -650,5 +702,15 @@ export function makeFigure(kind, opts = {}) {
   if (!o) o = mk(opts);
   o.userData.kind = kind;
   if (o.userData.hasEyes == null) o.userData.hasEyes = false;
+  o.userData.dispose = () => disposeFigure(o);
   return o;
+}
+// 이 인물만의 자원만 해제: 스켈레톤(뼈 텍스처), 이 인물을 위해 만든 지오메트리(모자·눈·절차적 몸), userData.own 재질.
+// 공용(체형 지오메트리·베이크한 그림자·캐시한 재질/텍스처)은 절대 안 지움. 두 번 불러도 안전.
+function disposeFigure(o) {
+  o.traverse(c => {
+    if (c.isSkinnedMesh && c.skeleton) c.skeleton.dispose();
+    if (c.geometry && !(c.geometry.userData && c.geometry.userData.shared)) c.geometry.dispose();
+    for (const m of Array.isArray(c.material) ? c.material : [c.material]) if (m && m.userData && m.userData.own) m.dispose();
+  });
 }

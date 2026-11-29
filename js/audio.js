@@ -2,27 +2,36 @@
 // AudioContext는 audio.init()(사용자 제스처) 안에서만 만든다. init 전 호출은 에러 없이 무시
 // (볼륨·위반 단계·환경음 on/off·청자 위치 같은 상태값만 기억했다가 init 때 적용).
 //
-//  효과음 sfx ──┐
-//  대사  vbus ──┼→ world(게임오버 페이드) → lp(게임오버 스윕) → duck(silence) → vol(0.8) → comp → limiter → makeup → softclip → 출력
-//  환경음 amb ──┤                                                   ↑ 게임오버 '빨려 듦' 소리는 여기로 직접(필터·페이드를 안 탐)
-//  리버브·에코 ─┘  (위치가 있는 소리는 HRTF Panner를 거쳐 버스로, 리버브 송신은 패너 앞에서)
+//  효과음 sfx ──────────────────┐
+//  대사  vbus ──────────────────┼→ world(게임오버 페이드) → lp(게임오버 스윕) → duck(silence) → vol(0.8) → comp → limiter → makeup → softclip → 출력
+//  환경음 amb → ambTrim → ambDuck → ambHush ┤                                       ↑ 게임오버 '빨려 듦' 소리는 여기로 직접(필터·페이드를 안 탐)
+//  리버브·에코 ─────────────────┘  (위치가 있는 소리는 HRTF Panner를 거쳐 버스로, 리버브 송신은 패너 앞에서)
+//  ambDuck = 손님이 말하는 동안 0.25로 가라앉음(세상이 숨을 죽임), ambHush = hush(on)로 환경음 바닥만 끔.
+//  setBoost(true) = '작은 소리 키우기': 컴프레서 문턱·비율을 올리고 메이크업을 다시 맞춤(+ ambTrim으로 환경음 바닥은 덜 키움).
 import { ANCHORS } from './const.js';
 
 // ── 보정값 (tests/audio.html의 T.check()로 잰 결과에 맞춤) ───────────────────
-const MAKEUP = 0.406;      // 컴프레서 자동 메이크업 게인 상쇄
+const MAKEUP = 0.406;      // 컴프레서 자동 메이크업 게인 상쇄 (작은 신호가 볼륨 그대로 나오게)
+// boost: 작은 신호 약 +9dB, 위반 신호(가장 큰 소리)는 그대로. 환경음 바닥은 따로 -6dB(ambTrim) 해서 단서(발소리·숨·틱)보다 덜 커지게
+const COMP = { th: -20, ratio: 2.5 }, BOOST = { th: -32, ratio: 4, makeup: 0.5, amb: 0.5 };
 const REV_LV = 0.32;       // 역 공간 리버브 귀환 크기
 const VOICE_NORM = 0.51;   // 대사 전체 크기 (체인 뒤에서 곱함)
 const PHONE_K = 0.35, RADIO_K = 0.64; // 전화·무전 체인이 더 커지는 만큼 줄임
-const NOISE_NORM = 0.55;   // 자음 잡음 / 모음 비율
-const AMB = { fan: 0.011, hum: 0.0028, tunnel: 0.025, esc: 0.12 }; // 환경음 층 크기 (거의 무음)
-// 소리별 크기 배율 (환경음 << 대사 < beep < stinger 가 되게, OfflineAudioContext로 잰 값에 맞춤)
-const LV = { knock: 2.3, beep: 1.03, chime: 0.37, switch: 8, door: 1.3, lock: 2.6, gate: 1.7, static: 0.4, footstep: 7, stepOther: 6.3, paper: 2.5,
-  flicker: 0.85, radio: 0.9, phoneRing: 0.4, phoneHang: 5.5, stinger: 3.3, gameover: 1.1, decide: 19, breath: 1.05, warn: 0.42, clunk: 1 };
+const CHAT = { radio: 1.3, phone: 0.65 }; // 음절 박자 '지직'(무전) / '웅웅'(전화) 크기
+const FIELD = { ref: 3, breath: 0.3, far: 8, farBreath: 0.4, farSend: 0.55 }; // 현장 대사: 숨 크기, 거리 감쇠 기준, '멀리'(m) 기준
+const GUEST_DUCK = 0.25;   // 손님이 말하는 동안 환경음 배율
+const AMB = { fan: 0.0165, hum: 0.0042, tunnel: 0.0375, esc: 0.18 }; // 환경음 층 크기 (대사·발소리 아래 바닥)
+// 소리별 크기 배율 (환경음 < 남 발소리·decide·현장 대사 < 노크·무전·차임 < beep < stinger 가 되게, OfflineAudioContext로 잰 값에 맞춤)
+const LV = { knock: 2.3, beep: 1.03, chime: 0.37, switch: 8, flash: 23, door: 1.3, lock: 2.6, gate: 1.7, static: 0.4, footstep: 7, stepOther: 12, paper: 2.5,
+  flicker: 0.85, radio: 0.9, phoneRing: 0.4, phoneHang: 5.5, stinger: 3.3, gameover: 1.1, decide: 80, breath: 1.05, warn: 0.42, clunk: 1,
+  chain: 1.6, handset: 2.4, handle: 2.2, press: 0.3 };
+const REF = { stepOther: 3, decide: 3 }; // HRTF 거리 감쇠 기준(m). 기본 1.5보다 멀리까지 잘 들리게
 const HUM_HZ = 120, HUM_LOW = 113.3; // 위반 1부터 형광등이 반음 가까이 내려감
 
 export const PLAY_NAMES = ['knock', 'beep', 'chime', 'switch', 'door', 'gate', 'radioIn', 'radioOut', 'static', 'footstep',
-  'stepOther', 'paper', 'flicker', 'phoneRing', 'phoneHang', 'stinger', 'gameover', 'decide', 'breath'];
-export const EXTRA_NAMES = ['warn', 'clunk']; // warn: 1.5초 경고 저음(그림자가 부풀 때), clunk: 먼 에스컬레이터 덜컥 한 번
+  'stepOther', 'paper', 'flicker', 'phoneRing', 'phoneHang', 'stinger', 'gameover', 'decide', 'breath', 'chain', 'handset', 'handle'];
+// warn: 1.5초 경고 저음(그림자가 부풀 때), clunk: 먼 에스컬레이터 덜컥 한 번, flashlight: 손전등 딸깍(= pos 없는 switch)
+export const EXTRA_NAMES = ['warn', 'clunk', 'flashlight'];
 
 // 직접 쓴 4음 차임: 솔-레-시-도(G4 D5 B4 C5). 공공시설 '딩-동' 느낌, 실제 지하철 음악과 무관.
 // 위반 1+: 둘째 음 레→도#(솔과 3온음이 되어 어긋나게 들림). 위반 2+: 마지막 '도'가 빠져 끝나지 않음.
@@ -107,66 +116,55 @@ function driveCurve(dr, n = 2048) {
   return c;
 }
 
-// ── 말소리 합성: 한글 한 글자 = 음절 하나 ──────────────────────────────────────
-// 성문 펄스(톱니파) → 모음별 포먼트(F1·F2·F3 밴드패스) + 자음은 필터 잡음. 리듬은 음절 박자, 억양은 어절 단위(저-고 … 끝 올림).
+// ── 대사: 합성 말소리 없음 ──────────────────────────────────────────────────
+// 플레이테스트("목소리가 너무 이상함") 뒤로 음높이 있는 말소리·옹알이는 만들지 않는다(성문 펄스·포먼트 없음).
+// 대사는 자막으로 읽고, 소리는 '누가 어디서 어떤 통로로 말하는지'만 전한다:
+//  · 무전: 음절 박자에 맞춰 끊기는 대역 잡음 '지직-지직'(모음 F2 근처 q 2.5, 음절마다 중심만 살짝 바뀜) + 앞뒤 스퀠치·쉬익
+//  · 전화: 같은 끊김을 700Hz 아래로 눌러 수화기 너머 웅웅 + 선 잡음
+//  · 현장: 숨(선임은 한숨·옷 스침, 취객은 비틀거리는 신발 끌림). 멀리(계단 아래)면 부르는 숨 + 긴 리버브 꼬리
+//  · 손님: 거의 무음. 말하는 동안 환경음이 0.25로 가라앉고(세상이 숨을 죽임) 20~40Hz 공기 압력만 아주 작게
+// planVoice는 음절 '박자'만 계산한다(한글 한 글자 = 음절 하나).
 export const SPEAKERS = {
-  cityhall: { f0: 200, range: 0.5, fin: 0.7, speed: 1.0, fs: 1.14, vol: 0.95, breath: 0.03, jit: 0.02, vib: 0.006, bright: 3600, decl: 0.1, phone: true },
-  jiwoo:    { f0: 160, range: 0.55, fin: 0.6, speed: 1.08, fs: 1.1, vol: 0.49, breath: 0.16, jit: 0.025, vib: 0.005, bright: 2500, decl: 0.12 },
-  senior:   { f0: 96, range: 0.65, fin: 1.0, speed: 1.35, fs: 0.92, vol: 1.1, breath: 0.2, jit: 0.03, vib: 0.004, bright: 2500, decl: 0.16, tired: 0.35 },
-  control:  { f0: 128, range: 0.35, fin: 0.5, speed: 0.86, fs: 1.0, vol: 0.95, breath: 0.04, jit: 0.012, vib: 0.003, bright: 3200, decl: 0.08 },
-  drunk:    { f0: 116, range: 1.25, fin: 1.2, speed: 1.45, fs: 0.96, vol: 1.0, breath: 0.14, jit: 0.07, vib: 0, wob: 0.075, wobHz: 1.3, tjit: 0.28, slur: 1.8, bright: 2300, decl: 0.1 },
-  guest:    { f0: 142, range: 0, fin: 0.2, speed: 1.12, fs: 1.04, vol: 0.9, breath: 0, jit: 0, vib: 0, bright: 4200, decl: 0, metal: true, q: 1.8, even: true },
+  cityhall: { speed: 1.0, fs: 1.14, vol: 0.95, phone: true },
+  jiwoo:    { speed: 1.08, fs: 1.1, vol: 0.49, self: true },        // 플레이어 자신: 무전 송신 '지직'도 조금 작게
+  senior:   { speed: 1.35, fs: 0.92, vol: 1.1, tired: 0.35, act: 'sigh' },
+  control:  { speed: 0.86, fs: 1.0, vol: 0.95 },
+  drunk:    { speed: 1.45, fs: 0.96, vol: 1.0, tjit: 0.28, act: 'scuff' },
+  guest:    { speed: 1.12, fs: 1.04, vol: 0, even: true, silent: true },
 };
-const U = 0.072; // 기본 음절 길이(초). 대사 길이 ≈ 글자 수 × 0.07 × speaker.speed
+const U = 0.072; // 기본 음절 길이(초)
 const ONSET = [['lax', 'k'], ['tense', 'k'], ['nasal', 'n'], ['lax', 't'], ['tense', 't'], ['liquid', 'l'], ['nasal', 'm'], ['lax', 'p'], ['tense', 'p'],
   ['fric', 's'], ['tfric', 's'], ['none', ''], ['aff', 'c'], ['taff', 'c'], ['asp', 'c'], ['asp', 'k'], ['asp', 't'], ['asp', 'p'], ['h', 'h']]; // ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ
-const VOW = { a: [750, 1250, 2600], e: [500, 1850, 2600], eo: [580, 950, 2500], o: [430, 780, 2450], u: [340, 860, 2350], eu: [380, 1400, 2500], i: [290, 2250, 3000] };
+const VOW_F2 = { a: 1250, e: 1850, eo: 950, o: 780, u: 860, eu: 1400, i: 2250 }; // 모음 둘째 포먼트(Hz): 잡음 대역의 중심으로만 씀
 const JUNG = [['a'], ['e'], ['i', 'a'], ['i', 'e'], ['eo'], ['e'], ['i', 'eo'], ['i', 'e'], ['o'], ['o', 'a'], ['o', 'e'], ['o', 'e'], ['i', 'o'],
   ['u'], ['u', 'eo'], ['u', 'e'], ['u', 'i'], ['i', 'u'], ['eu'], ['eu', 'i'], ['i']]; // ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ
-const JONG = ['', 'k', 'k', 'k', 'n', 'n', 'n', 't', 'l', 'k', 'm', 'l', 'l', 'l', 'p', 'l', 'm', 'p', 'p', 't', 't', 'ng', 't', 't', 'k', 't', 'p', 't'];
-const STOPS = new Set(['k', 't', 'p']), NASALS = new Set(['n', 'm', 'ng']);
+const HAS_CODA = (i) => i % 28 !== 0;
 const UNVOICED = new Set(['lax', 'tense', 'asp', 'fric', 'tfric', 'h', 'aff', 'taff']);
-const FAST_ON = new Set(['tense', 'tfric', 'taff']), HTONE = new Set(['tense', 'tfric', 'taff', 'asp', 'fric', 'h']);
-const ON_DUR = { none: 0, nasal: 0.028, liquid: 0.016, lax: 0.024, tense: 0.022, asp: 0.042, fric: 0.046, tfric: 0.056, h: 0.036, aff: 0.036, taff: 0.03 };
-const BURST = { k: 1900, t: 4200, p: 900, c: 3600, s: 5600, h: 1500 };
-const LOCUS = { k: 1900, t: 1700, p: 850, c: 2000, s: 1700, h: 0, n: 1550, m: 950, l: 1300 };
-const CODA2ON = { k: ['lax', 'k'], t: ['lax', 't'], p: ['lax', 'p'], n: ['nasal', 'n'], m: ['nasal', 'm'], l: ['liquid', 'l'] };
 
-function seeded(str) { // 같은 대사는 매번 같은 리듬·억양으로 (voiceDuration이 정확해짐)
+function seeded(str) { // 같은 대사는 매번 같은 박자로
   let h = 2166136261 >>> 0;
   for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
   return () => { h = (h + 0x6D2B79F5) >>> 0; let t = h; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
+// 음절 박자: toks[] = { k:'syl'|'pause'|'stop'|'space', t, d, (syl) on, v, coda, fin, a(크기 0..1), f2(잡음 대역 중심 Hz) }
 export function planVoice(speaker, text) {
   const sp = SPEAKERS[speaker] || SPEAKERS.control, R = seeded(speaker + '|' + text), toks = [];
   for (const ch of String(text ?? '')) {
     const c = ch.codePointAt(0);
-    if (c >= 0xAC00 && c <= 0xD7A3) { const i = c - 0xAC00; toks.push({ k: 'syl', on: ONSET[Math.floor(i / 588)], v: JUNG[Math.floor((i % 588) / 28)], coda: JONG[i % 28] }); }
+    if (c >= 0xAC00 && c <= 0xD7A3) { const i = c - 0xAC00; toks.push({ k: 'syl', on: ONSET[Math.floor(i / 588)], v: JUNG[Math.floor((i % 588) / 28)], coda: HAS_CODA(i) }); }
     else if (ch === '…' || ch === '⋯') toks.push({ k: 'pause', len: 3.5 });
-    else if (ch === '.' || ch === '!' || ch === '。') toks.push({ k: 'stop', len: 2.2, fin: 'fall' });
-    else if (ch === '?') toks.push({ k: 'stop', len: 2.2, fin: 'rise' });
+    else if (ch === '.' || ch === '!' || ch === '?' || ch === '。') toks.push({ k: 'stop', len: 2.2 });
     else if (ch === ',' || ch === '、') toks.push({ k: 'pause', len: 1.5 });
     else if (/\s/.test(ch)) toks.push({ k: 'space', len: 0.55 });
-    else if (/[0-9A-Za-z]/.test(ch)) toks.push({ k: 'syl', on: ONSET[11], v: ['eo'], coda: '' });
+    else if (/[0-9A-Za-z]/.test(ch)) toks.push({ k: 'syl', on: ONSET[11], v: ['eo'], coda: false });
   }
-  // 문장 끝 표시 (마침표·물음표 앞 음절), 마지막 음절은 기본 내림
+  // 문장 끝 음절(마침표·물음표 앞, 그리고 맨 끝)은 조금 길고 약하게
   for (let i = 0; i < toks.length; i++) if (toks[i].k === 'stop') {
-    for (let j = i - 1; j >= 0 && toks[j].k !== 'stop'; j--) if (toks[j].k === 'syl') { toks[j].fin = toks[i].fin; break; }
+    for (let j = i - 1; j >= 0 && toks[j].k !== 'stop'; j--) if (toks[j].k === 'syl') { toks[j].fin = true; break; }
   }
   const sy = toks.filter((k) => k.k === 'syl');
-  if (sy.length && !sy[sy.length - 1].fin) sy[sy.length - 1].fin = 'fall';
-  // 어절 나누기 + 연음·비음화·경음화(대충)
-  let w = [];
-  const flush = () => { w.forEach((k, i) => { k.p = i; k.wl = w.length; k.next = w[i + 1] || null; }); w = []; };
-  for (const k of toks) { if (k.k === 'syl') w.push(k); else flush(); } flush();
-  for (const a of sy) {
-    const b = a.next; if (!b || !a.coda) continue;
-    if (b.on[0] === 'none' && a.coda !== 'ng') { b.on = CODA2ON[a.coda]; a.coda = ''; }
-    else if (STOPS.has(a.coda) && b.on[0] === 'nasal') a.coda = { k: 'ng', t: 'n', p: 'm' }[a.coda];
-    else if (STOPS.has(a.coda) && (b.on[0] === 'lax' || b.on[0] === 'aff' || b.on[0] === 'fric')) b.on = [b.on[0] === 'lax' ? 'tense' : b.on[0] === 'aff' ? 'taff' : 'tfric', b.on[1]];
-  }
-  // 시간
+  if (sy.length) sy[sy.length - 1].fin = true;
   let t = 0, last = toks.length - 1;
   while (last >= 0 && toks[last].k !== 'syl') last--;
   toks.forEach((k, i) => {
@@ -178,25 +176,16 @@ export function planVoice(speaker, text) {
     t += k.d;
   });
   const total = t;
-  // 억양: 문장마다 서서히 내려가고(declination), 어절마다 저-고-…-끝 올림, 문장 끝은 내림/올림
-  let s0 = 0;
-  const sentEnds = toks.filter((k) => k.k === 'stop').map((k) => k.t).concat([total]);
-  for (const k of sy) {
-    while (sentEnds.length > 1 && k.t >= sentEnds[0]) s0 = sentEnds.shift();
-    const rel = (k.t - s0) / Math.max(0.05, sentEnds[0] - s0), wl = k.wl, p = k.p;
-    let m = p === 0 ? (HTONE.has(k.on[0]) ? 1.05 : 0.96) : p === 1 ? 1.07 : 1.05 - 0.07 * (p - 1) / Math.max(1, wl - 2);
-    if (p === wl - 1 && wl > 1 && !k.fin) m = 1.06;
-    m = 1 + (m - 1) * sp.range;
-    const f = sp.f0 * m * (1 - sp.decl * rel) * (1 + (R() - 0.5) * 2 * sp.jit);
-    k.f0s = f;
-    k.f0e = k.fin === 'fall' ? f * (1 - 0.2 * sp.fin) : k.fin === 'rise' ? f * (1 + 0.25 * sp.fin) : p === wl - 1 ? f * (1 + 0.03 * sp.range) : f;
-    k.a = (p === 0 ? 1 : 0.9) * (k.fin ? 0.9 : 1) * (1 - (sp.tired || 0) * rel) * (1 + (sp.jit > 0 ? (R() - 0.5) * 0.16 : 0));
+  let p = 0; // 어절 안 위치: 어절 첫 음절이 조금 세고, 피곤한 말투는 끝으로 갈수록 약해짐
+  for (const k of toks) {
+    if (k.k !== 'syl') { p = 0; continue; }
+    k.a = (p === 0 ? 1 : 0.88) * (k.fin ? 0.85 : 1) * (1 - (sp.tired || 0) * k.t / Math.max(0.05, total)) * (0.88 + R() * 0.24);
+    k.f2 = VOW_F2[k.v[k.v.length - 1]] * sp.fs * (0.92 + R() * 0.16);
+    p++;
   }
   return { sp, toks, total, syl: sy.length, chars: [...String(text ?? '')].length };
 }
-// 대사 길이(초). radio면 앞뒤 '칙' 포함. Promise도 이만큼 뒤에 resolve.
-// 웅얼거리는 합성 말소리는 뺐다(플레이테스트: "목소리가 너무 이상함"). 대사는 자막으로 읽고,
-// 소리는 전화·무전 잡음과 아주 작은 숨소리만. 길이는 자막을 읽을 시간(한 글자 약 0.1초).
+// 대사 길이(초) = 자막을 읽을 시간(한 글자 약 0.1초). radio면 앞뒤 '칙' 포함. Promise도 이만큼 뒤에 resolve.
 export function readTime(text) {
   const n = [...String(text ?? '')].filter((ch) => ch.trim() && ch !== '…' && ch !== '.').length;
   return n ? Math.max(1.3, 0.6 + n * 0.1) : 1.2;
@@ -227,18 +216,44 @@ export class Engine {
     this.clip = c.createWaveShaper(); this.clip.curve = clipCurve(); this.clip.connect(c.destination);
     this.makeup = gn(c, MAKEUP); this.makeup.connect(this.clip);
     this.lim = comp(c, -5, 0, 20, 0.001, 0.08); this.lim.connect(this.makeup);
-    this.comp = comp(c, -20, 12, 2.5, 0.006, 0.25); this.comp.connect(this.lim);
+    this.comp = comp(c, COMP.th, 12, COMP.ratio, 0.006, 0.25); this.comp.connect(this.lim);
     this.vol = gn(c, clamp(o.volume ?? 0.8, 0, 1)); this.vol.connect(this.comp);
     this.duck = gn(c, 1); this.duck.connect(this.vol);
     this.lp = biq(c, 'lowpass', 20000, 0.5); this.lp.connect(this.duck);
     this.world = gn(c, 1); this.world.connect(this.lp);
     this.sfx = gn(c, 1); this.vbus = gn(c, 1); this.amb = gn(c, 1);
-    for (const b of [this.sfx, this.vbus, this.amb]) b.connect(this.world);
+    this.ambTrim = gn(c, 1); this.ambDuck = gn(c, 1); this.ambHush = gn(c, o.hush ? 0 : 1); this.hushed = !!o.hush;
+    this.amb.connect(this.ambTrim); this.ambTrim.connect(this.ambDuck); this.ambDuck.connect(this.ambHush);
+    for (const b of [this.sfx, this.vbus, this.ambHush]) b.connect(this.world);
     this.revIn = gn(c, 1); this.echoIn = gn(c, 1);
     this._buildFx();
+    this.boost = false; if (o.boost) this.setBoost(true, true);
     if (this.rt && c.createAnalyser) { this.analyser = c.createAnalyser(); this.analyser.fftSize = 2048; this.clip.connect(this.analyser); }
   }
   now() { return this.ctx.currentTime + (this.rt ? 0.015 : 0); }
+  get running() { return !this.rt || this.ctx.state === 'running'; }
+  suspend() { // 멈춤·탭 숨김: 컨텍스트 시계째 멈춤 (예약된 소리도 그 자리에서 멈췄다가 resume 때 이어짐)
+    if (!this.rt || this.ctx.state !== 'running' || !this.ctx.suspend) return Promise.resolve(false);
+    return this.ctx.suspend().then(() => true, () => false);
+  }
+  resume() { // 'interrupted'(iOS 사파리: 전화 등)도 되살림
+    const st = this.ctx.state;
+    if (!this.rt || st === 'running' || st === 'closed' || !this.ctx.resume) return Promise.resolve(false);
+    return this.ctx.resume().then(() => true, () => false);
+  }
+  hush(on, fade = 0.6) { // 환경음 바닥(팬·웅웅·터널 바람·에스컬레이터)만 서서히 0으로 / 되돌림. 효과음·대사는 그대로
+    this.hushed = !!on;
+    const t = this.now(), p = this.ambHush.gain, f = Math.max(0.01, +fade || 0);
+    hold(p, t); p.setTargetAtTime(on ? 0 : 1, t, f / 4); // fade초 뒤 약 98%
+  }
+  setBoost(on, instant) { // '작은 소리 키우기': 문턱 -20→-32dB, 비율 2.5→4. 메이크업은 큰 소리(위반 신호)가 그대로이게 맞춤
+    this.boost = !!on;
+    const t = this.now(), B = on ? BOOST : COMP, mk = on ? BOOST.makeup : MAKEUP, k = this.comp;
+    for (const [p, v] of [[k.threshold, B.th], [k.ratio, B.ratio], [this.makeup.gain, mk], [this.ambTrim.gain, on ? BOOST.amb : 1]]) {
+      if (instant) { p.cancelScheduledValues(0); p.value = v; p.setValueAtTime(v, t); }
+      else { hold(p, t); p.setTargetAtTime(v, t, 0.08); }
+    }
+  }
 
   _buildFx() { // 리버브 + 차임용 에코. 게임오버 뒤에 새로 만들어 꼬리가 되살아나지 않게 함
     const c = this.ctx;
@@ -260,22 +275,24 @@ export class Engine {
     p.setValueAtTime(pts[0][1], t + pts[0][0]);
     for (let i = 1; i < pts.length; i++) { const [dt, v, m] = pts[i]; if (m === 'e') p.exponentialRampToValueAtTime(Math.max(v, 1e-5), t + dt); else p.linearRampToValueAtTime(v, t + dt); }
   }
-  _panner(p) {
+  _panner(p, ref = 1.5) {
     const pn = this.ctx.createPanner();
-    pn.panningModel = 'HRTF'; pn.distanceModel = 'inverse'; pn.refDistance = 1.5; pn.rolloffFactor = 1; pn.maxDistance = 80;
+    pn.panningModel = 'HRTF'; pn.distanceModel = 'inverse'; pn.refDistance = ref; pn.rolloffFactor = 1; pn.maxDistance = 80;
     if (pn.positionX) { pn.positionX.value = p.x; pn.positionY.value = p.y; pn.positionZ.value = p.z; } else pn.setPosition(p.x, p.y, p.z);
     return pn;
   }
-  // 소리 하나의 출구: 볼륨 → (pos면 HRTF) → 버스, 리버브 송신은 거리만큼 줄임
-  _dest(o, def, send = 0, k = 1, bus = this.sfx) {
+  // 소리 하나의 출구: 볼륨 → (pos면 HRTF) → 버스, 리버브 송신은 거리만큼 줄임.
+  // x = { ref: 거리 감쇠 기준(m), fall: 리버브 송신이 거리에 따라 줄어드는 정도 }
+  _dest(o, def, send = 0, k = 1, bus = this.sfx, x = {}) {
     const c = this.ctx, g = gn(c, (o.volume ?? 1) * k), p = o.pos === undefined ? def : xyz(o.pos);
     let dist = 0;
-    if (p) { const pn = this._panner(p); g.connect(pn); pn.connect(bus); dist = Math.hypot(p.x - this.L.x, p.y - this.L.y, p.z - this.L.z); }
+    if (p) { const pn = this._panner(p, x.ref); g.connect(pn); pn.connect(bus); dist = this._dist(p); }
     else g.connect(bus);
-    if (send > 0) { const s = gn(c, send / (1 + dist * 0.06)); g.connect(s); s.connect(this.revIn); }
+    if (send > 0) { const s = gn(c, send / (1 + dist * (x.fall ?? 0.06))); g.connect(s); s.connect(this.revIn); }
     if (this._gs) this._gs.push(g);
     return g;
   }
+  _dist(p) { return p ? Math.hypot(p.x - this.L.x, p.y - this.L.y, p.z - this.L.z) : 0; }
   _noise(dest, t, dur, o = {}) {
     const c = this.ctx, s = c.createBufferSource(); s.buffer = this[o.buf || 'white']; s.loop = true;
     s.playbackRate.value = o.rate ?? rnd(0.9, 1.1);
@@ -369,6 +386,7 @@ export class Engine {
   }
   _stopH(h, fade = 0.03, at) {
     const t = at ?? this.now();
+    if (h.onStop) { try { h.onStop(t); } catch (e) { /* 무시 */ } h.onStop = null; }
     for (const g of h.gs) { hold(g.gain, t); g.gain.linearRampToValueAtTime(0, t + fade); }
     for (const s of h.srcs) { try { s.stop(t + fade + 0.01); } catch (e) { /* 이미 멈춤 */ } }
     this.active.delete(h);
@@ -410,13 +428,22 @@ export class Engine {
     });
     return 3 * CHIME_GAP + 2.8 + 0.6;
   }
-  s_switch(t, o) { // 조명 스위치 딸깍
+  s_switch(t, o) { // 조명 스위치 딸깍. pos를 아예 안 주면 = 손에 든 손전등 스위치(game이 { volume } 만 줌)
+    if (o.pos === undefined) return this.s_flashlight(t, o);
     const d = this._dest(o, at3(ANCHORS.officeSwitch), 0.12, LV.switch);
     this._noise(d, t, 0.006, { f: [{ type: 'highpass', f: 2500 }], env: perc(0.45, 0.0005, 0.005) });
     this._noise(d, t, 0.03, { f: [{ type: 'bandpass', f: 850, q: 2.5 }], env: perc(0.4, 0.001, 0.025) });
     this._osc(d, t, 0.04, { f: 190, f2: 120, env: perc(0.15, 0.001, 0.035) });
     this._noise(d, t + 0.028, 0.005, { f: [{ type: 'highpass', f: 3500 }], env: perc(0.18, 0.0005, 0.004) });
     return 0.3;
+  }
+  s_flashlight(t, o) { // 손전등 딸깍: 머리 안(위치 없음). 벽 스위치보다 작고 가벼운 플라스틱 소리
+    const d = this._dest({ ...o, pos: null }, null, 0.06, LV.flash);
+    this._noise(d, t, 0.005, { f: [{ type: 'highpass', f: 3000 }], env: perc(0.42, 0.0004, 0.004) });
+    this._noise(d, t, 0.022, { f: [{ type: 'bandpass', f: 1300, q: 2.5 }], env: perc(0.34, 0.0008, 0.018) });
+    this._osc(d, t, 0.03, { f: 260, f2: 170, env: perc(0.1, 0.001, 0.026) });
+    this._noise(d, t + 0.022, 0.004, { f: [{ type: 'highpass', f: 4000 }], env: perc(0.16, 0.0004, 0.003) });
+    return 0.2;
   }
   s_door(t, o) { // 역무실 문. 기본은 열림(걸쇠+삐걱), {close:true} 닫힘(바람+쿵+걸쇠), {lock:true} 잠금 철컥
     const lock = o.lock || o.action === 'lock', d = this._dest(o, at3(ANCHORS.officeDoorIn, 1.0), 0.25, lock ? LV.lock : LV.door);
@@ -464,8 +491,8 @@ export class Engine {
     this._noise(d, t + 0.02, 0.07, { f: [{ type: 'bandpass', f: rnd(600, 900), q: 0.9 }], env: [[0, 0], [0.015, 0.035 * k], [0.07, 1e-4, 'e']] });
     return 0.2;
   }
-  s_stepOther(t, o) { // 다른 사람 구두 굽 '딱' + 타일 울림 (pos)
-    const d = this._dest(o, null, 0.32, LV.stepOther);
+  s_stepOther(t, o) { // 다른 사람 구두 굽 '딱' + 타일 울림 (pos). 리버브를 줄여 좌우 차이가 또렷하게
+    const d = this._dest(o, null, 0.2, LV.stepOther, this.sfx, { ref: REF.stepOther });
     this._noise(d, t, 0.015, { f: [{ type: 'bandpass', f: rnd(2800, 3400), q: 2.2 }], env: perc(0.32, 0.0006, 0.012) });
     this._noise(d, t, 0.05, { f: [{ type: 'bandpass', f: 4600, q: 12 }], env: perc(0.12, 0.0006, 0.045) });
     this._osc(d, t, 0.06, { f: 130, f2: 75, env: perc(0.18, 0.002, 0.05) });
@@ -541,10 +568,11 @@ export class Engine {
     if (this.rt) setTimeout(() => this._buildFx(), Math.max(0, end - this.ctx.currentTime) * 1000 + 30);
     return D + 0.2;
   }
-  s_decide(t, o) { // 무언가 정해지는 순간: 아주 작은 틱 + 하이햇 같은 쉭
-    const d = this._dest(o, null, 0.12, LV.decide);
+  s_decide(t, o) { // 무언가 정해지는 순간: 작고 마른 '틱' + 짧은 쉭 (작지만 비추는 순간 확실히 들리게)
+    const d = this._dest(o, null, 0.12, LV.decide, this.sfx, { ref: REF.decide });
     this._noise(d, t, 0.003, { f: [{ type: 'bandpass', f: 3800, q: 1.2 }], env: perc(0.22, 0.0003, 0.0025) });
-    this._noise(d, t + 0.002, 0.035, { f: [{ type: 'highpass', f: 7000 }], env: perc(0.05, 0.001, 0.03) });
+    this._noise(d, t + 0.001, 0.014, { f: [{ type: 'bandpass', f: 1700, q: 2.2 }], env: perc(0.1, 0.0006, 0.012) });
+    this._noise(d, t + 0.002, 0.06, { f: [{ type: 'highpass', f: 6500 }], env: perc(0.05, 0.001, 0.055) });
     return 0.15;
   }
   s_breath(t, o) { // 바로 뒤에서 숨: 들숨 → 날숨 (기본 위치 = 청자 뒤 0.4m)
@@ -554,6 +582,53 @@ export class Engine {
     this._noise(d, e, 1.3, { buf: 'pink', f: [{ type: 'bandpass', f: 900, f2: 520, ft: 1.2, q: 0.8 }], env: [[0, 0], [0.12, 0.26], [0.5, 0.14], [1.3, 1e-4, 'e']] });
     this._noise(d, e, 0.9, { buf: 'brown', f: [{ type: 'lowpass', f: 380 }], env: [[0, 0], [0.1, 0.1], [0.9, 1e-4, 'e']] });
     return 2.6;
+  }
+  s_chain(t, o) { // 계단 입구 체인이 흔들려 덜컥: 쇠고리끼리 짤랑 + 기둥에 부딪는 덜컥, 2~3번 (pos, 기본 = 계단 입구)
+    const d = this._dest(o, at3(ANCHORS.stairsTop, 0.85), 0.3, LV.chain), n = o.count ?? (Math.random() < 0.5 ? 2 : 3);
+    let tt = t;
+    for (let i = 0; i < n; i++) {
+      const v = i === 0 ? 1 : rnd(0.5, 0.8);
+      // 기둥·고리걸이에 부딪는 둔한 덜컥
+      this._noise(d, tt, 0.03, { f: [{ type: 'bandpass', f: rnd(850, 1100), q: 3 }], env: perc(0.32 * v, 0.0008, 0.028) });
+      this._osc(d, tt, 0.05, { f: rnd(170, 200), f2: 120, env: perc(0.1 * v, 0.001, 0.045) });
+      // 고리끼리 짤랑: 짧은 쇳소리 몇 개 (비조화 배음, 금방 멎음)
+      const m = 2 + Math.floor(Math.random() * 3);
+      for (let j = 0; j < m; j++) {
+        const tj = tt + 0.004 + j * rnd(0.012, 0.03), f = rnd(2300, 3600), a = v * rnd(0.6, 1);
+        this._noise(d, tj, 0.004, { f: [{ type: 'highpass', f: 3000 }], env: perc(0.25 * a, 0.0003, 0.0035) });
+        for (const [r, g, dk] of [[1, 0.05, 0.09], [1.57, 0.035, 0.06], [2.43, 0.02, 0.04]]) this._osc(d, tj, dk + 0.01, { f: f * r, env: perc(g * a, 0.0005, dk) });
+      }
+      tt += rnd(0.15, 0.27);
+    }
+    return tt - t + 0.4;
+  }
+  s_handset(t, o) { // 수화기를 듦: 손이 쥐는 마찰 → 걸이 스위치 '틱' + 플라스틱 '딸깍' (기본 머리 안)
+    const d = this._dest({ ...o, pos: o.pos ?? null }, null, 0.05, LV.handset);
+    this._noise(d, t, 0.16, { buf: 'pink', f: [{ type: 'bandpass', f: 1900, q: 0.9 }, { type: 'highpass', f: 600 }], env: [[0, 0], [0.04, 0.05], [0.1, 0.035], [0.16, 0]] });
+    for (let i = 0; i < 6; i++) this._noise(d, t + rnd(0, 0.13), 0.02, { f: [{ type: 'bandpass', f: rnd(2500, 5000), q: 1.5 }], env: perc(rnd(0.01, 0.03), 0.001, 0.012) });
+    const tc = t + 0.13;
+    this._noise(d, tc, 0.008, { f: [{ type: 'bandpass', f: 2900, q: 5 }], env: perc(0.32, 0.0004, 0.007) });
+    this._noise(d, tc + 0.012, 0.025, { f: [{ type: 'bandpass', f: 1400, q: 3 }], env: perc(0.34, 0.0006, 0.022) });
+    this._osc(d, tc + 0.012, 0.04, { f: 320, f2: 190, env: perc(0.12, 0.001, 0.035) });
+    this._noise(d, tc + 0.05, 0.005, { f: [{ type: 'highpass', f: 3500 }], env: perc(0.1, 0.0004, 0.004) }); // 걸이 스프링이 올라옴
+    return 0.35;
+  }
+  s_handle(t, o) { // 잠긴 문손잡이를 두 번 돌림: 레버 '착' → 걸쇠가 받침쇠에 걸려 덜컥 + 문짝 흔들림 → 레버 복귀 '틱' (pos)
+    const d = this._dest(o, at3(ANCHORS.officeDoorIn, 1.0), 0.25, LV.handle), n = o.count ?? 2;
+    let tt = t;
+    for (let i = 0; i < n; i++) {
+      const v = (i === 0 ? 0.85 : 1) * rnd(0.95, 1.05);
+      this._noise(d, tt, 0.012, { f: [{ type: 'bandpass', f: 2400, q: 6 }], env: perc(0.3 * v, 0.0006, 0.01) });
+      const tb = tt + rnd(0.05, 0.07); // 걸쇠가 막힘
+      this._noise(d, tb, 0.03, { f: [{ type: 'bandpass', f: 1650, q: 5 }], env: perc(0.5 * v, 0.0008, 0.028) });
+      this._noise(d, tb + 0.006, 0.04, { f: [{ type: 'bandpass', f: 1050, q: 4 }], env: perc(0.3 * v, 0.0008, 0.035) });
+      this._osc(d, tb, 0.07, { f: 230, f2: 140, env: perc(0.2 * v, 0.001, 0.06) });
+      this._noise(d, tb, 0.14, { buf: 'brown', f: [{ type: 'lowpass', f: 520 }], env: [[0, 0], [0.01, 0.3 * v], [0.14, 1e-4, 'e']] }); // 문짝이 틀 안에서 흔들림
+      this._osc(d, tb + 0.004, 0.12, { f: 88, f2: 56, env: perc(0.3 * v, 0.002, 0.11) });
+      this._noise(d, tb + rnd(0.15, 0.2), 0.008, { f: [{ type: 'bandpass', f: 3100, q: 7 }], env: perc(0.18 * v, 0.0005, 0.006) }); // 레버 복귀
+      tt += rnd(0.42, 0.5);
+    }
+    return tt - t + 0.3;
   }
   s_warn(t, o) { // (추가) 경고 저음 스웰 {dur=1.5}
     const dur = o.dur ?? 1.5, d = this._dest(o, null, 0.1, LV.warn);
@@ -613,7 +688,8 @@ export class Engine {
   }
   _escLoop() {
     clearTimeout(this._escT);
-    this._escT = setTimeout(() => { if (!this.layers) return; this.clunk(); this._escLoop(); }, rnd(7000, 23000));
+    // 멈춤(suspend) 중에는 건너뜀: 멈춘 시계에 쌓였다가 resume 때 한꺼번에 나지 않게
+    this._escT = setTimeout(() => { if (!this.layers) return; if (this.running) this.clunk(); this._escLoop(); }, rnd(7000, 23000));
   }
   clunk(delay = 0) { // 에스컬레이터 층(위반 0에서만)에 덜컥 한 번
     if (!this.layers || this.viol >= 1) return;
@@ -631,7 +707,7 @@ export class Engine {
   silence(s, delay = 0) { // 마스터를 s초 동안 거의 0으로(환경음 포함) 내렸다가 복귀.
     // 복귀는 s초 '직전'에 끝냄 → s초 뒤에 바로 부른 소리(예: 게임오버 beep)의 첫머리가 잘리지 않게
     const t = this.now() + delay, g = this.duck.gain, d = Math.max(0.1, +s || 0);
-    hold(g, t); g.linearRampToValueAtTime(0.002, t + 0.04); g.setValueAtTime(0.002, t + d - 0.04); g.linearRampToValueAtTime(1, t + d - 0.01);
+    hold(g, t); g.setTargetAtTime(0.002, t, 0.012); g.setValueAtTime(0.002, t + d - 0.04); g.linearRampToValueAtTime(1, t + d - 0.01); // 약 40ms에 걸쳐 내려감
   }
   setVolume(v) { const p = this.vol.gain; hold(p, this.now()); p.setTargetAtTime(clamp(+v || 0, 0, 1), this.now(), 0.03); }
   setListener(pos, fwd) {
@@ -646,114 +722,108 @@ export class Engine {
     } else { L.setPosition(q.x, q.y, q.z); L.setOrientation(fx, 0, fz, 0, 1, 0); }
   }
 
-  // ── 대사 ──
+  // ── 대사 ── (합성 말소리 없음: 위 SPEAKERS 설명 참고)
   voice(speaker, text, o = {}) {
     const plan = planVoice(speaker, text), sp = plan.sp, radio = !!o.radio, phone = !radio && (o.phone ?? !!sp.phone);
-    const t0 = this.now() + (o.delay || 0);
+    const c = this.ctx, t0 = this.now() + (o.delay || 0), T = readTime(text), vol = o.volume ?? 1;
+    const vt = radio ? t0 + 0.13 : t0, end = radio ? vt + T + 0.29 : vt + T + 0.05;
     this._col = []; this._gs = [];
-    const out = this._dest({ pos: o.pos ?? null, volume: o.volume ?? 1 }, null, radio || phone ? 0 : 0.2, VOICE_NORM * (radio ? RADIO_K : phone ? PHONE_K : 1), this.vbus);
-    let into = out, vt = t0;
-    if (radio) { into = this._radioChain(out); this._squelch(into, t0, false); vt = t0 + 0.13; }
-    else if (phone) into = this._phoneChain(out);
-    const T = readTime(text), end = radio ? vt + T + 0.29 : vt + T + 0.05;
-    if (radio) { this._squelch(into, vt + T + 0.03, true); this._hiss(into, t0, end - t0); }
-    if (phone) this._hiss(into, vt, T + 0.05, 0.006);
-    // 말소리 합성 대신: 사람 앞에서 하는 말이면 말 시작 전 아주 작은 숨 하나(손님은 숨도 안 쉰다)
-    if (!radio && !phone && speaker !== 'guest') this._breathOut(into, vt + 0.02, Math.max(0.25, Math.min(0.6, T * 0.25)), 0.07 * sp.vol);
-    return this._handle('voice', t0, end);
+    let onStop = null;
+    if (radio) { // 무전: 칙 → 음절 박자 지직-지직 + 쉬익 → 칙
+      const into = this._radioChain(this._dest({ pos: o.pos ?? null, volume: vol }, null, 0, VOICE_NORM * RADIO_K, this.vbus));
+      this._squelch(into, t0, false); this._hiss(into, t0, end - t0); this._squelch(into, vt + T + 0.03, true);
+      this._chatter(into, plan, vt, T, { buf: 'staticBuf', k: CHAT.radio * (sp.self ? 0.7 : 1) });
+    } else if (phone) { // 전화: 같은 끊김을 700Hz 아래로 = 수화기 너머 웅웅 + 선 잡음
+      const into = this._phoneChain(this._dest({ pos: o.pos ?? null, volume: vol }, null, 0, VOICE_NORM * PHONE_K, this.vbus));
+      const lp = biq(c, 'lowpass', 700, 0.7), lp2 = biq(c, 'lowpass', 700, 0.7); lp.connect(lp2); lp2.connect(into);
+      this._hiss(into, vt, T + 0.05, 0.03);
+      this._chatter(lp, plan, vt, T, { buf: 'pink', fk: 0.55, q: 1.6, k: CHAT.phone });
+    } else if (sp.silent) { // 손님: 세상이 숨을 죽임
+      this._duckAmb(t0, end); onStop = (t) => this._unduckAmb(t);
+      this._pressure(t0, end, vol);
+    } else this._field(sp, o, vt, T, vol);
+    const h = this._handle('voice', t0, end); h.onStop = onStop;
+    return h;
   }
-  _speak(into, plan, t0) {
-    const c = this.ctx, sp = plan.sp, fs = sp.fs, tEnd = t0 + plan.total + 0.08, Q = sp.q || 1, sl = sp.slur || 1;
-    const osc = c.createOscillator(); osc.type = 'sawtooth';
-    const pre = gn(c, 1); osc.connect(pre);
-    if (sp.breath) { const n = this._loopSrc('pink', t0, tEnd), hp = biq(c, 'highpass', 900, 0.5), bg = gn(c, sp.breath * 2); n.connect(hp); hp.connect(bg); bg.connect(pre); }
-    const vg = gn(c, 0); pre.connect(vg);
-    const sum = gn(c, 1), F = [biq(c, 'bandpass', 500, 5 * Q), biq(c, 'bandpass', 1500, 7 * Q), biq(c, 'bandpass', 2500, 9 * Q)];
-    [1.6, 1.1, 0.55].forEach((w, i) => { const g = gn(c, w); vg.connect(F[i]); F[i].connect(g); g.connect(sum); });
-    const body = biq(c, 'lowpass', 320, 0.7), bdg = gn(c, 0.22); vg.connect(body); body.connect(bdg); bdg.connect(sum);
-    const ns = this._loopSrc('white', t0, tEnd), nf = biq(c, 'bandpass', 3000, 1.5), ng = gn(c, 0); ns.connect(nf); nf.connect(ng); ng.connect(sum);
-    const br = biq(c, 'lowpass', sp.bright, 0.5); sum.connect(br);
-    let last = br;
-    if (sp.metal) { // 손님: 짧은 콤 필터 울림 + 약한 링 변조 = 사람이 아닌 듯한 쇳소리
-      const cd = c.createDelay(0.05), fb = gn(c, 0.55), wet = gn(c, 0.5), mix = gn(c, 1), rm = gn(c, 0.8);
-      cd.delayTime.value = 0.0041; br.connect(cd); cd.connect(fb); fb.connect(cd); cd.connect(wet); br.connect(mix); wet.connect(mix); mix.connect(rm);
-      this._lfo(71, 0.2, rm.gain, t0, tEnd);
-      last = rm;
+  // 음절 박자에 맞춰 끊기는 대역 잡음. 음높이 없음(잡음만): 음절마다 대역 중심(모음 F2 근처)만 살짝 바뀌고,
+  // 음절 끝 약 1/4은 비워서 '지직-지직' 끊김이 들리게. 박자는 자막 읽는 시간 T 안에 들어가게 늘이거나 줄임.
+  _chatter(into, plan, t0, T, o = {}) {
+    const c = this.ctx, syl = plan.toks.filter((k) => k.k === 'syl'); if (!syl.length) return;
+    const span = Math.max(0.2, T - 0.12), sc = clamp(span / Math.max(0.05, plan.total), 0.6, 1.6), fk = o.fk ?? 1;
+    const src = this._loopSrc(o.buf || 'white', t0, t0 + T + 0.1), bp = biq(c, 'bandpass', syl[0].f2 * fk, o.q ?? 2.5), g = gn(c, 0);
+    src.connect(bp); bp.connect(g); g.connect(into);
+    const tf = new Track(bp.frequency, syl[0].f2 * fk, t0), tg = new Track(g.gain, 0, t0), k = o.k ?? 1;
+    for (const s of syl) {
+      const ts = t0 + 0.04 + s.t * sc, d = Math.max(0.05, s.d * sc);
+      if (ts + d * 0.5 > t0 + T) break;
+      const a = s.a * k, at = UNVOICED.has(s.on[0]) ? 0.004 : 0.012;
+      tf.set(ts, s.f2 * fk);
+      tg.to(ts + at, a); tg.to(ts + d * 0.55, a * 0.8); tg.to(ts + d * 0.76, 0);
     }
-    const og = gn(c, sp.vol); last.connect(og); og.connect(into);
-    if (sp.vib) this._lfo(5.3, sp.f0 * sp.vib, osc.frequency, t0, tEnd);
-    if (sp.wob) { this._lfo(sp.wobHz, sp.f0 * sp.wob, osc.frequency, t0, tEnd); this._lfo(0.47, sp.f0 * sp.wob * 0.6, osc.frequency, t0, tEnd); }
-    const syl0 = plan.toks.find((k) => k.k === 'syl');
-    const tf = new Track(osc.frequency, syl0.f0s, t0), tg = new Track(vg.gain, 0, t0), tB = new Track(br.frequency, sp.bright, t0);
-    const tF = F.map((f, i) => new Track(f.frequency, VOW.eo[i] * fs, t0));
-    const tN = new Track(ng.gain, 0, t0), tNf = new Track(nf.frequency, 3000, t0), tNq = new Track(nf.Q, 1.5, t0);
-    const fset = (t, a) => tF.forEach((tr, i) => tr.to(t, a[i] * fs));
-    const NZ = NOISE_NORM;
-    const burst = (t, f, q, v, dur) => { tNf.set(t, f); tNq.set(t, q); tN.set(t, 0); tN.to(t + 0.002, v); tN.to(t + dur, 0); };
-    for (const k of plan.toks) {
-      const ts = t0 + k.t, te = ts + k.d;
-      if (k.k !== 'syl') { if (k.d > 0) { tg.to(ts + Math.min(0.02, k.d * 0.5), 0); tg.set(te, 0); } continue; }
-      const [kind, place] = k.on, A = k.a, nA = A * NZ;
-      const cd = Math.min(ON_DUR[kind] * Math.sqrt(sp.speed), k.d * 0.45);
-      const cD = k.coda ? (STOPS.has(k.coda) ? 0.2 : 0.3) * k.d : 0;
-      const vs = ts + cd, ve = te - cD, Va = VOW[k.v[0]], Vb = k.v[1] ? VOW[k.v[1]] : null, V1 = Vb || Va;
-      // 음높이
-      tf.to(ts + 0.012, k.f0s); tf.to(te, k.f0e);
-      // 포먼트: 자음 위치(locus)에서 모음으로
-      if (kind === 'nasal') fset(ts + 0.008, [260, place === 'm' ? 1000 : 1550, 2350]);
-      else if (LOCUS[place]) fset(ts + 0.004, [Va[0] * 0.7, (Va[1] + LOCUS[place]) / 2, Va[2]]);
-      if (Vb) { fset(vs + 0.004, Va); fset(vs + (ve - vs) * 0.45 * sl, Vb); fset(ve, Vb); }
-      else { fset(vs + Math.min(0.03 * sl, (ve - vs) * 0.4), Va); fset(ve, Va); }
-      // 밝기 (비음은 어둡게)
-      tB.to(ts + 0.005, kind === 'nasal' ? 750 : sp.bright); tB.to(vs + 0.012, sp.bright);
-      // 유성음 크기
-      if (kind === 'none') tg.to(ts + 0.014, A);
-      else if (kind === 'nasal') { tg.to(ts + 0.01, 0.42 * A); tg.to(vs, 0.45 * A); tg.to(vs + 0.014, A); }
-      else if (kind === 'liquid') { tg.to(ts + 0.008, 0.5 * A); tg.to(vs, 0.55 * A); tg.to(vs + 0.01, A); }
-      else { tg.to(ts + 0.006, 0); tg.set(vs, 0); tg.to(vs + (FAST_ON.has(kind) ? 0.006 : 0.014), A); }
-      tg.to(ve, 0.9 * A);
-      if (NASALS.has(k.coda)) {
-        const nf2 = [270, k.coda === 'm' ? 950 : k.coda === 'n' ? 1600 : 1250, 2300];
-        tg.to(ve + 0.016, 0.42 * A); tg.to(te - 0.004, 0.38 * A); fset(ve + 0.016, nf2); fset(te - 0.004, nf2); tB.to(ve + 0.015, 800); tB.to(te, 800);
-      } else if (k.coda === 'l') {
-        const lf = [V1[0] * 0.85, V1[1] * 0.9, 1900];
-        tg.to(ve + 0.012, 0.62 * A); tg.to(te - 0.004, 0.55 * A); fset(ve + 0.012, lf); fset(te - 0.004, lf); tB.to(te, sp.bright);
-      } else if (STOPS.has(k.coda)) { tg.to(ve + 0.007, 0); tg.set(te, 0); tB.to(te, sp.bright); }
-      else {
-        const nx = k.next;
-        tg.to(te, k.fin ? 0 : nx && !UNVOICED.has(nx.on[0]) ? 0.7 * A : 0.2 * A); tB.to(te, sp.bright);
-      }
-      // 자음 잡음
-      switch (kind) {
-        case 'lax': burst(ts + 0.012, BURST[place], 1.4, 0.5 * nA, 0.011); break;
-        case 'tense': burst(ts + 0.015, BURST[place], 1.8, 0.65 * nA, 0.007); break;
-        case 'asp': burst(ts + 0.006, BURST[place], 1.4, 0.5 * nA, 0.01); tNf.set(ts + 0.017, 1800); tNq.set(ts + 0.017, 0.6); tN.to(ts + 0.02, 0.32 * nA); tN.to(vs - 0.003, 0.2 * nA); tN.to(vs + 0.006, 0); break;
-        case 'fric': tNf.set(ts, 5600); tNq.set(ts, 1.5); tN.set(ts, 0); tN.to(ts + 0.014, 0.42 * nA); tN.to(vs - 0.006, 0.38 * nA); tN.to(vs + 0.004, 0); break;
-        case 'tfric': tNf.set(ts, 6200); tNq.set(ts, 2); tN.set(ts, 0); tN.to(ts + 0.012, 0.55 * nA); tN.to(vs - 0.006, 0.5 * nA); tN.to(vs + 0.004, 0); break;
-        case 'h': tNf.set(ts, 1500); tNq.set(ts, 0.5); tN.set(ts, 0); tN.to(ts + 0.01, 0.3 * nA); tN.to(vs, 0.1 * nA); tN.to(vs + 0.01, 0); break;
-        case 'aff': tNf.set(ts + 0.008, 3600); tNq.set(ts + 0.008, 1.8); tN.set(ts + 0.008, 0); tN.to(ts + 0.011, 0.5 * nA); tN.to(vs - 0.004, 0.3 * nA); tN.to(vs + 0.004, 0); break;
-        case 'taff': tNf.set(ts + 0.01, 3800); tNq.set(ts + 0.01, 2); tN.set(ts + 0.01, 0); tN.to(ts + 0.012, 0.6 * nA); tN.to(vs - 0.003, 0.3 * nA); tN.to(vs + 0.003, 0); break;
-        default: break;
-      }
-    }
-    tg.to(t0 + plan.total + 0.02, 0);
-    osc.start(t0); osc.stop(tEnd + 0.05); this._reg(osc);
   }
+  _field(sp, o, vt, T, vol) { // 현장(사람 앞에서 하는 말): 숨 + 몸짓 소리. 위치에 붙고, 거리 감쇠는 3m부터
+    const pos = o.pos == null ? null : xyz(o.pos), dist = this._dist(pos), far = !!pos && dist > FIELD.far, v = sp.vol;
+    const out = this._dest({ pos, volume: vol }, null, far ? 0 : 0.2, VOICE_NORM, this.vbus, { ref: FIELD.ref });
+    if (far) { // 계단 아래처럼 멀리: 부르는 숨(길게) + 긴 리버브 꼬리(거리로 줄이지 않음) + 굽 끌리는 소리 한 번. 마른 소리는 HRTF로 방향
+      const rs = gn(this.ctx, FIELD.farSend); out.connect(rs); rs.connect(this.revIn);
+      this._breathOut(out, vt + 0.05, clamp(T * 0.5, 0.5, 1.1), FIELD.farBreath * v);
+      this._breathOut(out, vt + clamp(T * 0.55, 0.6, 1.2), 0.45, FIELD.farBreath * 0.55 * v);
+      this._scuff(out, vt + T * 0.85, 0.3);
+      return;
+    }
+    if (sp.act === 'sigh') { // 선임: 말 전에 한숨, 말 중간에 옷 스침
+      this._sigh(out, vt, clamp(T * 0.4, 0.45, 0.8), FIELD.breath * v);
+      this._rustle(out, vt + T * 0.5, 0.32, 0.8);
+    } else if (sp.act === 'scuff') { // 취객: 무거운 숨 + 비틀거리는 신발 끌림 두 번
+      this._breathOut(out, vt + 0.02, clamp(T * 0.25, 0.3, 0.6), FIELD.breath * v * 2);
+      this._scuff(out, vt + T * 0.3, 1.9);
+      this._scuff(out, vt + T * 0.72, 1.5);
+    } else this._breathOut(out, vt + 0.02, clamp(T * 0.25, 0.25, 0.6), FIELD.breath * v);
+  }
+  _sigh(into, t, dur, v) { // 한숨: 코로 짧게 들이쉬고 길게 내쉼
+    this._noise(into, t, 0.22, { buf: 'pink', f: [{ type: 'bandpass', f: 1300, q: 1 }, { type: 'highpass', f: 400 }], env: [[0, 0], [0.16, v * 0.35], [0.22, 0]] });
+    this._noise(into, t + 0.2, dur, { buf: 'pink', f: [{ type: 'bandpass', f: 700, f2: 420, q: 0.8 }], env: [[0, 0], [dur * 0.18, v], [dur * 0.5, v * 0.6], [dur, 1e-4, 'e']] });
+  }
+  _rustle(into, t, dur, v) { // 옷 스침: 거친 천 마찰 알갱이
+    this._noise(into, t, dur, { buf: 'pink', f: [{ type: 'bandpass', f: 2600, q: 0.7 }], env: [[0, 0], [dur * 0.3, 0.05 * v], [dur, 1e-4, 'e']] });
+    for (let i = 0; i < 9; i++) this._noise(into, t + Math.random() * dur * 0.85, 0.03, { f: [{ type: 'bandpass', f: rnd(1800, 4500), q: rnd(0.8, 1.6) }], env: perc(rnd(0.03, 0.08) * v, 0.002, rnd(0.012, 0.03)) });
+  }
+  _scuff(into, t, v) { // 구두창이 타일에 끌림 + 굽이 살짝 닿음
+    const dur = rnd(0.22, 0.34);
+    this._noise(into, t, dur, { f: [{ type: 'bandpass', f: rnd(1200, 1700), f2: rnd(800, 1100), q: 1.2 }], env: [[0, 0], [0.04, 0.16 * v], [dur * 0.6, 0.1 * v], [dur, 1e-4, 'e']] });
+    for (let i = 0; i < 5; i++) this._noise(into, t + Math.random() * dur * 0.8, 0.012, { f: [{ type: 'bandpass', f: rnd(2500, 4000), q: 2 }], env: perc(rnd(0.04, 0.09) * v, 0.0008, 0.009) });
+    this._noise(into, t + dur, 0.015, { f: [{ type: 'bandpass', f: 3000, q: 2.2 }], env: perc(0.12 * v, 0.0006, 0.012) });
+    this._osc(into, t + dur, 0.05, { f: 125, f2: 75, env: perc(0.07 * v, 0.002, 0.045) });
+  }
+  _pressure(t0, t1, vol) { // 손님: 20~40Hz 공기 압력감(천천히 맥놀이), 아주 작게. 방향 없음
+    const c = this.ctx, g = gn(c, vol * LV.press), D = t1 - t0 + 0.6; g.connect(this.vbus); this._gs.push(g);
+    const env = (a) => [[0, 0], [0.5, a], [Math.max(0.6, D - 0.7), a * 0.8], [D, 0]];
+    this._osc(g, t0, D, { f: 29, env: env(0.022) });
+    this._osc(g, t0, D, { f: 30.6, env: env(0.016) });
+    this._noise(g, t0, D, { buf: 'brown', f: [{ type: 'lowpass', f: 42 }, { type: 'highpass', f: 18 }], env: env(0.05) });
+  }
+  // 환경음을 0.3초에 걸쳐 0.25로 내리고, 대사가 끝나면 0.8초에 걸쳐 되돌림.
+  // (linearRamp는 앞 이벤트 시각부터 기울어져서 앞 이벤트가 오래전이면 뚝 떨어짐 → 지금 값에서 출발하는 setTargetAtTime)
+  _duckAmb(t, t1) {
+    const p = this.ambDuck.gain, e = Math.max(t + 0.3, t1);
+    hold(p, t); p.setTargetAtTime(GUEST_DUCK, t, 0.1); p.setTargetAtTime(1, e, 0.25);
+  }
+  _unduckAmb(t) { const p = this.ambDuck.gain; hold(p, t); p.setTargetAtTime(1, t, 0.15); }
 }
 
 // ── 게임이 쓰는 싱글턴 ─────────────────────────────────────────────────────────
 let E = null;
-const S = { volume: 0.8, violation: 0, amb: false, L: null, warned: new Set() };
+const S = { volume: 0.8, violation: 0, amb: false, L: null, hush: false, boost: false, paused: false, warned: new Set() };
 const wait = (sec) => new Promise((res) => setTimeout(res, Math.max(0, sec) * 1000));
 
 export const audio = {
   init() { // 사용자 제스처 안에서 호출. 두 번째부터는 resume만
-    if (E) { if (E.ctx.state === 'suspended') E.ctx.resume().catch(() => {}); return true; }
+    if (E) { if (E.ctx.state !== 'running' && E.ctx.state !== 'closed' && !S.paused) E.ctx.resume().catch(() => {}); return true; } // suspend()로 멈춘 동안은 그대로
     const AC = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
     if (!AC) return false;
     let ctx;
     try { ctx = new AC({ latencyHint: 'interactive' }); } catch (e) { return false; }
-    E = new Engine(ctx, { volume: S.volume });
+    E = new Engine(ctx, { volume: S.volume, hush: S.hush, boost: S.boost });
     E.setViolation(S.violation, true);
     if (S.L) E.setListener(S.L[0], S.L[1]);
     if (S.amb) E.ambience(true);
@@ -787,5 +857,12 @@ export const audio = {
   setViolation(n) { S.violation = clamp(Math.round(+n || 0), 0, 2); if (E) E.setViolation(S.violation); },
   setVolume(v) { S.volume = clamp(+v || 0, 0, 1); if (E) E.setVolume(S.volume); },
   stopAll() { if (E) E.stopAll(); },
+  // 환경음 바닥만 서서히 끔(on=true) / 되돌림. 효과음·대사는 그대로. init 전이면 기억했다가 적용
+  hush(on, fade = 0.6) { S.hush = !!on; if (E) E.hush(S.hush, fade); },
+  // 작은 소리 키우기(설정 boost): 컴프레서를 더 세게. init 전이면 기억했다가 적용
+  setBoost(on) { S.boost = !!on; if (E) E.setBoost(S.boost); },
+  // 멈춤·탭 숨김. init 전에는 조용히 무시. Promise<boolean> (실제로 바뀌었으면 true)
+  suspend() { if (!E) return Promise.resolve(false); S.paused = true; try { return E.suspend(); } catch (e) { return Promise.resolve(false); } },
+  resume() { if (!E) return Promise.resolve(false); S.paused = false; try { return E.resume(); } catch (e) { return Promise.resolve(false); } },
 };
 if (typeof window !== 'undefined') window.UNCLAIMED_AUDIO = audio;

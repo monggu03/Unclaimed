@@ -31,13 +31,17 @@ export const overInfo = () => ({ names: JOURNAL.redNames.map(n => ({ name: n.nam
 
 // ── 비트 공통: 00:40부터는 벤치에 '앉은 것'이 있고, 비추면 수칙 1 위반 ──
 const BENCH_CANDS = ['seated', 'seated', 'guest'];
+// 수칙 1(벤치·그림자) 판정: 경고 0.4초 → 위반 2.0초, 최대 6m
+export const RULE1_LIT = { warnAt: 0.4, violateAt: 2.0, maxDist: 6 };
+const DECIDE_MAX = 9;
 const TICKET_CANDS = ['extinguisher', 'faceless', 'guest'];
 export function beforeEnter(g, id) {
   const i = ORDER.indexOf(id), i40 = ORDER.indexOf('b0040');
   if (i < i40 || id === 'end') return;
-  if (!g.slot('bench')) g.place('bench', 'blob', g.A('benchBlob'), { yaw: Math.PI, persist: true, decide: BENCH_CANDS, figOpts: { seated: true } }); // 북쪽(+z)을 보고 앉음
-  // 벤치: 경고를 빨리(0.4초), 위반은 늦게(2초) — 스치듯 비춘 처음 하는 사람이 억울하지 않게
-  g.watchLit('bench', { target: 'bench', rule: 1, once: 'lit:bench', warnAt: 0.4, violateAt: 2.0 });
+  // 북쪽(+z)을 보고 앉음. 9m 안에서 비출 때만 정해짐(멀리서 원 가장자리가 스쳐서 바뀌지 않게)
+  if (!g.slot('bench')) g.place('bench', 'blob', g.A('benchBlob'), { yaw: Math.PI, persist: true, decide: BENCH_CANDS, decideMax: DECIDE_MAX, figOpts: { seated: true } });
+  // 벤치: 경고를 빨리(0.4초), 위반은 늦게(2초), 6m 안에서만 — 화면에 거의 안 보이는 거리에서 위반이 나지 않게
+  g.watchLit('bench', { target: 'bench', rule: 1, once: 'lit:bench', ...RULE1_LIT });
   // 00:40을 건너뛰고 들어온 경우(디버그 점프) 발권기 옆은 이미 정해진 것으로
   if (i > i40 && !g.slot('ticket')) {
     const s = g.place('ticket', TICKET_CANDS[Math.min(2, g.state.violations)], g.A('ticketBlob'), { face: g.A('ticketMachine'), persist: true });
@@ -46,16 +50,23 @@ export function beforeEnter(g, id) {
 }
 
 // ── 00:30 선임이 나가는 길 (비트가 넘어가도 계속 걸음) ──
-function* seniorLeaves(g) {
+function* seniorLeaves(g, L = {}) {
   yield 0.5;
   yield* g.walk('senior', [[3.0, 0, 4.7], [6.2, 0, 5.3]], 1.0);
   // 나가면서 습관처럼 스위치를 한 번: 딸깍 — 0.4초 어둠 — 딸깍. 02:30에 쓸 스위치 자리를 소리와 빛으로 미리 보여 줌
   const sw = g.A('officeSwitch'), sn = g.slot('senior');
   if (sn) sn.obj.rotation.y = yawTo(sw.x - sn.obj.position.x, sw.z - sn.obj.position.z);
-  yield 0.35;
-  g.audio.play('switch', { pos: sw }); g.blink(['office'], 0.4, true); g.caption('딸깍 — 문 옆 조명 스위치', 1500);
+  // 수칙지·일지를 보는 중이면 다 볼 때까지 스위치 앞에서 기다림 — 시범이 종이에 가리지 않게
+  const reading = () => g.clipOpen() || g.journalOpen();
+  for (let k = 0; k < 6; k++) {               // 닫았다가 곧바로 다시 열면 또 기다림
+    if (reading()) yield g.until(() => !reading(), 25);
+    yield 0.6;
+    if (!reading()) break;
+  }
+  g.audio.play('switch', { pos: sw }); g.blink(['office'], 0.4, true); g.captionAt('딸깍 — 문 옆 조명 스위치', sw, 1800);
   yield 0.4;
   g.audio.play('switch', { pos: sw });
+  L.demoDone = true;
   yield 0.45;
   if (!g.doorOpen()) { g.openDoor(); yield 0.6; }
   yield* g.walk('senior', [g.A('officeDoorOut'), [9.6, 0, 5.0]], 1.0);
@@ -90,7 +101,7 @@ function* ticketWatch(g, L) {
   const s0 = g.slot('ticket'); if (!s0 || s0.kind !== 'faceless' || s0.decided) return;
   const layered = !!g.slot('ticketEye');
   let seenT = 0;
-  const toBlob = () => { g.remove('ticketEye'); g.place('ticket', 'blob', pos, { face, persist: true, decide: TICKET_CANDS }); };
+  const toBlob = () => { g.remove('ticketEye'); g.place('ticket', 'blob', pos, { face, persist: true, decide: TICKET_CANDS, decideMax: DECIDE_MAX }); };
   for (;;) {
     if (!g.inCctv() && g.distTo(pos) < EYE_CHECK) {
       const h = g.head(layered ? 'ticketEye' : 'ticket');
@@ -105,6 +116,20 @@ function* ticketWatch(g, L) {
   }
 }
 
+// 00:40 돌아오는 길: 개찰구 너머 유료 구역 형광등이 1.5초 꺼졌다 켜짐 (위반과 무관, 한 번만 — '여기는 내 편이 아니다')
+const PAID_LAMP = [15.5, 2.8, 12];
+function* paidBlink(g, L) {
+  yield g.until(() => { const p = g.player.pos; return p.z < 8 && p.x > 7.3 && p.x < 13; }, 60);
+  if (L.paidBlinked || g.inCctv() || g.player.pos.z >= 8) return;
+  L.paidBlinked = true;
+  g.log('paidBlink');
+  g.blink(['paid'], 1.5, true);
+  g.audio.play('flicker', { pos: g.vec(PAID_LAMP) });
+  g.captionAt('개찰구 너머 형광등이 꺼진다', PAID_LAMP, 1500);
+  yield 1.5;
+  g.audio.play('flicker', { pos: g.vec(PAID_LAMP), volume: 0.6 });
+}
+
 // ── 01:05 취객이 나감 ──
 function* drunkLeaves(g, L) {
   yield 0.8;
@@ -117,13 +142,52 @@ function* drunkLeaves(g, L) {
 }
 
 // ── 01:40 계단 아래 목소리 ──
+// 첫 부름 → (계단 아래에서 발소리가 체인 앞까지 올라오다 멈춤 → 체인 덜컥) → 둘째 부름(이제 체인 앞에서) → 할 일 '관제에 확인 (R)'.
+// 무전을 주고받는 중이거나 무전 자막이 아직 화면에 있으면 부르지 않고 기다린다(관제의 반전 대사를 덮지 않게).
+export const CALL_GAP = 9;                                         // 부름 간격(초, 앞 부름 시작부터)
+export const STEPS_UP = [[16, -5.5, 25.5], [16, -4, 23.8], [16, -3, 22.4]];
+const STEP_GAP = 0.7, CHAIN_POS = [16, -2.2, 22.5], VOICE_NEAR = [16, -1.5, 22.3];
 function* stairsCalls(g, L) {
+  const stop = () => L.done || L.followed;
+  const free = () => stop() || (!g.radio.busy && !g.radio.rx && !g.radio.held && !L.calling && g.subQuiet());
   yield 2.5;
-  while (!L.done && !L.followed) {
-    g.say(SCRIPT.stairsVoice, { pos: g.A('stairsVoice') });
-    yield g.until(() => L.done || L.followed, 14);
+  let n = 0;
+  while (!stop()) {
+    yield g.until(free);
+    if (stop()) break;
+    const t0 = g.state.t;
+    n++; L.calls = n;
+    yield g.say(SCRIPT.stairsVoice, { pos: n === 1 ? g.A('stairsVoice') : g.vec(VOICE_NEAR) });
+    if (stop()) break;
+    if (n === 2 && !L.calling) g.objective('관제에 확인 (R)', null);
+    if (n === 1) {
+      // 부름 사이: 발소리가 계단을 올라와 체인 앞에서 멈춤
+      yield g.until(() => stop() || g.state.t - t0 >= 3.4);
+      for (let i = 0; i < STEPS_UP.length && !stop(); i++) {
+        g.audio.play('stepOther', { pos: g.vec(STEPS_UP[i]) });
+        if (i === 0 && g.subQuiet()) g.captionAt('계단 아래에서 발소리가 올라온다', STEPS_UP[0], 2000);
+        yield STEP_GAP;
+      }
+      if (stop()) break;
+      yield 0.35;
+      g.sfx('chain', { pos: g.vec(CHAIN_POS) });
+      if (g.subQuiet()) g.captionAt('체인이 덜컥거린다', CHAIN_POS, 1500);
+      L.chain = true;
+    }
+    yield g.until(() => stop() || g.state.t - t0 >= CALL_GAP);
   }
 }
+
+// ── 02:40 끝맺음 ──
+export const READ_MIN = 5, READ_MAX = 25;
+// 손님이 처음으로 이름을 부름
+export const NAME_CALL = SCRIPT.knock3;
+
+// ── 02:30 노크 ──
+export const OBJ_OFF = '문 옆 스위치로 불 끄기', OBJ_ON = '불 다시 켜기';
+export const AFTER_KNOCK = 20;                     // 노크가 멈춘 뒤 불을 다시 켜야 하는 제한(초)
+const DOOR_TO_WINDOW = [[7.6, 0, 4.6], [7.55, 0, 3.8], [7.5, 0, 3.0]];
+const CORNER_STEP = [0.55, 0, 5.15];
 
 // ── 02:30 소등 중 어둠 속 구석의 그림자 ──
 function* shadowTask(g, L) {
@@ -139,7 +203,7 @@ function* shadowTask(g, L) {
     s.growth = 0.15;
     const grow = () => s.obj.userData.setGrowth && s.obj.userData.setGrowth(s.growth);
     grow();
-    g.watchLit('shadow', { target: 'shadow', rule: 1, once: 'lit:shadow' });
+    g.watchLit('shadow', { target: 'shadow', rule: 1, once: 'lit:shadow', ...RULE1_LIT }); // 벤치와 같이: 경고 0.4 → 위반 2.0, 6m 안
     // 어둑시니는 쳐다볼 때만 자란다 (보면 7초에 다 자람, 안 보면 아주 천천히 줄어듦)
     while (!g.state.officeLight && !L.stop && g.slot('shadow')) {
       const watching = g.seen(g.head('shadow'));
@@ -167,6 +231,7 @@ export const BEAT_DEFS = {
     *script(g) {
       yield 1.2;
       g.audio.play('phoneRing', { rings: 2 }); g.caption('전화벨', 4000); yield 4.6;   // 두 번 울리고 받음
+      g.sfx('handset'); yield 0.35;                                                      // 수화기를 드는 딸깍
       for (const line of SCRIPT.intro) { yield g.say(line); yield 0.45; }
       g.audio.play('phoneHang'); yield 1.6;
       g.ui.timeCard('석 달 뒤', 2400); yield 3.0;
@@ -174,6 +239,7 @@ export const BEAT_DEFS = {
       g.next();
     },
     exit(g) {
+      if (g.markIntroSeen) g.markIntroSeen();   // 다음부터는 건너뛰기 안내가 처음부터 보임
       g.setControl(true);
       g.ui.fadeBlack(false, 1400);
       g.ui.hud(true);
@@ -199,8 +265,10 @@ export const BEAT_DEFS = {
       yield g.say(SCRIPT.senior, { pos: g.head('senior') });
       yield 0.8;
       g.objective('수칙지 확인 (Q)', g.A('clipboard'));
-      g.run(seniorLeaves, 'persist');
+      const L = g.local;
+      g.run(seniorLeaves, 'persist', L);
       yield g.until(() => g.ev.clipClose > c0);
+      yield g.until(() => L.demoDone || !g.slot('senior'), 20);   // 스위치 시범을 본 뒤에 00:40으로
       yield 1.2;
       g.next();
     },
@@ -227,6 +295,7 @@ export const BEAT_DEFS = {
         yield g.until(() => g.isDecided('ticket'));
         yield 1.5;
         g.objective('CCTV 2번 다시 확인', g.A('officeChair'));
+        g.run(paidBlink, 'beat', L);
       }
       g.resetCctvTime(2);
       yield g.until(() => g.cctvTime(2) > 1.5);
@@ -274,6 +343,7 @@ export const BEAT_DEFS = {
     *script(g) {
       const L = g.local;
       yield 3.0;
+      g.hush(true);                           // 가짜 무전이 오는 순간 환기 팬·웅웅이 빠짐 → 끝날 때까지 바닥 소리 없음
       g.audio.play('radioIn'); g.radio.rx = true; g.ui.radio('rx');
       yield 0.4;
       yield g.say(SCRIPT.fakeRadio);          // 호출부호 없음. 수신 중 R = 대답 = 수칙 4 위반
@@ -281,8 +351,7 @@ export const BEAT_DEFS = {
       g.radio.rx = false; g.ui.radio(g.radio.held ? 'tx' : 'idle'); g.audio.play('radioOut', { volume: 0.6 });
       L.rxDone = true;
       const t0 = g.state.t;
-      g.objective('관제에 확인 (R)', null);
-      g.run(stairsCalls, 'beat', L);
+      g.run(stairsCalls, 'beat', L);          // 할 일 '관제에 확인 (R)'은 두 번째 부름 뒤에
       g.run(function* () { // 따라 내려가면 위반
         yield g.until(() => g.player.pos.z > FOLLOW_Z);
         L.followed = true;
@@ -291,13 +360,17 @@ export const BEAT_DEFS = {
       yield g.until(() => L.done || g.state.t - t0 > 60);
       L.done = true;
       g.objective(null);
+      yield g.until(() => !g.radio.busy && g.subQuiet(), 10); // 관제의 반전 대사("…퇴사 처리됐는데요")를 끝까지 읽게
       yield 2.0;
+      g.hush(false);
       g.next();
     },
+    exit(g) { g.hush(false); },
     onRadio(g) {
       const L = g.local;
       if (!L.rxDone || L.calling || L.done) return false;
       L.calling = true;
+      if (g.state.objective === '관제에 확인 (R)') g.objective(null);
       g.run(function* () {
         g.radio.busy = true;
         g.ui.radio('tx');
@@ -305,8 +378,8 @@ export const BEAT_DEFS = {
         g.ui.radio(g.radio.held ? 'tx' : 'idle');
         yield 0.8;
         yield* g.radioLine(SCRIPT.controlReply, 'rx');
+        L.done = true;                        // 부름은 여기서 끝(아래 busy를 풀기 전에 — 틈에 부름이 끼지 않게)
         g.radio.busy = false;
-        L.done = true;
       });
       return true;
     },
@@ -326,16 +399,30 @@ export const BEAT_DEFS = {
       yield g.until(() => !g.nearDoor(1.0), 6);
       if (g.doorOpen()) g.closeDoor();
       g.lockDoor(true);
+      g.checkpoint();                               // 다시 할 때는 여기(역무실 안, 문 잠김)부터 — 덜 걷게
       yield 2.5;
       g.audio.silence(0.7); yield 0.7;            // 큰 사건 직전 무음
       const out = g.A('officeDoorOut'), voice = out.clone(); voice.y += 1.5;
-      g.audio.play('knock', { pos: out }); g.caption('똑똑똑 — 역무실 문을 두드린다', 1400);
+      const doorP = g.doorPos();
+      g.audio.play('knock', { pos: out }); g.captionAt('똑똑똑 — 역무실 문을 두드린다', out, 1400);
       L.knocking = true;
       g.run(shadowTask, 'beat', L);
+      g.run(function* () {                          // 노크1 4초 뒤: 문손잡이가 두 번 덜컥
+        yield 4.0;
+        if (!L.knocking) return;
+        g.sfx('handle', { pos: doorP }); g.captionAt('문손잡이가 덜컥거린다', doorP, 1600);
+      });
+      g.run(function* () {                          // 불을 끄자마자: 역무실 구석(안쪽!)에서 발소리 한 번
+        yield g.until(() => !g.state.officeLight || L.stop);
+        if (L.stop) return;
+        yield 0.9;
+        if (g.state.officeLight || L.stop) return;
+        g.audio.play('stepOther', { pos: g.vec(CORNER_STEP), volume: 0.7 }); g.captionAt('방 안에서 발소리', CORNER_STEP, 1500);
+      });
       yield 1.4;
       g.say(SCRIPT.knock1, { pos: voice });
-      g.objective('불 끄기 (스위치)', g.A('officeSwitch'));          // 할 일 = 행동 안내 (스위치 자리는 00:30에 선임이 보여 줌)
-      g.run(function* () { yield g.until(() => !g.state.officeLight || !L.knocking); if (g.state.objective === '불 끄기 (스위치)') g.objective(null); });
+      g.objective(OBJ_OFF, g.A('officeSwitch'));     // 할 일 = 행동 안내 (스위치 자리는 00:30에 선임이 보여 줌)
+      g.run(function* () { yield g.until(() => !g.state.officeLight || !L.knocking); if (g.state.objective === OBJ_OFF) g.objective(null); });
       // 수칙 6: 두드리면 조명을 끄고, 멈출 때까지
       const off = yield g.until(() => !g.state.officeLight, 6.6);  // 노크부터 약 8초
       if (!off) g.violateOnce('knock6', 6);
@@ -346,15 +433,20 @@ export const BEAT_DEFS = {
         if (L.knocking) g.violateOnce('knock6', 6);
       });
       yield 8.0;
-      g.audio.play('knock', { pos: out, volume: 0.8 }); g.caption('똑똑똑', 1800);
+      g.audio.play('knock', { pos: out, volume: 0.8 }); g.captionAt('똑똑똑', out, 1800);
       yield 8.5;
-      g.audio.play('knock', { pos: out }); g.caption('똑똑똑', 1400);
+      g.audio.play('knock', { pos: out }); g.captionAt('똑똑똑', out, 1400);
       yield 1.4;
       yield g.say(SCRIPT.knock2, { pos: voice });
-      yield 1.2;
+      // 노크2 뒤: 문 앞에서 창 쪽으로 세 걸음 (창밖으로 간다)
+      yield 0.5;
+      for (const p of DOOR_TO_WINDOW) { g.audio.play('stepOther', { pos: g.vec(p) }); yield 0.65; }
+      yield 0.9;
       L.knocking = false;                           // 노크가 멈춤
-      // 수칙 2: 멈춘 뒤에는 다시 켜야 함 (10초)
-      const on = yield g.until(() => g.state.officeLight, 10);
+      g.caption('조용해졌다', 2600);
+      // 수칙 2: 멈춘 뒤에는 다시 켜야 함 (20초)
+      if (!g.state.officeLight) g.objective(OBJ_ON, g.A('officeSwitch'));
+      const on = yield g.until(() => g.state.officeLight, AFTER_KNOCK);
       if (!on) { g.violateOnce('dark2', 2); yield g.until(() => g.state.officeLight); }
       L.stop = true;
       g.lockDoor(false);
@@ -365,7 +457,7 @@ export const BEAT_DEFS = {
     exit(g) { g.lockDoor(false); },
   },
 
-  // 7. 여덟째 줄
+  // 7. 여덟째 줄 (READ_MIN/READ_MAX: 수칙지를 닫을 때까지 기다리는 최소·최대)
   b0240: {
     id: 'b0240', clock: CLOCK.b0240, objective: '수칙지 확인 (Q)', chime: true, jumpPos: ['playerStart', EAST],
     enter(g) { g.flags.fake8 = true; g.lockDoor(false); g.refreshClipboard(); },
@@ -373,14 +465,26 @@ export const BEAT_DEFS = {
       const o0 = g.ev.clipOpen;
       g.objective('수칙지 확인 (Q)', g.A('clipboard'));
       yield g.until(() => g.ev.clipOpen > o0 || g.clipOpen());
-      yield 2.0;
-      g.audio.silence(3);
-      g.setEndDark(true); g.setFlashlight(false, true);
+      // 여덟째 줄을 다 읽게: 플레이어가 수칙지를 닫을 때까지 (최소 READ_MIN초, 최대 READ_MAX초)
+      const t0 = g.state.t;
+      yield g.until(() => { const d = g.state.t - t0; return d >= READ_MAX || (d >= READ_MIN && !g.clipOpen()); });
+      if (g.clipOpen()) g.closeClip();
       g.objective(null);
-      yield 0.4;
-      g.closeClip();
-      g.ui.fadeBlack(true, 900);
-      yield 2.2;
+      g.setControl(false);
+      yield 0.8;
+      // 소등 직전: 역무실 모니터가 저절로 CH3 — 승강장 끝의 손님이 카메라를 보고 서 있다
+      yield* g.monitorCut(3, 1.5);
+      // 불이 스스로 꺼진다 → 무음 1.5초 → 노크 한 번 → "김지우 씨." → 끝 카드
+      g.setEndDark(true); g.setFlashlight(false, true);
+      g.audio.silence(1.5);
+      yield 1.5;
+      const out = g.A('officeDoorOut'), voice = out.clone(); voice.y += 1.5;
+      g.audio.play('knock', { pos: out }); g.captionAt('똑똑똑', out, 1400);
+      yield 1.5;
+      yield g.say(NAME_CALL, { pos: voice });
+      yield 1.2;
+      g.ui.fadeBlack(true, 700);
+      yield 1.0;
       g.next();
     },
   },

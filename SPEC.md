@@ -5,8 +5,9 @@
 모든 공용 숫자·이름·수칙·대사는 `js/const.js`에 있다. **const.js는 읽기만 하고 고치지 말 것.** 필요하면 보고서에 요청으로 적는다.
 
 ## 기술 규칙
-- ES 모듈, 번들러 없음. `index.html`의 importmap: `"three": "./vendor/three.module.js"` (three r187, three.core.js도 같은 폴더).
-- 외부 네트워크는 런타임에 Google Fonts만. 라이브러리는 전부 `vendor/`에 로컬로 (three, zzfx, Galmuri 폰트가 이미 있음). 새 오픈소스를 쓰면 `vendor/`에 넣고 `vendor/LICENSES.md`에 한 줄 추가.
+- ES 모듈, 번들러 없음. `index.html`의 importmap: `"three": "./vendor/three.module.min.js"` (three r187을 esbuild로 최소화한 판, three.core.min.js도 같은 폴더). 테스트 페이지(tests/*.html)는 읽기 쉬운 `three.module.js`를 씀.
+- 런타임 외부 네트워크 없음(오프라인·스팀 빌드에서도 같게). 라이브러리·글꼴은 전부 `vendor/`에 로컬로. 한글 글꼴은 `tools/subset_fonts.py`로 만든 서브셋이라, **새 문구에 KS X 1001 밖 글자·기호를 쓰면 스크립트를 다시 돌린다.** 새 오픈소스를 쓰면 `vendor/`에 넣고 `vendor/LICENSES.md`에 한 줄 추가.
+- 실행할 수 없는 환경(WebGL2·importmap 없음)은 `index.html` <head>의 검사가 안내 화면을 띄운다. 인물 모델은 6초까지만 기다린다.
 - 렌더: WebGLRenderer, antialias false, 캔버스 내부 해상도 480×270. 장면을 160×90(어둠)과 480×270(손전등 원 안)으로 두 번 그려 셰이더로 합성(아래 Renderer).
 - 저폴리 + 캔버스로 그린 픽셀 텍스처(NearestFilter). 외부 이미지 파일 없음. 재질은 픽셀 단위 조명이 되는 MeshPhongMaterial(shininess 0)이나 MeshLambert 대신 Phong을 쓸 것(Lambert는 정점 조명이라 손전등 원이 큰 면에 안 맺힘 — 이전 프로토타입에서 확인된 버그).
 - 성능: 동시에 켜진 라이트 8개 이하. 그림자는 손전등 SpotLight 하나만(BasicShadowMap, 512).
@@ -113,7 +114,7 @@ ui.endCard({ violations, time }, onRestart) // 수직 슬라이스 끝 카드
 ui.pause(on) / ui.settings → { sens, volume, subs, lowres } 변경 콜백 ui.onSettings(fn)
 ui.toast(text)                             // 조작 안내 짧게
 ```
-- 화면은 16:9 캔버스 하나 + 그 위 HTML 오버레이. 페이지는 다크(배경 #0b0a0d), 폰트: 제목 Song Myung, 숫자/CCTV Galmuri(vendor/fonts), 본문 Noto Sans KR.
+- 화면은 16:9 캔버스 하나 + 그 위 HTML 오버레이. 페이지는 다크(배경 #0b0a0d), 폰트(전부 vendor/fonts): 제목 Song Myung, 숫자/CCTV Galmuri, 본문 Noto Sans KR, 수칙지 타자기 Solgogae Type, 손글씨 Solgogae Pen.
 - 체력바·미니맵 없음. 모든 정보는 화면 안 물건처럼.
 - 페이지 아래에 조작법 줄, 설정(마우스 감도, 소리, 자막, '어둠 속 저해상도' 끄기), 짧은 소개 카드. 모바일이면 "키보드와 마우스가 있는 컴퓨터에서" 안내.
 
@@ -135,6 +136,22 @@ ui.toast(text)                             // 조작 안내 짧게
   7. **b0240**: 불을 켜면 수칙지 맨 아래 여덟째 줄(RULEBOOK.fake8, laser)이 생겨 있다. 할 일 "수칙지 확인". 열면 → 2초 뒤 암전 → ui.endCard.
 - 시각: ui.clock(CLOCK[beat]) + 역무실 벽시계.
 - 디버그 훅: `window.UNCLAIMED = { state, jump(beat), violate(n), world, renderer, setPlayer(x,z,yaw,pitch) }` (테스트용).
+
+### 라운드 1 추가 API (polish-r1)
+부르는 쪽은 `typeof x.fn === 'function'`으로 확인하고 부른다.
+- **ui**
+  - `subtitle(text, { speaker, src:'voice'|'radio'|'phone'|'sound', ms, where, dir }) → Promise`: 우선순위 radio·phone > voice > sound(낮은 줄은 높은 줄을 덮지 않음). 소리 자막은 따로 `.u-cap` 줄에 ←/→ 표시. `where`는 "(계단 아래에서) " 접두. guest는 한 자 150ms·laser 글꼴, radio는 한 자 60~90ms.
+  - `ruleBroken(n)`: 입력을 막지 않는 1.6초 수칙지 엿보기.
+  - `gameOver({ names, self, rule, quick }, onRetry)`: rule이 있으면 이유 줄, quick이면 짧은 연출.
+  - `skipHint(p|null)`, `isCapture()`(`?capture` = HUD 끄고 1920×1080 정수 배율).
+  - `pause(on, { resume, restart })`: 멈춤 동안 자막·시간 카드 시계도 멈춤. 처음부터는 한 번 더 확인.
+  - 설정 키: sens, volume, subs, lowres, reduceFlicker(기본 = prefers-reduced-motion), shake(0..1), subSize('S'|'M'|'L'), subBg, boost, invertY, keys(키 재설정). 시작 화면에서도 설정을 열 수 있음.
+- **input**: `invertY`, `onLockError(fn)`, `setBindings(over)`. Ctrl·Cmd·Alt 조합은 무시, Meta keyup·blur 때 모든 키 떼기, 200px 넘게 튀는 마우스 이동은 버림. 게임 문구에 키를 쓸 때는 `[R]`·`(R)` 꼴로 써야 키 재설정이 반영된다.
+- **audio**: play `'chain'`·`'handset'`·`'handle'`, `hush(on, fade)`(환경음 바닥만), `setBoost(bool)`, `suspend()`/`resume()`. 손님 대사 중에는 환경음이 자동으로 낮아짐. 대사는 음높이 없는 잡음 리듬만 쓴다(사람 목소리 합성 금지 — 플레이테스트 피드백).
+- **render**: `reduceFlicker`(손전등 떨림 느리게, fx.flash ≤ .12, fx.red ≤ .35). 손전등이 꺼져 있으면 high 패스와 그림자를 건너뜀.
+- **world**: `reduceFlicker`(형광등 깜빡임 최소 0.18초 간격).
+- **props**: 인물 `userData.dispose()` — 그 인물만의 자원만 해제하고 공용 GLB 지오메트리는 지우지 않음.
+- **game**: onSettings로 위 설정을 각 모듈에 연결. shake < 0.3이면 점프스케어 회전 대신 컷. intro에서 E를 길게 누르면 건너뜀. 멈춤·탭 숨김·창 포커스 잃음·WebGL 컨텍스트 손실 때 멈춤.
 
 ## 공포 연출 원칙
 - 손님은 움직이는 순간 0초, 정면으로 오래 보여 주지 않기. 얼굴은 손전등 안에서도 흐림.
