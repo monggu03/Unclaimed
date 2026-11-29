@@ -19,7 +19,8 @@ const LOAD_TIMEOUT = 6000;
 {
   let timer = 0;
   await Promise.race([
-    loadFigureAssets().catch((e) => console.warn('[main] 인물 모델 불러오기 실패 — 대체 모델 사용', e)),
+    // 웹 빌드(tools/build_web.py)는 .glb를 못 올리는 호스트용으로 다른 파일을 가리키는 <meta name="unclaimed-figures">를 넣는다
+    loadFigureAssets(document.querySelector('meta[name="unclaimed-figures"]')?.content || undefined).catch((e) => console.warn('[main] 인물 모델 불러오기 실패 — 대체 모델 사용', e)),
     new Promise((r) => { timer = setTimeout(() => { console.warn('[main] 인물 모델 응답 없음 — 대체 모델로 시작'); r(); }, LOAD_TIMEOUT); }),
   ]);
   clearTimeout(timer);
