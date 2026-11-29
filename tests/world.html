@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><link rel="icon" href="data:,"><title>world test — 솔고개역</title>
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.js" } }</script>
+<style>
+  body { margin: 0; background: #0b0a0d; color: #9a9; font: 12px monospace; }
+  #c { width: 1280px; height: 720px; image-rendering: pixelated; display: block; }
+  #info { padding: 4px 8px; white-space: pre; }
+  #gal { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; image-rendering: pixelated; display: none; background: #222; }
+</style></head>
+<body>
+<canvas id="c" width="480" height="270"></canvas>
+<canvas id="gal" width="640" height="360"></canvas>
+<div id="info"></div>
+<script type="module">
+// World 테스트: 역 + 인물. 기본은 World 모듈만(WebGLRenderer + 카메라에 붙인 손전등 SpotLight).
+// ?render 를 붙이면 Render 담당의 Renderer(160×90/480×270 합성)로 본다.
+// 조작은 window.T (아래). 각도는 도 단위, yaw 0 = -z(북쪽 반대=남쪽을 봄 아님: -z), 90 = -x(서쪽).
+import * as THREE from 'three';
+import { buildWorld } from '../js/world.js';
+import { makeFigure, FIGURE_KINDS, triCount } from '../js/props.js';
+import { tex, texNames, texDef, fontsReady } from '../js/textures.js';
+import { ANCHORS, CCTV } from '../js/const.js';
+
+const params = new URLSearchParams(location.search);
+const USE_R = params.has('render');
+const canvas = document.getElementById('c');
+const scene = new THREE.Scene();
+let R = null, renderer, cam, spot;
+if (USE_R) {
+  const { Renderer } = await import('../js/render.js');
+  R = new Renderer(canvas); renderer = R.renderer; cam = R.camera;
+  R.setScene(scene);
+} else {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+  renderer.setPixelRatio(1); renderer.setSize(480, 270, false);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.BasicShadowMap;
+  cam = new THREE.PerspectiveCamera(70, 16 / 9, 0.05, 80); cam.rotation.order = 'YXZ';
+  scene.add(cam);
+  // 테스트용 손전등: 카메라에 붙인 SpotLight (Render 권장값: 30cd, 16m, 0.478rad)
+  spot = new THREE.SpotLight(0xffe4bd, 30, 16, 0.478, 0.45, 2);
+  spot.castShadow = true; spot.shadow.mapSize.set(512, 512); spot.shadow.camera.near = 0.1; spot.shadow.camera.far = 16; spot.shadow.bias = -0.0008; spot.shadow.normalBias = 0.02;
+  spot.position.set(0.09, -0.11, 0); spot.target.position.set(0, 0, -6);
+  cam.add(spot, spot.target);
+}
+const t0 = performance.now();
+const world = buildWorld(scene);
+const tBuild = performance.now() - t0;
+if (R) { R.setOccluders(world.occluders); R.setupCCTV(CCTV, world.monitorMesh); R.flashlight.on = true; }
+
+const D = Math.PI / 180;
+const figs = [];
+let low = false, flashOn = true, last = performance.now(), frames = 0, fpsT = last, fps = 0, cctvCam = null;
+const lowRT = new THREE.WebGLRenderTarget(160, 90, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+const info = document.getElementById('info');
+function loop(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  world.update(dt, now / 1000);
+  if (R) { R.render(dt, now / 1000); }
+  else {
+    spot.intensity = flashOn ? 30 : 0;
+    const c = cctvCam || cam;
+    if (low) { renderer.setRenderTarget(lowRT); renderer.render(scene, c); renderer.setRenderTarget(null); blitLow(); }
+    else renderer.render(scene, c);
+  }
+  frames++; if (now - fpsT > 1000) { fps = frames * 1000 / (now - fpsT); frames = 0; fpsT = now; info.textContent = T.text(); }
+  requestAnimationFrame(loop);
+}
+// 160×90 미리보기(raw 모드): 낮은 해상도 타깃을 화면에 늘려 그림
+const blitScene = new THREE.Scene(), blitCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+blitScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ map: lowRT.texture })));
+function blitLow() { renderer.render(blitScene, blitCam); }
+requestAnimationFrame(loop);
+
+function place(kind, x, z, yawDeg = 0, pose, opts) {
+  const o = makeFigure(kind, opts); const y = world.floorAt(x, z);
+  o.position.set(x, y == null ? (z >= 25.9 ? -6 : 0) : y, z); o.rotation.y = yawDeg * D;
+  if (pose && o.userData.setPose) o.userData.setPose(pose);
+  scene.add(o); figs.push(o); return o;
+}
+window.T = {
+  world, scene, cam, R, figs, THREE,
+  // 카메라: 눈 위치(절대 y), yaw/pitch 도
+  look(x, y, z, yaw = 0, pitch = 0) { cctvCam = null; cam.position.set(x, y, z); cam.rotation.set(pitch * D, yaw * D, 0, 'YXZ'); cam.fov = 70; cam.updateProjectionMatrix(); cam.updateMatrixWorld(); if (R) R.snap(); return 'look'; },
+  at(name, yaw = 0, pitch = 0, eye = 1.6) { const a = ANCHORS[name]; return T.look(a[0], (world.floorAt(a[0], a[2]) ?? a[1]) + eye, a[2], yaw, pitch); },
+  lookAt(x, y, z, tx, ty, tz) { cctvCam = null; cam.position.set(x, y, z); cam.lookAt(tx, ty, tz); cam.updateMatrixWorld(); if (R) R.snap(); return 'lookAt'; },
+  cctv(ch) {
+    if (R) { R.cctvMode(ch); return 'R.cctv ' + ch; }
+    const c = CCTV.find(c => c.ch === ch); if (!c) { cctvCam = null; return 'none'; }
+    cctvCam = new THREE.PerspectiveCamera(c.fov, 16 / 9, 0.05, 70); cctvCam.position.set(...c.pos); cctvCam.lookAt(...c.target); return 'cctv ' + ch;
+  },
+  light(on) { flashOn = !!on; if (R) { R.flashlight.on = !!on; R.snap(); } return 'flash ' + flashOn; },
+  low(b) { low = !!b; return 'low ' + low; },
+  zone(n, on) { world.zones[n].setOn(on); return n + ' ' + on; },
+  all(on) { for (const k in world.zones) world.zones[k].setOn(on); return 'all ' + on; },
+  em(n, b) { world.zones[n].setEmergency(b); return 'em ' + n; },
+  fig: place,
+  clear() { for (const o of figs) scene.remove(o); figs.length = 0; },
+  lineup(z = 4.5, x0 = 14) {
+    T.clear();
+    const list = [['senior'], ['drunk'], ['faceless'], ['passenger'], ['guest', 'back'], ['guest', 'facing'], ['guest', 'glass'], ['seated'], ['shadow'], ['blob'], ['extinguisher']];
+    list.forEach(([k, p], i) => place(k, x0 + i * 0.9, z, 180, p));
+    return list.length;
+  },
+  door(open) { open ? world.officeDoor.open() : world.officeDoor.close(); return world.officeDoor.isOpen(); },
+  gate(open) { open ? world.emergencyGate.open() : world.emergencyGate.close(); return world.emergencyGate.isOpen(); },
+  floor: (x, z) => world.floorAt(x, z),
+  // 걷기: (x,z)에서 (dx,dz)로 n번 → 최종 위치
+  walk(x, z, dx, dz, n = 60) { const p = { x, y: world.floorAt(x, z) || 0, z }; for (let i = 0; i < n; i++) world.moveCircle(p, dx, dz, 0.28); return [+p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2)]; },
+  tris() { const o = {}; for (const k of FIGURE_KINDS) { const f = makeFigure(k); o[k] = Math.round(triCount(f)); } return JSON.stringify(o); },
+  stats() {
+    let meshes = 0, tris = 0, lights = 0; scene.traverse(c => { if (c.isMesh) { meshes++; const g = c.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3 * (c.isInstancedMesh ? c.count : 1); } if (c.isLight && !c.isAmbientLight) lights++; });
+    return JSON.stringify({ meshes, tris: Math.round(tris), lights: lights + (R ? 0 : 0), occluders: world.occluders.length, interact: [...world.interactables.keys()], textures: texNames().length, build: Math.round(tBuild), calls: renderer.info.render.calls });
+  },
+  // API 모양 점검
+  check() {
+    const miss = [];
+    for (const k of ['floorAt', 'moveCircle', 'occluders', 'zones', 'anchors', 'interactables', 'emergencyGate', 'officeDoor', 'monitorMesh', 'chain', 'update']) if (world[k] == null) miss.push(k);
+    for (const z of ['office', 'concourse', 'gates', 'paid', 'stairs', 'platform']) for (const f of ['setOn', 'isOn', 'flicker', 'setEmergency']) if (!world.zones[z] || typeof world.zones[z][f] !== 'function') miss.push(z + '.' + f);
+    for (const k in ANCHORS) if (!world.anchors[k]) miss.push('anchor ' + k);
+    for (const f of ['open', 'close', 'isOpen', 'lock', 'isLocked']) if (typeof world.officeDoor[f] !== 'function') miss.push('officeDoor.' + f);
+    if (!world.officeDoor.mesh || !world.officeDoor.mesh.userData.interact) miss.push('officeDoor.mesh.interact');
+    for (const [id, o] of world.interactables) if (!o.userData.interact || o.userData.interact.id !== id) miss.push('interact ' + id);
+    for (const k of FIGURE_KINDS) { const f = makeFigure(k); if (f.userData.kind !== k) miss.push('kind ' + k); }
+    const dr = makeFigure('drunk'), fl = makeFigure('faceless'); if (!dr.userData.face || dr.userData.hasEyes !== true) miss.push('drunk eyes'); if (!fl.userData.face || fl.userData.hasEyes !== false) miss.push('faceless');
+    const g = makeFigure('guest'); for (const p of ['back', 'facing', 'glass']) g.userData.setPose(p);
+    if (world.occluders.some(m => m.name === 'officeGlass')) miss.push('glass in occluders');
+    return miss.length ? 'MISSING ' + miss.join(', ') : 'API OK';
+  },
+  gallery(page = 0) {
+    const gc = document.getElementById('gal'), x = gc.getContext('2d'); gc.style.display = 'block'; x.imageSmoothingEnabled = false;
+    x.fillStyle = '#2a2a2e'; x.fillRect(0, 0, gc.width, gc.height);
+    const names = texNames().filter(n => !n.startsWith('cloth:') || page === 2).slice(page * 40, page * 40 + 40);
+    let px = 4, py = 4, rowH = 0;
+    for (const n of names) {
+      const c = tex(n).userData.canvas, s = c.width <= 16 && c.height <= 16 ? 3 : c.width <= 40 ? 2 : 1;
+      const w = c.width * s, h = c.height * s;
+      if (px + w > gc.width - 4) { px = 4; py += rowH + 12; rowH = 0; }
+      x.drawImage(c, px, py, w, h); x.fillStyle = '#aaa'; x.font = '8px monospace'; x.fillText(n.slice(0, 14), px, py + h + 8);
+      px += Math.max(w, 60) + 6; rowH = Math.max(rowH, h);
+    }
+    return names.length;
+  },
+  text() { const p = cam.position; return `fps ${fps.toFixed(1)}  cam ${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)}  ${USE_R ? 'Renderer' : 'raw'}${low ? ' low' : ''}  calls ${renderer.info.render.calls}`; },
+};
+fontsReady.then(ok => console.log('fonts', ok));
+T.at('playerStart', -90, 0);
+</script></body></html>

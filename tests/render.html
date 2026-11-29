@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>render test</title>
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.js" } }</script>
+<style>
+  body { margin: 0; background: #0b0a0d; color: #9a9; font: 12px monospace; }
+  #c { width: 960px; height: 540px; image-rendering: pixelated; display: block; }
+  #info { padding: 4px 8px; white-space: pre; }
+</style></head>
+<body>
+<canvas id="c" width="480" height="270"></canvas>
+<div id="info"></div>
+<script type="module">
+// Render 담당 테스트 장면: 어두운 복도 + 상자 + 사람 모양 기둥 + 벽 글씨 + CCTV 모니터.
+// World의 역이 아직 없으므로 여기서 직접 만든다. 조작은 window.T (아래).
+import * as THREE from 'three';
+import { Renderer } from '../js/render.js';
+import { PALETTE } from '../js/const.js';
+
+const r = new Renderer(document.getElementById('c'));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x06070a);
+scene.fog = new THREE.FogExp2(0x06070a, 0.075);
+r.setScene(scene);
+
+// ── 픽셀 텍스처 ──
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+function tex(w, h, draw, rep) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d'); x.imageSmoothingEnabled = false; draw(x, w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.colorSpace = THREE.SRGBColorSpace;
+  if (rep) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep[0], rep[1]); }
+  return t;
+}
+const hex = n => '#' + n.toString(16).padStart(6, '0');
+const dots = (x, w, h, n, cols) => { for (let i = 0; i < n; i++) { x.fillStyle = cols[i % cols.length]; x.fillRect(rnd() * w | 0, rnd() * h | 0, 1, 1); } };
+const wallTile = (x, w, h) => {
+  x.fillStyle = hex(PALETTE.tile); x.fillRect(0, 0, w, h);
+  x.fillStyle = '#8f938d'; for (let i = 0; i < w; i += 8) x.fillRect(i, 0, 1, h); for (let j = 0; j < h; j += 8) x.fillRect(0, j, w, 1);
+  dots(x, w, h, 40, ['#a9ada6', '#c6c9c2', '#9b9f98']);
+  x.fillStyle = hex(PALETTE.line0); x.fillRect(0, 34, w, 6);          // 0호선 쑥색 띠
+  x.fillStyle = '#4a4740'; x.fillRect(0, h - 4, w, 4);
+  x.fillStyle = 'rgba(70,60,40,.35)'; x.fillRect(rnd() * 24 | 0, 44, 3, 14);
+};
+const TX = {
+  wall: tex(32, 64, wallTile, [10, 1]),
+  wallEnd: tex(32, 64, wallTile, [2, 1]),
+  floor: tex(32, 32, (x, w, h) => { x.fillStyle = hex(PALETTE.floor); x.fillRect(0, 0, w, h); x.fillStyle = '#5d5a55'; for (let i = 0; i < w; i += 16) x.fillRect(i, 0, 1, h); for (let j = 0; j < h; j += 16) x.fillRect(0, j, w, 1); dots(x, w, h, 70, ['#66635d', '#7a7770', '#57544f']); x.fillStyle = '#d8b13a'; x.fillRect(0, 30, w, 2); }, [2, 14]),
+  ceil: tex(16, 16, (x, w, h) => { x.fillStyle = '#3b3a38'; x.fillRect(0, 0, w, h); dots(x, w, h, 30, ['#343331', '#45443f']); }, [2, 14]),
+  box: tex(16, 16, (x, w, h) => { x.fillStyle = '#7a5e3c'; x.fillRect(0, 0, w, h); x.fillStyle = '#5e4729'; x.fillRect(0, 7, w, 2); dots(x, w, h, 24, ['#6d5333', '#8a6c47']); x.fillStyle = '#3a2c1b'; x.fillRect(0, 0, w, 1); x.fillRect(0, 0, 1, h); }),
+  person: tex(8, 8, (x, w, h) => { x.fillStyle = '#2a2a2e'; x.fillRect(0, 0, w, h); dots(x, w, h, 10, ['#232327', '#33333a']); }),
+  sign: tex(256, 128, (x, w, h) => {          // 역명판: 손전등으로 가까이 봐야 영문·한자가 읽힘
+    x.fillStyle = '#e9ebe4'; x.fillRect(0, 0, w, h);
+    x.fillStyle = hex(PALETTE.line0); x.fillRect(0, 0, w, 14); x.fillRect(0, h - 10, w, 10);
+    x.fillStyle = '#1d1f22'; x.font = 'bold 54px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText('솔고개', w / 2, 56);
+    x.font = '13px sans-serif'; x.fillText('Solgogae', w / 2 - 34, 100); x.fillText('松峴', w / 2 + 44, 100);
+    x.fillStyle = '#ffffff'; x.font = 'bold 10px sans-serif'; x.fillText('0', 14, 7);
+  }),
+  exit: tex(64, 24, (x, w, h) => { x.fillStyle = hex(PALETTE.sign); x.fillRect(0, 0, w, h); x.fillStyle = '#e8f5ea'; x.font = 'bold 15px sans-serif'; x.textBaseline = 'middle'; x.fillText('출구 →', 8, 13); }),
+  notice: tex(64, 80, (x, w, h) => { x.fillStyle = '#d8d2bd'; x.fillRect(0, 0, w, h); x.fillStyle = '#222'; x.font = 'bold 11px sans-serif'; x.fillText('점검 중', 12, 16); x.font = '7px sans-serif'; for (let i = 0; i < 7; i++) x.fillRect(6, 26 + i * 7, 30 + rnd() * 22 | 0, 2); x.fillStyle = '#b2281e'; x.fillRect(42, 64, 14, 10); }),
+};
+const phong = (map, extra) => new THREE.MeshPhongMaterial(Object.assign({ map, shininess: 0, specular: 0x000000 }, extra || {}));
+const occ = [];
+function box(cx, cy, cz, sx, sy, sz, mat, isOcc = true) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat); m.position.set(cx, cy, cz);
+  m.castShadow = m.receiveShadow = true; scene.add(m); if (isOcc) occ.push(m); return m;
+}
+function plane(w, h, mat, pos, rotY = 0, rotX = 0) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat); m.position.set(...pos); m.rotation.set(rotX, rotY, 0, 'YXZ');
+  m.receiveShadow = true; scene.add(m); return m;
+}
+
+// ── 복도: x -2..2, z 3..-26, 높이 3 ──
+const L = 29, ZC = (3 - 26) / 2;
+plane(4, L, phong(TX.floor), [0, 0, ZC], 0, -Math.PI / 2);
+plane(4, L, phong(TX.ceil), [0, 3, ZC], 0, Math.PI / 2);
+box(-2.1, 1.5, ZC, 0.2, 3, L, phong(TX.wall));
+box(2.1, 1.5, ZC, 0.2, 3, L, phong(TX.wall));
+box(0, 1.5, -26.1, 4.4, 3, 0.2, phong(TX.wallEnd));
+box(0, 1.5, 3.1, 4.4, 3, 0.2, phong(TX.wallEnd));
+plane(1.6, 0.8, phong(TX.sign), [-1.99, 1.7, -2.6], Math.PI / 2);   // 왼쪽 벽 역명판
+plane(0.9, 0.34, new THREE.MeshBasicMaterial({ map: TX.exit }), [0, 2.55, -25.98]); // 끝 벽 초록 출구 표지(발광)
+plane(0.42, 0.52, phong(TX.notice), [1.99, 1.4, -7.2], -Math.PI / 2);
+// 상자들
+const boxM = phong(TX.box);
+box(1.55, 0.3, -4.2, 0.6, 0.6, 0.6, boxM); box(1.5, 0.85, -4.3, 0.5, 0.5, 0.5, boxM);
+box(-1.5, 0.35, -7.5, 0.7, 0.7, 0.9, boxM);
+box(0.3, 1.0, -12, 1.3, 2.0, 0.8, boxM);    // 가림막(뒤의 기둥 C를 가림)
+box(1.4, 0.4, -17, 0.8, 0.8, 0.8, boxM); box(-1.2, 0.3, -21, 0.6, 0.6, 0.6, boxM);
+// 사람 모양 기둥
+const personM = phong(TX.person);
+const people = {};
+function person(name, x, z, h = 1.7) {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.23, h * 0.8, 8), personM); body.position.y = h * 0.4;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), personM); head.position.y = h * 0.8 + 0.1;
+  body.castShadow = body.receiveShadow = head.castShadow = head.receiveShadow = true;
+  g.add(body, head); g.position.set(x, 0, z); scene.add(g);
+  people[name] = { g, head: new THREE.Vector3(x, h * 0.8 + 0.1, z), center: new THREE.Vector3(x, h * 0.5, z) };
+}
+person('A', 0.6, -4.5); person('B', -0.8, -8.5); person('C', 0.3, -14); person('D', -1.1, -19, 1.85);
+// 먼 형광등 하나(장면 쪽 라이트 세기 예시: PointLight 칸델라, decay 2)
+const tube = plane(1.2, 0.08, new THREE.MeshBasicMaterial({ color: PALETTE.fluoro }), [0, 2.97, -18], 0, Math.PI / 2);
+const fluoro = new THREE.PointLight(PALETTE.fluoro, 9, 10, 2); fluoro.position.set(0, 2.7, -18); scene.add(fluoro);
+const ambient = new THREE.AmbientLight(0x5a6688, 0.3); scene.add(ambient);
+// 책상 + CCTV 모니터 (오른쪽, 출발점 옆)
+box(1.6, 0.39, 0.6, 0.8, 0.78, 1.4, phong(TX.box, { color: 0x777777 }));
+box(1.75, 1.03, 0.6, 0.12, 0.5, 0.62, new THREE.MeshPhongMaterial({ color: 0x1c1c1e, shininess: 0, specular: 0 }));
+const monitorMesh = plane(0.52, 0.2925, new THREE.MeshBasicMaterial({ color: 0xffffff }), [1.685, 1.04, 0.6], -Math.PI / 2);
+r.setOccluders(occ);
+r.setupCCTV([
+  { ch: 1, label: '출발점', pos: [1.8, 2.7, 2.8], target: [-0.5, 0.6, -6], fov: 62 },
+  { ch: 2, label: '복도 끝에서', pos: [-1.8, 2.7, -24], target: [0.2, 0.7, -10], fov: 60 },
+  { ch: 3, label: '가림막 뒤', pos: [1.8, 2.7, -10.5], target: [-0.6, 0.4, -17], fov: 48 },
+  { ch: 5, label: '책상', pos: [-1.8, 2.7, -2.5], target: [1.4, 0.8, 0.6], fov: 70 },
+], monitorMesh);
+
+// ── 루프 ──
+const cam = r.camera;
+cam.position.set(0, 1.6, 1.8);
+r.flashlight.on = true; r.snap();
+let last = performance.now(), frames = 0, fpsT = last, fps = 0, paused = false;
+const info = document.getElementById('info');
+function loop(now) {
+  const dt = (now - last) / 1000; last = now;
+  r.renderer.info.autoReset = false; r.renderer.info.reset();
+  if (!paused) r.render(dt, now / 1000);
+  frames++; if (now - fpsT > 1000) { fps = frames * 1000 / (now - fpsT); frames = 0; fpsT = now; info.textContent = T.text(); }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+const D = Math.PI / 180;
+window.T = {
+  r, scene, cam, people,
+  // 카메라 놓기: yaw 도(0 = -z, 90 = -x 쪽), pitch 도
+  cam(x, z, yaw = 0, pitch = 0, y = 1.6) { cam.position.set(x, y, z); cam.rotation.set(pitch * D, yaw * D, 0, 'YXZ'); r.snap(); return 'cam'; },
+  look(yaw, pitch = 0) { cam.rotation.set(pitch * D, yaw * D, 0, 'YXZ'); return 'look'; },  // 손전등은 늦게 따라옴
+  light(on) { r.flashlight.on = !!on; r.snap(); return 'light ' + !!on; },
+  flicker(s) { r.flashlight.flicker(s); return 'flicker'; },
+  fx(o) { Object.assign(r.fx, o); return JSON.stringify(r.fx); },
+  cctv(ch) { return r.cctvMode(ch); },
+  probe() {
+    const o = {};
+    for (const k in people) o[k] = { lit: +r.inFlashlight(people[k].head, 0.2).toFixed(2), seen: +r.onScreen(people[k].center, 0.3).toFixed(2), cctv2: +r.onCCTV(people[k].center, 2).toFixed(2) };
+    return JSON.stringify(o);
+  },
+  amb(i) { ambient.intensity = i; return i; },
+  fluoro(i) { fluoro.intensity = i; return i; },
+  pause(p) { paused = !!p; return paused; },
+  text() { const i = r.renderer.info; return `fps ${fps.toFixed(1)}  calls ${i.render.calls}  tris ${i.render.triangles}  progs ${i.programs.length}  circle r ${r.circle.radius.toFixed(3)}  cctv ${r.cctvChannel}\n` + T.probe(); },
+};
+window.OK = 'render-test ' + THREE.REVISION;
+</script>
+</body></html>

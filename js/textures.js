@@ -1,0 +1,502 @@
+// 인수인계 / Unclaimed — 캔버스 픽셀 텍스처 (World 담당)
+// 외부 이미지 없음. 전부 작은 캔버스(대개 8~64px)에 손으로 찍고 NearestFilter로 늘린다.
+// tex(name) → THREE.CanvasTexture (캐시). texDef(name) → { w, h, rep:[가로m, 세로m] | undefined, alpha, text }
+// rep가 있는 것은 world UV(미터 단위 반복), 없는 것은 면 하나에 0..1로 붙는다.
+// 글씨는 Galmuri(vendor/fonts)로 찍고 알파를 문턱값으로 잘라 픽셀만 남긴다. 폰트가 늦게 오면 다시 그린다.
+import * as THREE from 'three';
+
+let seed = 1;
+const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const R = (a, b) => a + rnd() * (b - a);
+const RI = (a, b) => Math.floor(a + rnd() * (b - a + 1));
+const pick = a => a[Math.floor(rnd() * a.length)];
+const hseed = s => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 2147483646; return h + 1; };
+
+// ── 색 ──
+const rgb = hex => { const n = parseInt(hex.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+const cl = v => Math.max(0, Math.min(255, v | 0));
+export function sh(hex, k = 1, a = 1) { const [r, g, b] = rgb(hex); return a < 1 ? `rgba(${cl(r * k)},${cl(g * k)},${cl(b * k)},${a})` : `rgb(${cl(r * k)},${cl(g * k)},${cl(b * k)})`; }
+const mixc = (h1, h2, t) => { const a = rgb(h1), b = rgb(h2); return `rgb(${cl(a[0] + (b[0] - a[0]) * t)},${cl(a[1] + (b[1] - a[1]) * t)},${cl(a[2] + (b[2] - a[2]) * t)})`; };
+const hexOf = n => '#' + n.toString(16).padStart(6, '0');
+const LINE0 = '#7a8a52', LINE0D = '#56633a', SIGNG = '#2f9e57', SIGNY = '#d8b13a';
+
+// ── 찍기 도구 ──
+const F = (x, X, Y, W, H, c) => { x.fillStyle = c; x.fillRect(X, Y, W, H); };
+const P = (x, X, Y, c) => { x.fillStyle = c; x.fillRect(X | 0, Y | 0, 1, 1); };
+function speck(x, X, Y, W, H, hex, n, k = 0.08) { for (let i = 0; i < n; i++) P(x, X + rnd() * W, Y + rnd() * H, sh(hex, 1 + R(-k, k))); }
+function line(x, x0, y0, x1, y1, c, w = 1) {
+  const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) | 0 || 1;
+  for (let i = 0; i <= n; i++) { const t = i / n; F(x, Math.round(x0 + (x1 - x0) * t - (w - 1) / 2), Math.round(y0 + (y1 - y0) * t - (w - 1) / 2), w, w, c); }
+}
+function disc(x, cx, cy, r, c) { for (let j = -Math.ceil(r); j <= r; j++) for (let i = -Math.ceil(r); i <= r; i++) if (i * i + j * j <= r * r + 0.5) P(x, cx + i, cy + j, c); }
+function ring(x, cx, cy, r, c) { for (let a = 0; a < 64; a++) P(x, Math.round(cx + Math.cos(a / 64 * 6.283) * r), Math.round(cy + Math.sin(a / 64 * 6.283) * r), c); }
+// 물 얼룩: 위에서 아래로 흐른 줄
+function streaks(x, W, y0, n, len, col) { for (let i = 0; i < n; i++) { const X = RI(0, W - 1), L = RI(len * 0.4, len), a = R(0.10, 0.28); for (let j = 0; j < L; j++) { if (rnd() < 0.15) continue; F(x, X + (rnd() < 0.1 ? 1 : 0), y0 + j, 1, 1, sh(col, 1, a * (1 - j / L * 0.7))); } } }
+// 디더 얼룩(바닥 데칼용): 중심에서 멀수록 점이 듬성
+function blot(x, cx, cy, rx, ry, col, dens = 0.85) {
+  for (let j = -ry; j <= ry; j++) for (let i = -rx; i <= rx; i++) {
+    const d = Math.hypot(i / rx, j / ry) + (rnd() - 0.5) * 0.35;
+    if (d < 1 && rnd() < dens * (1 - d * d * 0.6)) P(x, cx + i, cy + j, col);
+  }
+}
+
+// ── 글씨 ──
+const FONTS = [['Galmuri11', 'Galmuri11.woff2'], ['Galmuri9', 'Galmuri9.woff2']];
+let fontsOk = false;
+const _tc = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+// size: Galmuri11은 12의 배수, Galmuri9은 10의 배수일 때 가장 또렷함
+function text(x, s, X, Y, size, color, o = {}) {
+  const W = x.canvas.width, H = x.canvas.height;
+  _tc.width = W; _tc.height = H;
+  const c = _tc.getContext('2d', { willReadFrequently: true });
+  c.clearRect(0, 0, W, H);
+  const fam = o.font || (size % 10 === 0 && size < 24 ? 'Galmuri9' : 'Galmuri11');
+  c.font = `${o.bold ? 'bold ' : ''}${size}px ${fam}, "Noto Sans CJK KR", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif`;
+  c.textAlign = o.align || 'left'; c.textBaseline = 'top'; c.fillStyle = '#fff';
+  let sx = 1;
+  if (o.maxW) { const w = c.measureText(s).width; if (w > o.maxW) sx = o.maxW / w; }
+  c.save(); c.translate(X, Y); c.scale(sx, o.sy || 1); c.fillText(s, 0, 0); c.restore();
+  const d = c.getImageData(0, 0, W, H).data, th = o.th == null ? 96 : o.th;
+  x.fillStyle = color;
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (d[(j * W + i) * 4 + 3] > th && (!o.wear || rnd() > o.wear)) x.fillRect(i, j, 1, 1);
+}
+
+// ── 정의 ──
+const DEFS = {};
+const cache = new Map();
+function def(name, w, h, opt, draw) { DEFS[name] = Object.assign({ w, h, draw }, opt || {}); }
+export function texDef(name) { return DEFS[name]; }
+export function texNames() { return Object.keys(DEFS); }
+
+function paint(name, d, c) {
+  const x = c.getContext('2d');
+  x.imageSmoothingEnabled = false;
+  x.clearRect(0, 0, d.w, d.h);
+  seed = hseed(name);
+  d.draw(x, d.w, d.h);
+}
+export function tex(name) {
+  let t = cache.get(name);
+  if (t) return t;
+  const d = DEFS[name];
+  if (!d) throw new Error('texture ' + name + ' 없음');
+  const c = document.createElement('canvas'); c.width = d.w; c.height = d.h;
+  paint(name, d, c);
+  t = new THREE.CanvasTexture(c);
+  t.name = name;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.magFilter = THREE.NearestFilter;
+  if (d.rep) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.NearestMipmapNearestFilter; t.generateMipmaps = true; }
+  else { t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; }
+  t.userData.canvas = c;
+  cache.set(name, t);
+  return t;
+}
+// 폰트가 들어오면 글씨 있는 텍스처를 다시 그림
+function redrawText() { for (const [name, t] of cache) { const d = DEFS[name]; if (d && d.text) { paint(name, d, t.userData.canvas); t.needsUpdate = true; } } }
+export const fontsReady = (typeof FontFace === 'undefined' || typeof document === 'undefined') ? Promise.resolve(false) :
+  Promise.all(FONTS.map(([fam, file]) => new FontFace(fam, `url(${new URL('../vendor/fonts/' + file, import.meta.url).href})`).load()
+    .then(ff => { document.fonts.add(ff); return true; }).catch(() => false)))
+    .then(r => { fontsOk = r.some(Boolean); redrawText(); return fontsOk; });
+
+// ─────────────────────────────────────────────
+// 벽·바닥·천장
+// 대합실 타일벽: 4m × 3m. 아래 걸레받이, 어두운 징두리 타일(1m), 0호선 쑥색 띠, 위는 누렇게 바랜 크림 타일(25cm).
+def('wallTile', 64, 48, { rep: [4, 3] }, (x, W, H) => {
+  const up = '#bdb79a', gr = '#968f74';
+  F(x, 0, 0, W, 29, gr);
+  for (let ty = 0; ty < 29; ty += 4) for (let tx = 0; tx < W; tx += 4) {
+    const k = 1 + R(-0.045, 0.035) - (rnd() < 0.06 ? 0.08 : 0);
+    F(x, tx, ty, 3, Math.min(3, 29 - ty), sh(rnd() < 0.05 ? '#c7c2a8' : up, k));
+  }
+  speck(x, 0, 0, W, 29, '#b0aa8e', 60, 0.06);
+  // 징두리(어두운 타일)
+  F(x, 0, 32, W, 14, '#6f6c5f');
+  for (let ty = 32; ty < 46; ty += 4) for (let tx = (ty / 4 % 2) * 2; tx < W; tx += 4) F(x, tx, ty, 3, Math.min(3, 46 - ty), sh('#8c8877', 1 + R(-0.05, 0.04)));
+  // 0호선 띠
+  F(x, 0, 29, W, 3, LINE0); F(x, 0, 29, W, 1, '#8c9c64'); F(x, 0, 31, W, 1, LINE0D);
+  // 걸레받이
+  F(x, 0, 46, W, 2, '#45423a'); F(x, 0, 46, W, 1, '#55514a');
+  // 깨진 타일 하나, 빠진 모서리
+  { const tx = RI(2, 13) * 4, ty = RI(1, 5) * 4; F(x, tx, ty, 3, 3, '#8e8873'); P(x, tx + 1, ty + 1, '#6a6556'); line(x, tx, ty + 2, tx + 2, ty, '#77715f'); }
+  { const tx = RI(1, 14) * 4, ty = 36; F(x, tx, ty, 2, 2, '#4e4b42'); }
+  // 녹물·물 얼룩
+  streaks(x, W, 0, 7, 26, '#7a6236');
+  streaks(x, W, 32, 4, 12, '#4f4630');
+  for (let i = 0; i < 40; i++) P(x, rnd() * W, R(40, 46), sh('#3e3b33', 1, R(0.3, 0.6)));
+});
+def('tileUpper', 32, 32, { rep: [2, 2] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#968f74');
+  for (let ty = 0; ty < H; ty += 4) for (let tx = 0; tx < W; tx += 4) F(x, tx, ty, 3, 3, sh('#bdb79a', 1 + R(-0.045, 0.035) - (rnd() < 0.05 ? 0.07 : 0)));
+  speck(x, 0, 0, W, H, '#b0aa8e', 30, 0.06);
+  streaks(x, W, 0, 4, 30, '#7a6236');
+});
+def('floorStone', 64, 64, { rep: [4, 4] }, (x, W, H) => {
+  const tones = ['#78756d', '#716e67', '#6c6a63', '#7d7a71', '#74716a'];
+  F(x, 0, 0, W, H, '#56544f');
+  for (let ty = 0; ty < H; ty += 8) for (let tx = 0; tx < W; tx += 8) {
+    const base = pick(tones);
+    F(x, tx, ty, 7, 7, base);
+    for (let i = 0; i < 9; i++) P(x, tx + rnd() * 7, ty + rnd() * 7, sh(base, pick([0.82, 1.14, 1.22, 0.9])));
+    if (rnd() < 0.08) line(x, tx + RI(0, 3), ty, tx + RI(3, 6), ty + 6, sh(base, 0.72));
+    if (rnd() < 0.12) F(x, tx + RI(0, 4), ty + RI(0, 4), RI(2, 3), RI(1, 3), sh(base, 0.9));
+  }
+  for (let i = 0; i < 90; i++) P(x, rnd() * W, rnd() * H, sh('#3e3c37', 1, R(0.2, 0.5)));
+});
+def('ceilPanel', 32, 32, { rep: [2.4, 2.4] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#6b6c66');
+  for (let ty = 0; ty < H; ty += 8) for (let tx = 0; tx < W; tx += 8) {
+    const b = sh('#8d8e88', 1 + R(-0.06, 0.04));
+    F(x, tx, ty, 7, 7, b);
+    for (let j = 1; j < 7; j += 2) for (let i = 1 + (j % 4 === 1 ? 0 : 1); i < 7; i += 2) P(x, tx + i, ty + j, sh('#84857f', 1, 0.9));
+  }
+});
+def('ceilStain', 32, 24, { alpha: true }, (x) => { blot(x, 16, 12, 14, 10, '#6e5a34', 0.5); blot(x, 13, 11, 7, 5, '#5a4828', 0.6); for (let a = 0; a < 40; a++) { const t = a / 40 * 6.283; P(x, 16 + Math.cos(t) * 12, 12 + Math.sin(t) * 9, '#4e3e22'); } });
+def('ceilHole', 8, 8, { alpha: true }, (x) => { F(x, 0, 0, 8, 8, '#0b0b0c'); F(x, 0, 0, 8, 1, '#3a3a36'); line(x, 0, 5, 7, 3, '#262624'); P(x, 6, 6, '#1a1a1a'); });
+// 역무실: 아스타일 바닥, 2단 페인트 벽, 텍스 천장
+def('vinyl', 32, 32, { rep: [1.2, 1.2] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#5f604f');
+  for (let ty = 0; ty < H; ty += 8) for (let tx = 0; tx < W; tx += 8) {
+    const b = ((tx + ty) / 8) % 2 ? '#8b8770' : '#73766a';
+    F(x, tx, ty, 7, 7, sh(b, 1 + R(-0.05, 0.03)));
+    speck(x, tx, ty, 7, 7, b, 6, 0.12);
+  }
+  blot(x, 18, 14, 5, 4, 'rgba(160,150,120,0.35)', 0.5);
+});
+def('plaster', 32, 48, { rep: [2, 3] }, (x, W, H) => {
+  F(x, 0, 0, W, 29, '#c4bea7'); speck(x, 0, 0, W, 29, '#c4bea7', 70, 0.05);
+  F(x, 0, 29, W, 1, '#4f5a4b');
+  F(x, 0, 30, W, 16, '#687864'); speck(x, 0, 30, W, 16, '#687864', 50, 0.07);
+  F(x, 0, 46, W, 2, '#3b3832');
+  streaks(x, W, 0, 2, 12, '#9a8756');
+  blot(x, 22, 14, 2, 1, 'rgba(215,210,192,0.9)', 0.5); // 벗겨진 칠
+  for (let i = 0; i < 14; i++) P(x, rnd() * W, R(36, 45), sh('#2e332c', 1, 0.6)); // 의자 긁힘
+});
+def('texTile', 32, 32, { rep: [1.2, 1.2] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#b4af9e');
+  for (let i = 0; i < W; i += 8) { F(x, i, 0, 1, H, '#979283'); F(x, 0, i, W, 1, '#979283'); }
+  for (let i = 0; i < 120; i++) P(x, rnd() * W, rnd() * H, '#9e998a');
+});
+def('concrete', 32, 32, { rep: [2, 2] }, (x, W, H) => { F(x, 0, 0, W, H, '#55534e'); speck(x, 0, 0, W, H, '#55534e', 220, 0.14); streaks(x, W, 0, 5, 30, '#3a372f'); });
+def('tunnel', 32, 32, { rep: [3, 3] }, (x, W, H) => { F(x, 0, 0, W, H, '#2a2927'); speck(x, 0, 0, W, H, '#2a2927', 160, 0.2); F(x, 0, 0, 1, H, '#1c1b1a'); F(x, 16, 0, 1, H, '#1f1e1c'); streaks(x, W, 0, 6, 32, '#141311'); });
+def('track', 32, 32, { rep: [1.2, 1.2] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#37332e');
+  for (let i = 0; i < 420; i++) P(x, rnd() * W, rnd() * H, pick(['#2a2723', '#46413a', '#524d46', '#302c28', '#3d3934']));
+  for (const sx of [3, 19]) { F(x, sx, 0, 6, H, '#57544e'); F(x, sx, 0, 1, H, '#47443f'); F(x, sx + 5, 0, 1, H, '#3f3c37'); speck(x, sx, 0, 6, H, '#57544e', 20, 0.1); }
+});
+def('rail', 8, 8, { rep: [1, 1] }, (x, W, H) => { F(x, 0, 0, W, H, '#4c4a48'); F(x, 0, 0, W, 2, '#8a8986'); speck(x, 0, 2, W, 6, '#4c4a48', 10, 0.2); });
+def('edge', 16, 16, { rep: [0.6, 0.6] }, (x, W, H) => { F(x, 0, 0, W, H, '#a29f94'); speck(x, 0, 0, W, H, '#a29f94', 40, 0.1); F(x, 15, 0, 1, H, '#77746b'); });
+def('tactile', 16, 16, { rep: [0.3, 0.3] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#b8973a');
+  for (let j = 1; j < H; j += 4) for (let i = 1; i < W; i += 4) { F(x, i, j, 2, 2, '#c9a845'); P(x, i, j, '#d9ba58'); P(x, i + 1, j + 1, '#94772a'); }
+  for (let i = 0; i < 18; i++) P(x, rnd() * W, rnd() * H, sh('#5a4a22', 1, 0.6));
+});
+def('stepTread', 16, 8, {}, (x, W, H) => {
+  F(x, 0, 0, W, H, '#76736b'); speck(x, 0, 2, W, 6, '#76736b', 20, 0.1);
+  F(x, 0, 0, W, 2, '#35332f'); for (let i = 0; i < W; i += 2) P(x, i, 0, '#4a4740');
+  for (let i = 0; i < 6; i++) P(x, rnd() * W, R(5, 8), sh('#3a3833', 1, 0.6));
+});
+def('stepRiser', 16, 8, {}, (x, W, H) => { F(x, 0, 0, W, H, '#605d56'); speck(x, 0, 0, W, H, '#605d56', 16, 0.1); F(x, 0, H - 1, W, 1, '#47453f'); });
+def('metal', 8, 8, { rep: [0.5, 0.5] }, (x, W, H) => { F(x, 0, 0, W, H, '#8b8e8c'); for (let i = 0; i < W; i++) F(x, i, 0, 1, H, sh('#8b8e8c', 1 + R(-0.06, 0.06))); });
+def('darkMetal', 8, 8, { rep: [0.5, 0.5] }, (x, W, H) => { F(x, 0, 0, W, H, '#38393b'); speck(x, 0, 0, W, H, '#38393b', 14, 0.15); });
+def('shutter', 32, 32, { rep: [1, 1] }, (x, W, H) => {
+  for (let j = 0; j < H; j++) F(x, 0, j, W, 1, ['#56574f', '#97988f', '#888981', '#75766e'][j % 4]);
+  for (let i = 0; i < 6; i++) { const cx = RI(0, W), cy = RI(0, H); blot(x, cx, cy, RI(1, 3), RI(1, 2), pick(['#7a5434', '#8a6040', '#6a4a30']), 0.7); }
+  streaks(x, W, 0, 6, 32, '#5a4428');
+});
+def('glass', 32, 32, { rep: [1.6, 1.2], alpha: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, 'rgba(150,170,180,0.05)');
+  for (let i = 0; i < 5; i++) blot(x, RI(0, W), RI(0, H), RI(1, 3), RI(1, 2), 'rgba(205,205,190,0.10)', 0.35);
+  for (let i = 0; i < 3; i++) line(x, RI(0, W), RI(0, H), RI(0, W), RI(0, H), 'rgba(210,210,200,0.08)');
+  F(x, 0, H - 2, W, 2, 'rgba(180,175,160,0.12)');
+});
+// 바닥 데칼(알파 문턱, 디더 얼룩)
+def('stain0', 32, 32, { alpha: true }, (x) => { blot(x, 16, 16, 13, 9, '#5a554a', 0.42); blot(x, 13, 15, 7, 5, '#4d483e', 0.5); });
+def('stain1', 32, 32, { alpha: true }, (x) => { blot(x, 16, 16, 10, 12, '#5c5649', 0.38); blot(x, 19, 11, 4, 4, '#4a453a', 0.5); });
+def('stain2', 32, 32, { alpha: true }, (x) => { for (let i = 0; i < 4; i++) blot(x, RI(8, 24), RI(8, 24), RI(2, 5), RI(2, 4), '#55503f', 0.45); });
+def('drain', 8, 8, { alpha: true }, (x) => { disc(x, 3.5, 3.5, 3.4, '#3c3d3b'); for (let i = 1; i < 7; i += 2) F(x, 1, i, 6, 1, '#121212'); });
+
+// ─────────────────────────────────────────────
+// 표지·글씨
+function badge0(x, cx, cy, r) { disc(x, cx, cy, r, LINE0); ring(x, cx, cy, r, LINE0D); text(x, '0', cx - 2, cy - 4, 10, '#f2f0e6', { font: 'Galmuri9' }); }
+def('stationSign', 128, 48, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#e1ded2');
+  for (let i = 0; i < 180; i++) P(x, rnd() * W, rnd() * H, sh('#d3cfbf', 1, 0.8));
+  F(x, 0, 0, W, 3, LINE0); F(x, 0, 3, W, 1, LINE0D);
+  // 아래 띠: 이전역 ◀ | ▶ 다음역 (이름은 닳아 못 읽음)
+  F(x, 0, 39, W, 9, LINE0); F(x, 0, 39, W, 1, LINE0D);
+  for (const [ax, dir] of [[4, -1], [W - 5, 1]]) for (let k = 0; k < 4; k++) F(x, ax + dir * k, 43 - k, 1, k * 2 + 1, '#ecebe2');
+  text(x, '은행골', 12, 39, 10, 'rgba(236,235,226,0.55)', { wear: 0.6 });
+  text(x, '새재', W - 34, 39, 10, 'rgba(236,235,226,0.55)', { wear: 0.6 });
+  F(x, W / 2, 41, 1, 6, '#c8ccb4');
+  badge0(x, 13, 16, 7);
+  text(x, '솔고개', 62, 5, 24, '#1c1e21', { align: 'center' });
+  text(x, '松峴', 110, 9, 12, '#3b3d41', { align: 'center' });
+  text(x, 'Solgogae', 62, 28, 10, '#2e3034', { align: 'center', font: 'Galmuri9' });
+  for (let i = 0; i < 26; i++) P(x, rnd() * W, 4 + rnd() * 34, sh('#bdb8a4', 1, 0.9));
+});
+def('exitSign', 32, 16, {}, (x, W, H) => {
+  F(x, 0, 0, W, H, SIGNG); F(x, 0, 0, W, 1, '#3fb56a'); F(x, 0, H - 1, W, 1, '#22783f');
+  F(x, 3, 2, 8, 12, '#f1f7ee'); F(x, 4, 3, 6, 11, '#1d5f35');                 // 문
+  const w = '#f1f7ee';
+  F(x, 19, 2, 3, 3, w);                                                         // 머리
+  line(x, 19, 6, 16, 10, w, 2);                                                 // 몸통
+  line(x, 18, 7, 14, 7, w); line(x, 14, 7, 12, 9, w);                           // 앞팔
+  line(x, 19, 7, 22, 9, w); line(x, 22, 9, 24, 8, w);                           // 뒷팔
+  line(x, 16, 10, 12, 12, w, 2); line(x, 12, 12, 11, 14, w);                    // 앞다리
+  line(x, 17, 10, 20, 12, w, 2); line(x, 20, 12, 23, 13, w);                    // 뒷다리
+  F(x, 26, 6, 4, 1, w); F(x, 26, 9, 4, 1, w);
+});
+def('exitGuide', 32, 12, {}, (x, W, H) => {
+  F(x, 0, 0, W, H, SIGNG);
+  const w = '#f1f7ee';
+  F(x, 6, 1, 2, 2, w); line(x, 6, 4, 4, 7, w, 2); line(x, 6, 5, 9, 6, w); line(x, 5, 5, 2, 6, w);
+  line(x, 4, 7, 2, 10, w); line(x, 5, 7, 8, 10, w);
+  F(x, 13, 5, 13, 2, w); for (let k = 0; k < 4; k++) F(x, 26 + k, 2 + k, 1, 8 - k * 2, w);
+});
+def('guideNavy', 72, 16, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#23304a'); F(x, 0, H - 1, W, 1, '#151d2e');
+  badge0(x, 8, 8, 5);
+  text(x, '타는 곳', 17, 2, 12, '#eef0ea');
+  const a = '#eef0ea'; F(x, 63, 2, 2, 7, a); for (let k = 0; k < 4; k++) F(x, 61 + k, 9 + k, 6 - k * 2, 1, a);
+});
+def('guideYellow', 80, 16, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#c7a23a'); F(x, 0, H - 1, W, 1, '#8f7426');
+  for (let i = 0; i < 30; i++) P(x, rnd() * W, rnd() * H, sh('#c7a23a', 1.08));
+  text(x, '나가는 곳', 5, 2, 12, '#1c1b17');
+  const a = '#1c1b17'; F(x, 71, 6, 2, 8, a); for (let k = 0; k < 4; k++) F(x, 69 + k, 6 - k, 6 - k * 2, 1, a);
+});
+def('officePlate', 40, 12, { text: true }, (x, W, H) => { F(x, 0, 0, W, H, '#25334c'); F(x, 0, 0, W, 1, '#3b4a66'); text(x, '역무실', 20, 1, 10, '#e9ebe4', { align: 'center', font: 'Galmuri9' }); });
+def('chainSign', 48, 24, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#b02a22'); F(x, 1, 1, W - 2, H - 2, '#e3dfd2');
+  for (let i = 0; i < 30; i++) P(x, R(1, W - 1), R(1, H - 1), sh('#cfc9b8', 1, 0.8));
+  text(x, '야간', W / 2, 2, 10, '#a3241d', { align: 'center', font: 'Galmuri9' });
+  text(x, '출입 통제', W / 2, 12, 10, '#a3241d', { align: 'center', font: 'Galmuri9', maxW: W - 4 });
+  F(x, 22, 0, 4, 1, '#55524c');
+});
+def('paperInspect', 24, 32, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#e2dece'); for (let i = 0; i < 40; i++) P(x, rnd() * W, rnd() * H, '#d2cdbb');
+  F(x, 0, 0, 5, 2, 'rgba(225,215,160,0.9)'); F(x, W - 5, 0, 5, 2, 'rgba(225,215,160,0.9)');
+  text(x, '점검', W / 2, 3, 10, '#1d1d1d', { align: 'center', font: 'Galmuri9' });
+  text(x, '중', W / 2, 13, 10, '#1d1d1d', { align: 'center', font: 'Galmuri9' });
+  for (let j = 24; j < 30; j += 2) F(x, 3, j, RI(12, 18), 1, '#8a877e');
+  streaks(x, W, 0, 3, 18, '#a69a70');
+});
+// 가짜 광고(바랜 치과 · 학원). 모델 얼굴은 흐림.
+function blurFace(x, cx, cy, rx, ry, skin, hair) {
+  const c = document.createElement('canvas'); c.width = x.canvas.width; c.height = x.canvas.height;
+  const g = c.getContext('2d');
+  g.fillStyle = hair; g.beginPath(); g.ellipse(cx, cy - 2, rx + 3, ry + 3, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = skin; g.beginPath(); g.ellipse(cx, cy + 1, rx, ry, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = sh('#5a3a30', 1, 0.35); g.fillRect(cx - 3, cy + 5, 6, 2);
+  x.save(); x.filter = 'blur(1.6px)'; x.drawImage(c, 0, 0); x.restore();
+}
+def('adDentist', 40, 56, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#b9cfd4');
+  for (let j = 0; j < H; j++) F(x, 0, j, W, 1, mixc('#c9dadc', '#a9c2c6', j / H));
+  blurFace(x, 20, 20, 8, 10, '#e1cbb9', '#4a3a32');
+  F(x, 0, 36, W, 20, '#e9ece6');
+  text(x, '새솔치과', 20, 38, 10, '#3d6d92', { align: 'center', font: 'Galmuri9', maxW: W - 2 });
+  text(x, '임플란트', 20, 47, 10, '#7a96aa', { align: 'center', font: 'Galmuri9', maxW: W - 6, wear: 0.25 });
+  F(x, 0, 0, W, H, 'rgba(245,240,215,0.28)');
+  streaks(x, W, 0, 5, 40, '#9a8a5a');
+});
+def('adAcademy', 40, 56, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#e7e2d2');
+  F(x, 0, 0, W, 12, '#3f4f7a');
+  text(x, '명문학원', 20, 1, 10, '#f0eee6', { align: 'center', font: 'Galmuri9', maxW: W - 2 });
+  blurFace(x, 13, 28, 7, 9, '#dcc4b0', '#22201f');
+  text(x, '합격', 30, 18, 10, '#b23a30', { align: 'center', font: 'Galmuri9' });
+  text(x, '수학', 30, 30, 10, '#3f4f7a', { align: 'center', font: 'Galmuri9' });
+  F(x, 2, 44, W - 4, 1, '#3f4f7a');
+  for (let j = 47; j < 54; j += 3) F(x, 4, j, RI(18, 30), 1, '#8d8a80');
+  F(x, 0, 0, W, H, 'rgba(250,245,220,0.30)');
+  streaks(x, W, 0, 5, 50, '#9a8a5a');
+});
+def('lightbox', 8, 8, {}, (x, W, H) => { F(x, 0, 0, W, H, '#6e706c'); F(x, 0, 0, W, 1, '#8a8c88'); });
+def('toiletSignM', 16, 16, {}, (x, W, H) => { F(x, 0, 0, W, H, '#2b3a55'); const w = '#e8eae4'; F(x, 7, 2, 3, 3, w); F(x, 6, 6, 5, 5, w); F(x, 6, 11, 2, 4, w); F(x, 9, 11, 2, 4, w); });
+def('toiletSignW', 16, 16, {}, (x, W, H) => { F(x, 0, 0, W, H, '#55303a'); const w = '#e8eae4'; F(x, 7, 2, 3, 3, w); for (let k = 0; k < 6; k++) F(x, 8 - (k >> 1) - 1, 6 + k, 3 + (k >> 1) * 2, 1, w); F(x, 6, 12, 2, 3, w); F(x, 9, 12, 2, 3, w); });
+
+// ─────────────────────────────────────────────
+// 설비
+def('gateSide', 32, 24, {}, (x, W, H) => {
+  F(x, 0, 0, W, H, '#a3a5a2'); for (let i = 0; i < W; i++) F(x, i, 0, 1, 20, sh('#a3a5a2', 1 + R(-0.05, 0.05)));
+  F(x, 0, 0, W, 1, '#c3c5c1'); F(x, 2, 6, W - 4, 2, '#2c3034'); F(x, 3, 6, 4, 2, '#3a1f1c');
+  F(x, 0, 20, W, 4, '#353532'); F(x, 0, 20, W, 1, '#4a4a46');
+  for (let i = 0; i < 20; i++) P(x, rnd() * W, R(14, 20), sh('#5a5a55', 1, 0.5));
+});
+def('gateTop', 16, 32, {}, (x, W, H) => {
+  F(x, 0, 0, W, H, '#b0b2ae'); speck(x, 0, 0, W, H, '#b0b2ae', 20, 0.05);
+  F(x, 3, 2, 10, 9, '#24303a'); F(x, 5, 4, 6, 4, '#5f7a8c'); F(x, 6, 5, 4, 2, '#8eaabb'); P(x, 12, 10, '#5a1612');
+  F(x, 4, H - 7, 8, 4, '#2a2f34');
+});
+def('gateEnd', 8, 24, {}, (x, W, H) => { F(x, 0, 0, W, H, '#9fa19e'); F(x, 1, 3, 6, 5, '#141414'); disc(x, 3.5, 5.5, 1.6, '#5b1814'); F(x, 0, 20, W, 4, '#353532'); });
+def('gateFlap', 16, 8, {}, (x, W, H) => { F(x, 0, 0, W, H, '#3b4249'); F(x, 0, 0, W, 1, '#59626b'); F(x, 0, H - 1, W, 1, '#2a2f34'); F(x, 2, 3, 6, 1, '#4a525a'); });
+def('emGate', 32, 20, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#a5a7a3'); F(x, 2, 2, W - 4, H - 4, '#2c363f');
+  for (let i = 0; i < 6; i++) line(x, 4 + i * 4, 3, 2 + i * 4, 6, 'rgba(120,140,150,0.35)');
+  for (let i = 2; i < W - 2; i++) F(x, i, 11, 1, 3, ((i >> 1) % 2) ? '#d1ac35' : '#1e1e1c');
+  text(x, '비상', 16, 3, 10, '#e6e2d4', { align: 'center', font: 'Galmuri9', th: 120 });
+});
+def('railing', 16, 16, { rep: [1, 1], alpha: true }, (x, W, H) => { F(x, 0, 0, W, 2, '#9a9d9a'); F(x, 0, 0, W, 1, '#c0c2bf'); F(x, 0, 8, W, 1, '#878a87'); F(x, 0, 14, W, 2, '#6f726f'); F(x, 0, 0, 2, H, '#8f928f'); });
+def('ticketFront', 32, 56, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#9c9e95'); speck(x, 0, 0, W, H, '#9c9e95', 40, 0.05);
+  F(x, 1, 1, W - 2, 10, '#33435a'); text(x, '승차권', 16, 1, 10, '#e5e6e0', { align: 'center', font: 'Galmuri9' });
+  F(x, 4, 13, 24, 13, '#2a2d2c'); F(x, 5, 14, 22, 11, '#121819'); P(x, 7, 15, '#3c4a4e'); P(x, 8, 15, '#3c4a4e');
+  for (let j = 0; j < 2; j++) for (let i = 0; i < 4; i++) { F(x, 5 + i * 6, 29 + j * 4, 4, 2, '#c9c5b6'); F(x, 5 + i * 6, 31 + j * 4, 4, 1, '#5d5f58'); }
+  F(x, 24, 38, 3, 4, '#262624'); F(x, 5, 38, 14, 2, '#262624');
+  F(x, 7, 46, 18, 5, '#161616'); F(x, 7, 46, 18, 1, '#3c3c3a');
+  F(x, 0, 52, W, 4, '#5f6058');
+  for (let i = 0; i < 20; i++) P(x, rnd() * W, R(40, 52), sh('#4a4b45', 1, 0.6));
+});
+def('chargerFront', 32, 56, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#8f9a98'); speck(x, 0, 0, W, H, '#8f9a98', 40, 0.05);
+  F(x, 1, 1, W - 2, 10, LINE0D); text(x, '충전', 16, 1, 10, '#eeeee6', { align: 'center', font: 'Galmuri9' });
+  F(x, 4, 13, 24, 15, '#232726');
+  F(x, 9, 31, 14, 9, '#2a2f33'); F(x, 12, 33, 8, 5, '#6c8796');
+  F(x, 6, 43, 20, 2, '#232323'); F(x, 0, 52, W, 4, '#5a6160');
+});
+def('screenGlow', 16, 12, {}, (x, W, H) => { F(x, 0, 0, W, H, '#1d2a44'); for (let j = 2; j < H - 1; j += 2) F(x, 2, j, RI(5, 12), 1, '#3e5684'); F(x, 0, 0, W, 1, '#2a3a5c'); });
+def('machineSide', 16, 32, { rep: [0.6, 1.7] }, (x, W, H) => { F(x, 0, 0, W, H, '#8c8e86'); speck(x, 0, 0, W, H, '#8c8e86', 30, 0.06); for (let j = 4; j < 10; j += 2) F(x, 4, j, 8, 1, '#5c5e58'); F(x, 0, H - 2, W, 2, '#55564f'); });
+def('benchSeat', 32, 8, { rep: [1, 0.25] }, (x, W, H) => { for (let j = 0; j < H; j++) F(x, 0, j, W, 1, j % 2 ? '#6c6f6e' : '#a2a5a3'); speck(x, 0, 0, W, H, '#8a8d8b', 20, 0.15); });
+def('elevDoor', 32, 48, {}, (x, W, H) => {
+  F(x, 0, 0, W, H, '#8a8d8d'); for (let i = 0; i < W; i++) F(x, i, 0, 1, H, sh('#8a8d8d', 1 + R(-0.06, 0.06)));
+  F(x, 15, 0, 2, H, '#3c3e3f'); F(x, 16, 0, 1, H, '#6c6f70');
+  for (let i = 0; i < 40; i++) P(x, rnd() * W, R(30, 48), sh('#5c5e5f', 1, 0.6));
+  F(x, 0, H - 1, W, 1, '#4a4c4c');
+});
+def('elevPanel', 8, 16, {}, (x, W, H) => { F(x, 0, 0, W, H, '#9a9c9a'); F(x, 2, 4, 4, 3, '#4a4c4c'); F(x, 2, 9, 4, 3, '#4a4c4c'); P(x, 3, 5, '#2a2a2a'); P(x, 3, 10, '#2a2a2a'); });
+def('toiletDoor', 24, 48, {}, (x, W, H) => {
+  F(x, 0, 0, W, H, '#9d977f'); speck(x, 0, 0, W, H, '#9d977f', 40, 0.06);
+  F(x, 2, 2, W - 4, H - 4, '#a8a28a'); F(x, 19, 24, 3, 2, '#c8c8c0');
+  F(x, 6, 12, 12, 9, '#e0dccc'); for (let j = 14; j < 20; j += 2) F(x, 8, j, 8, 1, '#4a4842'); F(x, 14, 17, 3, 3, 'rgba(170,40,30,0.7)');
+  F(x, 0, 42, W, 6, '#6f6a58');
+});
+def('locker', 16, 32, { rep: [0.55, 1.85] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#717a71'); F(x, 0, 0, 1, H, '#4c534c'); F(x, W - 1, 0, 1, H, '#5a625a');
+  for (let j = 3; j < 8; j += 2) F(x, 4, j, 8, 1, '#3e443e');
+  F(x, 4, 10, 6, 2, '#d8d4c4'); F(x, 12, 15, 1, 4, '#c0c2bc');
+  speck(x, 0, 0, W, H, '#717a71', 20, 0.08); F(x, 0, H - 2, W, 2, '#3c403b');
+});
+def('filing', 16, 32, {}, (x, W, H) => {
+  F(x, 0, 0, W, H, '#7a7d72');
+  for (let k = 0; k < 4; k++) { const y = 1 + k * 8; F(x, 1, y, W - 2, 7, '#868a7e'); F(x, 1, y + 6, W - 2, 1, '#55584f'); F(x, 6, y + 2, 4, 1, '#bfc0b8'); F(x, 6, y + 4, 4, 1, '#d6d2c2'); }
+});
+def('deskTop', 16, 16, { rep: [0.8, 0.8] }, (x, W, H) => { F(x, 0, 0, W, H, '#7b6247'); for (let j = 0; j < H; j += 3) F(x, 0, j, W, 1, '#6d5640'); speck(x, 0, 0, W, H, '#7b6247', 20, 0.1); });
+def('deskSide', 8, 8, { rep: [0.5, 0.5] }, (x, W, H) => { F(x, 0, 0, W, H, '#75776d'); speck(x, 0, 0, W, H, '#75776d', 10, 0.08); });
+def('deskFront', 16, 16, {}, (x, W, H) => { F(x, 0, 0, W, H, '#75776d'); for (let k = 0; k < 3; k++) { F(x, 1, 1 + k * 5, W - 2, 4, '#7f8176'); F(x, 6, 2 + k * 5, 4, 1, '#b7b8b0'); F(x, 1, 4 + k * 5, W - 2, 1, '#55574f'); } });
+def('sofa', 8, 8, { rep: [0.4, 0.4] }, (x, W, H) => { F(x, 0, 0, W, H, '#4c3a2d'); speck(x, 0, 0, W, H, '#4c3a2d', 14, 0.15); P(x, 2, 3, '#6a5442'); line(x, 4, 5, 6, 6, '#3a2b20'); });
+def('chairFab', 8, 8, { rep: [0.3, 0.3] }, (x, W, H) => { F(x, 0, 0, W, H, '#2e3542'); speck(x, 0, 0, W, H, '#2e3542', 20, 0.2); });
+def('crtBody', 8, 8, { rep: [0.3, 0.3] }, (x, W, H) => { F(x, 0, 0, W, H, '#aea78f'); speck(x, 0, 0, W, H, '#aea78f', 8, 0.06); });
+def('crtFront', 32, 24, {}, (x, W, H) => { F(x, 0, 0, W, H, '#b0a991'); F(x, 2, 2, W - 4, H - 6, '#3a3a36'); F(x, 3, 3, W - 6, H - 8, '#151617'); F(x, 26, 20, 2, 1, '#3a8a4a'); F(x, 4, 20, 3, 1, '#8d877a'); F(x, 8, 20, 3, 1, '#8d877a'); });
+def('noSignal', 32, 18, {}, (x, W, H) => { F(x, 0, 0, W, H, '#0e1215'); for (let j = 0; j < H; j += 2) F(x, 0, j, W, 1, '#13181c'); });
+def('clipboard', 16, 24, {}, (x, W, H) => {
+  F(x, 0, 0, W, H, '#77563a'); F(x, 2, 3, W - 4, H - 4, '#d8d3c1');
+  F(x, 5, 0, 6, 3, '#a8aaa6'); F(x, 6, 1, 4, 1, '#d1d3cf');
+  for (let j = 6; j < 21; j += 2) F(x, 3, j, RI(7, 10), 1, j === 16 ? '#6a6a66' : '#77766f');
+  F(x, 3, 17, 8, 1, '#b8352a'); F(x, 3, 21, 6, 1, '#55554f');
+});
+def('journal', 16, 24, {}, (x, W, H) => { F(x, 0, 0, W, H, '#2d3a30'); F(x, 0, 0, 2, H, '#1f2922'); F(x, 4, 4, 9, 6, '#d6d0bb'); F(x, 5, 6, 7, 1, '#3a3a36'); F(x, 5, 8, 5, 1, '#5a5a54'); speck(x, 2, 0, W - 2, H, '#2d3a30', 18, 0.15); });
+def('radio', 8, 16, {}, (x, W, H) => { F(x, 0, 0, W, H, '#1c1d1f'); F(x, 1, 2, 6, 2, '#4d6a4a'); for (let j = 6; j < 11; j += 2) F(x, 1, j, 6, 1, '#2c2d30'); F(x, 3, 12, 2, 2, '#7a2a22'); });
+def('gateBtn', 16, 16, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#85877f'); F(x, 1, 1, W - 2, 4, '#d9d3bf'); F(x, 3, 2, 10, 1, '#4a4842');
+  disc(x, 7.5, 10, 3.2, '#5a1612'); F(x, 12, 8, 2, 2, '#1e5a2a'); F(x, 12, 11, 2, 2, '#5a1a16');
+});
+def('switchPlate', 8, 12, {}, (x, W, H) => { F(x, 0, 0, W, H, '#d4cdb8'); F(x, 0, H - 1, W, 1, '#a49d88'); F(x, 2, 3, 2, 6, '#bdb5a0'); F(x, 5, 3, 2, 6, '#bdb5a0'); F(x, 2, 3, 2, 3, '#e4dfcf'); F(x, 5, 3, 2, 3, '#e4dfcf'); });
+def('clock', 32, 32, { alpha: true }, (x, W, H) => {
+  disc(x, 15.5, 15.5, 15.2, '#26272a'); disc(x, 15.5, 15.5, 13.2, '#e2ddcf');
+  for (let k = 0; k < 12; k++) { const a = k / 12 * Math.PI * 2, r0 = k % 3 ? 11.2 : 10.2; line(x, 15.5 + Math.sin(a) * r0, 15.5 - Math.cos(a) * r0, 15.5 + Math.sin(a) * 12.4, 15.5 - Math.cos(a) * 12.4, '#2a2a2a'); }
+  blot(x, 20, 9, 4, 3, 'rgba(160,140,90,0.4)', 0.5);
+});
+def('doorOut', 32, 64, {}, (x, W, H) => {
+  F(x, 0, 0, W, H, '#6b716e'); speck(x, 0, 0, W, H, '#6b716e', 50, 0.06);
+  F(x, 3, 4, W - 6, 24, '#727875'); F(x, 3, 32, W - 6, 22, '#727875'); F(x, 3, 28, W - 6, 1, '#555b58');
+  F(x, 23, 31, 6, 2, '#c3c5c0'); F(x, 26, 34, 2, 2, '#9fa19c');
+  F(x, 0, 56, W, 8, '#5a5f5c'); for (let i = 0; i < 26; i++) P(x, rnd() * W, R(54, 64), sh('#3e423f', 1, 0.7));
+});
+def('doorIn', 32, 64, {}, (x, W, H) => {
+  F(x, 0, 0, W, H, '#6f7572'); speck(x, 0, 0, W, H, '#6f7572', 40, 0.06);
+  F(x, 3, 4, W - 6, 24, '#767c79'); F(x, 3, 32, W - 6, 22, '#767c79');
+  F(x, 3, 31, 6, 2, '#c3c5c0'); F(x, 4, 34, 2, 2, '#9fa19c');
+  F(x, 10, 10, 12, 14, '#dcd7c6'); for (let j = 13; j < 22; j += 2) F(x, 12, j, RI(5, 8), 1, '#5a5953');
+  F(x, 0, 56, W, 8, '#5d625f');
+});
+def('notice', 32, 24, {}, (x, W, H) => {
+  F(x, 0, 0, W, H, '#5d4a33'); F(x, 1, 1, W - 2, H - 2, '#9a7b52'); speck(x, 1, 1, W - 2, H - 2, '#9a7b52', 50, 0.15);
+  for (const [px, py, pw, ph, pc] of [[3, 3, 8, 11, '#dcd7c6'], [13, 2, 7, 9, '#d8cf9c'], [22, 4, 7, 10, '#dcd7c6'], [12, 13, 9, 8, '#d1ccbb']]) {
+    F(x, px, py, pw, ph, pc); for (let j = py + 2; j < py + ph - 1; j += 2) F(x, px + 1, j, RI(3, pw - 2), 1, '#6a6860'); P(x, px + pw / 2, py, '#a32a22');
+  }
+});
+def('cctvBody', 8, 8, {}, (x, W, H) => { F(x, 0, 0, W, H, '#c4c4be'); F(x, 0, 0, W, 1, '#dcdcd6'); F(x, 0, H - 1, W, 1, '#8c8c86'); });
+def('cctvLens', 8, 8, {}, (x, W, H) => { F(x, 0, 0, W, H, '#b5b5af'); disc(x, 3.5, 3.5, 2.8, '#141416'); P(x, 2, 2, '#4a5a6a'); });
+def('fluoro', 16, 4, {}, (x, W, H) => { F(x, 0, 0, W, H, '#c8ccd4'); F(x, 1, 1, W - 2, 2, '#ffffff'); F(x, 0, 0, 1, H, '#8a8c90'); F(x, W - 1, 0, 1, H, '#8a8c90'); });
+def('fixture', 8, 8, {}, (x, W, H) => { F(x, 0, 0, W, H, '#7a7c79'); F(x, 0, 0, W, 1, '#5c5e5b'); });
+def('phone', 8, 8, { rep: [0.2, 0.2] }, (x, W, H) => { F(x, 0, 0, W, H, '#1d1d1e'); P(x, 2, 2, '#38383a'); });
+def('ceramic', 8, 8, { rep: [0.3, 0.3] }, (x, W, H) => { F(x, 0, 0, W, H, '#c9c5b8'); speck(x, 0, 0, W, H, '#c9c5b8', 6, 0.06); });
+def('bin', 8, 8, { rep: [0.4, 0.4] }, (x, W, H) => { F(x, 0, 0, W, H, '#4d544b'); for (let i = 0; i < W; i += 2) F(x, i, 0, 1, H, '#3d433c'); });
+def('signal', 4, 4, {}, (x, W, H) => { F(x, 0, 0, W, H, '#120807'); F(x, 1, 1, 2, 2, '#c42a22'); });
+
+// ─────────────────────────────────────────────
+// 인물용 (props.js)
+// 천 텍스처: 색 하나 + 얼룩, kind별 무늬(vest: 반사띠, coat: 단추줄, shirt: 넥타이)
+export function clothTex(hex, kind = 'plain') {
+  const name = 'cloth:' + hex + ':' + kind;
+  if (!DEFS[name]) def(name, 8, 16, {}, (x, W, H) => {
+    F(x, 0, 0, W, H, hex); speck(x, 0, 0, W, H, hex, 30, 0.12);
+    if (kind === 'vest') { // 오래 빨아 바랜 반사띠: 빛을 받아도 하얗게 튀지 않게 회색, 군데군데 벗겨짐
+      F(x, 0, 5, W, 2, '#5c5f57'); F(x, 0, 11, W, 2, '#5c5f57'); F(x, 0, 5, W, 1, '#666960');
+      for (let i = 0; i < 6; i++) P(x, rnd() * W, rnd() < 0.5 ? R(5, 7) : R(11, 13), sh(hex, 0.9));
+      for (let i = 0; i < 22; i++) P(x, rnd() * W, rnd() * H, sh('#2a2a20', 1, 0.55));
+    }
+    if (kind === 'coat') { F(x, 6, 0, 1, H, sh(hex, 0.7)); for (let j = 3; j < H; j += 4) P(x, 5, j, sh(hex, 0.55)); }
+    if (kind === 'shirt') { F(x, 5, 2, 2, 10, '#47292a'); F(x, 6, 2, 1, 10, '#2f1c1c'); F(x, 0, 0, W, 2, sh(hex, 0.72)); }
+    if (kind === 'denim') for (let j = 0; j < H; j += 3) F(x, 0, j, W, 1, sh(hex, 0.88));
+  });
+  return tex(name);
+}
+// 머리 텍스처: 구 UV에서 앞(-z)이 u=0.75. 16×12. 얼굴은 끝까지 흐림.
+export function faceTex(kind) {
+  const name = 'face:' + kind;
+  if (!DEFS[name]) def(name, 16, 12, {}, (x, W, H) => {
+    const S = {
+      senior: { skin: '#6c5849', hair: '#5e5c58', hairRows: 3, back: 0.5 },
+      drunk: { skin: '#8b7062', hair: '#1c1a19', hairRows: 3, back: 0.62 },
+      egg: { skin: '#d6cdbf', hair: '#151314', hairRows: 2, back: 0.62 },
+      plain: { skin: '#8d7466', hair: '#1d1b1a', hairRows: 3, back: 0.6 },
+      shadow: { skin: '#000000', hair: '#000000', hairRows: 0, back: 0 },
+    }[kind] || { skin: '#8d7466', hair: '#1d1b1a', hairRows: 3, back: 0.6 };
+    F(x, 0, 0, W, H, S.skin);
+    if (kind !== 'egg') speck(x, 0, 0, W, H, S.skin, 30, 0.07);
+    // 뒤통수(u 0.1~0.6 ≈ x 2..10)와 정수리
+    F(x, 0, 0, W, S.hairRows, S.hair);
+    for (let i = 0; i < W; i++) { const u = (i + 0.5) / W, d = Math.abs(((u - 0.25 + 1) % 1)); const back = Math.min(d, 1 - d); if (back < S.back * 0.5) F(x, i, 0, 1, H - (back < 0.18 ? 2 : 4), S.hair); }
+    // 얼굴 생김새는 그리지 않고 '그늘'만 둔다: 눈두덩·코 밑·턱 밑이 조금 어두울 뿐, 무엇이 있는지 확신할 수 없게.
+    // (얼굴 정면 = u 0.75 = 11|12번 칸 경계. 눈은 11·12번 칸)
+    if (kind === 'senior') { // 근무모 챙 그늘이 눈까지 덮음(위가 어둡고 아래로 갈수록 풀림), 입가·턱은 거뭇하게 뭉개짐
+      F(x, 8, 3, 8, 2, sh(S.skin, 0.4)); F(x, 8, 5, 8, 1, sh(S.skin, 0.52)); F(x, 9, 6, 6, 1, sh(S.skin, 0.7));
+      P(x, 11, 5, sh(S.skin, 0.36)); P(x, 12, 5, sh(S.skin, 0.38));
+      P(x, 11, 7, sh(S.skin, 0.8)); F(x, 10, 8, 4, 1, sh(S.skin, 0.82)); F(x, 10, 9, 4, 1, sh(S.skin, 0.66));
+      F(x, 8, 10, 8, 2, sh(S.skin, 0.72));
+      for (let i = 0; i < 10; i++) P(x, R(8, 16), R(7, 12), sh(S.skin, R(0.62, 0.8)));
+    }
+    if (kind === 'drunk') { // 숙인 고개: 눈두덩만 조금 꺼짐(눈은 props의 검은 사각, 비춰야 읽힘), 코·입 밑, 수염 자국
+      F(x, 10, 5, 4, 1, sh(S.skin, 0.8)); P(x, 10, 6, sh(S.skin, 0.86)); P(x, 13, 6, sh(S.skin, 0.86));
+      F(x, 9, 4, 6, 1, sh(S.skin, 0.9)); F(x, 8, 3, 8, 1, sh(S.skin, 0.82)); // 이마는 머리카락 그늘로 조금 탁하게
+      P(x, 11, 8, sh(S.skin, 0.84)); P(x, 12, 8, sh(S.skin, 0.84));
+      F(x, 10, 9, 4, 1, sh(S.skin, 0.7)); F(x, 9, 10, 6, 2, sh(S.skin, 0.84));
+      for (let i = 0; i < 10; i++) P(x, R(8, 16), R(8, 12), sh(S.skin, R(0.68, 0.82)));
+    }
+    if (kind === 'plain') { P(x, 11, 5, '#6e584a'); P(x, 13, 5, '#6e584a'); F(x, 11, 8, 3, 1, '#765f51'); }
+    if (kind === 'egg') { F(x, 10, 7, 5, 2, sh(S.skin, 0.96)); F(x, 11, 3, 3, 2, sh(S.skin, 1.03)); }
+  });
+  return tex(name);
+}
+// 흐릿한 테두리용 디더 알파(블롭·그림자 껍질)
+def('fuzz', 16, 16, { rep: [0.25, 0.25], alpha: true }, (x, W, H) => { for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (((i + j) % 2 === 0 && rnd() < 0.8) || rnd() < 0.12) P(x, i, j, '#000000'); });
+def('blob', 16, 16, { rep: [0.5, 0.5] }, (x, W, H) => { F(x, 0, 0, W, H, '#131315'); speck(x, 0, 0, W, H, '#1c1c20', 60, 0.3); });
+def('extBody', 16, 16, {}, (x, W, H) => {
+  F(x, 0, 0, W, H, '#a8231d'); for (let i = 0; i < W; i++) F(x, i, 0, 1, H, sh('#a8231d', 1 + 0.12 * Math.cos(i / W * 6.283 - 4.7)));
+  F(x, 9, 5, 6, 7, '#e3dccc'); F(x, 10, 6, 4, 1, '#2a2a2a'); F(x, 10, 8, 4, 1, '#8a2a22'); F(x, 10, 10, 3, 1, '#4a4a4a');
+  F(x, 0, H - 1, W, 1, '#6a1612');
+});
+export { hexOf };

@@ -1,0 +1,84 @@
+# 인수인계 / Unclaimed
+
+막차 끊긴 가상의 지하철역 '솔고개역'. 첫 야간 근무 날, 신입 역무원 김지우는 선임이 두고 간 수칙지 한 장으로 밤을 버텨야 한다. 수칙 한 줄마다 한국 괴담이 숨어 있다.
+
+> 서울에서 살아남는 법을, 마지막에 어기는 게임.
+
+![시작 화면](docs/screenshots/01-title.png)
+
+| | |
+|---|---|
+| ![대합실](docs/screenshots/02-concourse.png) | ![창밖의 손님](docs/screenshots/03-guest-window.png) |
+| ![어둑시니](docs/screenshots/04-shadow.png) | ![수칙지](docs/screenshots/05-rules.png) |
+
+## 지금 상태
+
+1장 앞부분(00:30~02:40)을 브라우저에서 해볼 수 있는 수직 슬라이스. 처음 하는 사람 기준 10~15분.
+
+- 오프닝 구청 전화 → 선임에게 수칙지 받기 → CCTV에 찍힌 사람 확인(비추면 정해진다) → 개찰구 승객 얼굴 확인 → 무전 속 선임 목소리 → 02:30 노크 → 수칙지의 여덟째 줄
+- 수칙을 어기면 '손님'이 승강장 끝 → 개찰구 안 → 역무실 유리창 밖으로 한 칸씩. 세 번이면 끝
+
+## 실행
+
+ES 모듈이라 파일을 바로 열면(file://) 안 되고, 아무 정적 서버로 띄우면 된다. 빌드 과정 없음.
+
+```bash
+python3 -m http.server 8100
+# 브라우저에서 http://localhost:8100
+```
+
+헤드폰 권장. 키보드와 마우스가 있는 컴퓨터용.
+
+## 조작
+
+| 키 | 동작 |
+|---|---|
+| W A S D | 걷기 (Shift 빠른 걸음, C 웅크리기) |
+| 마우스 / 방향키 | 둘러보기 |
+| F | 손전등 |
+| Q | 수칙지 |
+| E | 상호작용 (문, 스위치, 비상게이트, 의자에서 CCTV) |
+| R | 무전 (누르고 있으면 송신) |
+| 1 2 3 5 | CCTV 채널 |
+| Esc | 멈춤 |
+
+## 핵심 장치
+
+- **손전등 원 = 해상도 경계.** 어둠은 160×90, 손전등 원 안만 480×270으로 그려 합성한다. 원 경계는 일부러 계단처럼 남긴다.
+- **비추면 정해진다.** 어둠 속 흐릿한 덩어리는 손전등을 비추는 순간 정체가 정해진다. 수칙을 많이 어길수록 나쁜 쪽으로.
+- **다가오는 손님.** 추격도 숨기도 없다. 수칙을 어길 때마다 손님이 한 칸씩 가까워지고, 움직이는 순간은 절대 보이지 않는다.
+
+## 구조
+
+| 파일 | 역할 |
+|---|---|
+| `js/const.js` | 공용 상수: 역 배치 좌표, 앵커, CCTV, 수칙 문구, 대사, 근무일지 |
+| `js/world.js`, `js/textures.js` | 역 전체 지오메트리, 형광등 구역, 충돌, 캔버스 픽셀 텍스처 |
+| `js/props.js` | 인물과 괴물(선임, 취객, 손님, 어둑시니, 덩어리 등) 저폴리 모델 |
+| `js/render.js` | 저해상도 + 손전등 합성 셰이더, CCTV, 화면 연출 |
+| `js/audio.js` | Web Audio로 전부 합성한 소리와 말소리 |
+| `js/ui.js`, `css/ui.css` | 수칙지, 근무일지, 자막, 무전기, CCTV 표시, 시작·게임오버 화면 |
+| `js/game.js`, `js/beats.js`, `js/input.js`, `js/main.js` | 게임 루프, 비트 진행, 수칙 판정, 손님, 체크포인트 |
+| `SPEC.md` | 모듈 간 API 계약과 설계 규칙 |
+
+## 테스트
+
+Playwright로 헤드리스 브라우저에서 실제 페이지를 처음부터 끝까지 자동 플레이한다.
+
+```bash
+pip install playwright && playwright install chromium
+python3 -m http.server 8100 &
+python3 tests/playthrough.py                                                    # 실제 index.html, 117개 검사
+python3 tests/game_run.py "http://localhost:8100/tests/game.html?real=render,world,props"   # 로직 69개 검사
+python3 tests/shot.py http://localhost:8100/index.html out.png 1500             # 스크린샷 + 콘솔 에러
+```
+
+모듈별 테스트 페이지: `tests/world.html`, `tests/render.html`, `tests/audio.html`, `tests/ui.html`, `tests/game.html`(가짜 모듈 `tests/mocks.js`).
+
+## 오픈소스
+
+- [three.js](https://github.com/mrdoob/three.js) r187 — MIT
+- [갈무리 Galmuri](https://github.com/quiple/galmuri) — SIL OFL 1.1
+- Google Fonts: Song Myung, Noto Sans KR, Nanum Gothic Coding, Nanum Pen Script — SIL OFL 1.1
+
+자세한 내용은 `vendor/LICENSES.md`. 이 프로젝트 자체의 라이선스는 아직 정하지 않았다.

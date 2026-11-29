@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Audio 테스트 — 인수인계 / Unclaimed</title>
+<script>
+// init 전에 AudioContext를 만들면 안 됨 → 생성 횟수를 센다 (모듈보다 먼저 실행)
+window.__AC_COUNT = 0;
+(function () {
+  const AC = window.AudioContext; if (!AC) return;
+  window.AudioContext = class extends AC { constructor(...a) { super(...a); window.__AC_COUNT++; } };
+})();
+</script>
+<style>
+  body { margin: 0; padding: 18px 22px; background: #0b0a0d; color: #d8d6cf; font: 13px/1.45 system-ui, 'Noto Sans KR', sans-serif; }
+  h1 { font-size: 17px; margin: 0 0 4px; } h2 { font-size: 13px; margin: 14px 0 6px; color: #9fb07a; font-weight: 600; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  button { background: #1d1b22; color: #e4e2da; border: 1px solid #3a3742; border-radius: 4px; padding: 5px 9px; font: inherit; cursor: pointer; }
+  button:hover { border-color: #7a8a52; } button.on { background: #2f3a22; border-color: #7a8a52; }
+  select, input { background: #1d1b22; color: #e4e2da; border: 1px solid #3a3742; border-radius: 4px; padding: 3px 5px; font: inherit; }
+  .v { max-width: 330px; text-align: left; } .muted { color: #7d7a86; }
+  table { border-collapse: collapse; margin-top: 6px; font: 12px/1.35 ui-monospace, monospace; }
+  td, th { padding: 2px 8px; border-bottom: 1px solid #24222a; text-align: right; } th { color: #9fb07a; font-weight: 600; } td:first-child, th:first-child { text-align: left; }
+  .bad { color: #ff6a5c; } .ok { color: #8fd18a; } #sum { font-weight: 600; margin: 6px 0; }
+</style>
+</head>
+<body>
+<h1>Audio 테스트 <span class="muted">— js/audio.js (모든 소리는 코드 합성)</span></h1>
+<div class="muted">첫 클릭에 audio.init(). 청자 = 역무실 playerStart, 동쪽(창)을 봄. 헤드폰 권장.</div>
+
+<h2>상태</h2>
+<div class="row">
+  <button id="amb">환경음 켜기</button>
+  <span>위반</span><button data-v="0" class="viol on">0</button><button data-v="1" class="viol">1</button><button data-v="2" class="viol">2</button>
+  <button id="sil">silence(0.7)</button>
+  <span>볼륨</span><input id="vol" type="range" min="0" max="1" step="0.05" value="0.8">
+  <span>위치</span>
+  <select id="pos">
+    <option value="def">기본값</option><option value="none">없음(머리 안)</option><option value="front">정면 2m</option><option value="left">왼쪽 2m</option>
+    <option value="right">오른쪽 2m</option><option value="back">뒤 2m</option><option value="far">멀리 12m(앞)</option>
+  </select>
+  <span id="st" class="muted"></span>
+</div>
+
+<h2>play(name)</h2>
+<div class="row" id="sounds"></div>
+
+<h2>voice(speaker, text)</h2>
+<div class="row"><label><input type="checkbox" id="radioAll"> 전부 radio로</label></div>
+<div class="row" id="voices"></div>
+
+<h2>자동 검사 <button id="run">T.check()</button></h2>
+<div id="sum" class="muted">아직 안 돌림</div>
+<div id="out"></div>
+
+<script type="module">
+import { audio, Engine, PLAY_NAMES, EXTRA_NAMES, SPEAKERS, planVoice, voiceDuration } from '../js/audio.js';
+import { SCRIPT, ANCHORS } from '../js/const.js';
+
+const $ = (s) => document.querySelector(s);
+const LP = { x: ANCHORS.playerStart[0], y: 1.6, z: ANCHORS.playerStart[2] }, LF = { x: 1, y: 0, z: 0 }; // 동쪽을 봄 → 오른쪽 = +z
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ── 수동 재생 페이지 ──
+function ensure() { if (!audio.ready) { audio.init(); audio.setListener(LP, LF); } }
+function posOpt() {
+  const v = $('#pos').value, o = {};
+  const P = { front: [2, 0, 0], left: [0, 0, -2], right: [0, 0, 2], back: [-2, 0, 0], far: [12, 0, 0] }[v];
+  if (v === 'none') o.pos = null; else if (P) o.pos = [LP.x + P[0], LP.y + P[1], LP.z + P[2]];
+  return o;
+}
+const VARIANTS = [['beep', { count: 1 }, 'beep×1'], ['door', { close: true }, 'door 닫힘'], ['door', { lock: true }, 'door 잠금'], ['gate', { close: true }, 'gate 닫힘'],
+  ['footstep', { mode: 'brisk' }, 'footstep 빠름'], ['footstep', { mode: 'crouch' }, 'footstep 웅크림']];
+for (const [n, o, label] of PLAY_NAMES.map((n) => [n, {}, n]).concat(EXTRA_NAMES.map((n) => [n, {}, n + '*']), VARIANTS)) {
+  const b = document.createElement('button'); b.textContent = label;
+  b.onclick = () => { ensure(); const po = posOpt(); if (n === 'stepOther' && po.pos === undefined) po.pos = [LP.x + 3, 0.05, LP.z + 1.5]; audio.play(n, { ...o, ...po }); };
+  $('#sounds').append(b);
+}
+const LINES = [];
+for (const [k, v] of Object.entries(SCRIPT)) for (const l of Array.isArray(v) ? v : [v]) LINES.push([k, l]);
+for (const [k, l] of LINES) {
+  const b = document.createElement('button'); b.className = 'v'; b.textContent = `${k}·${l.s}${l.src === 'radio' ? ' [무전]' : l.src === 'phone' ? ' [전화]' : ''}: ${l.t}`;
+  b.onclick = async () => {
+    ensure(); const po = posOpt(); b.classList.add('on');
+    const o = { radio: l.src === 'radio' || $('#radioAll').checked };
+    if (po.pos !== undefined) o.pos = po.pos; else if (k === 'stairsVoice') o.pos = [LP.x + 6, -2, LP.z + 3];
+    await audio.voice(l.s, l.t, o); b.classList.remove('on');
+  };
+  $('#voices').append(b);
+}
+let ambOn = false;
+$('#amb').onclick = () => { ensure(); ambOn = !ambOn; audio.ambience(ambOn); $('#amb').textContent = ambOn ? '환경음 끄기' : '환경음 켜기'; $('#amb').classList.toggle('on', ambOn); };
+document.querySelectorAll('.viol').forEach((b) => b.onclick = () => { ensure(); audio.setViolation(+b.dataset.v); document.querySelectorAll('.viol').forEach((x) => x.classList.toggle('on', x === b)); });
+$('#sil').onclick = () => { ensure(); audio.silence(0.7); };
+$('#vol').oninput = (e) => audio.setVolume(+e.target.value);
+setInterval(() => { $('#st').textContent = audio.ready ? `ctx ${audio.ctx.state} · ${audio.ctx.sampleRate}Hz · t=${audio.ctx.currentTime.toFixed(1)}` : 'init 전'; }, 300);
+
+// ── 분석 도구 ──
+// BS.1770 K-가중(48kHz 계수) → 400ms 순간 라우드니스 최대값(LUFS-M). 사람 귀 기준 상대 크기 비교용
+const KS = [[1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585], [1, -2, 1, -1.99004745483398, 0.99007225036621]];
+function iir(x, [b0, b1, b2, a1, a2]) { const y = new Float32Array(x.length); let x1 = 0, x2 = 0, y1 = 0, y2 = 0; for (let i = 0; i < x.length; i++) { const v = b0 * x[i] + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = x[i]; y2 = y1; y1 = v; y[i] = v; } return y; }
+function lowpassCoef(f, sr, q = 0.707) { const w = 2 * Math.PI * f / sr, al = Math.sin(w) / (2 * q), c = Math.cos(w), a0 = 1 + al; return [(1 - c) / 2 / a0, (1 - c) / a0, (1 - c) / 2 / a0, -2 * c / a0, (1 - al) / a0]; }
+function highpassCoef(f, sr, q = 0.707) { const w = 2 * Math.PI * f / sr, al = Math.sin(w) / (2 * q), c = Math.cos(w), a0 = 1 + al; return [(1 + c) / 2 / a0, -(1 + c) / a0, (1 + c) / 2 / a0, -2 * c / a0, (1 - al) / a0]; }
+const db = (v) => v > 0 ? 20 * Math.log10(v) : -200;
+const r2 = (v, n = 2) => Math.round(v * 10 ** n) / 10 ** n;
+function stats(buf, t0 = 0, t1 = buf.duration) {
+  const sr = buf.sampleRate, L = buf.getChannelData(0), R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L;
+  const i0 = Math.floor(t0 * sr), i1 = Math.min(L.length, Math.floor(t1 * sr));
+  let peak = 0, ss = 0, nan = 0, clip = 0, first = -1, last = -1;
+  for (let i = i0; i < i1; i++) {
+    const a = L[i], b = R[i];
+    if (!Number.isFinite(a) || !Number.isFinite(b)) { nan++; continue; }
+    const m = Math.max(Math.abs(a), Math.abs(b)); if (m > peak) peak = m; if (m >= 0.95) clip++;
+    if (m > 0.001) { if (first < 0) first = i; last = i; }
+    ss += (a * a + b * b) / 2;
+  }
+  let act = 0; if (first >= 0) { let s = 0; for (let i = first; i <= last; i++) s += (L[i] * L[i] + R[i] * R[i]) / 2; act = Math.sqrt(s / (last - first + 1)); }
+  // 50ms 단기 RMS 최대
+  const W = Math.floor(sr * 0.05); let st = 0;
+  for (let i = i0; i + W <= i1; i += W >> 1) { let s = 0; for (let j = i; j < i + W; j++) s += (L[j] * L[j] + R[j] * R[j]) / 2; st = Math.max(st, Math.sqrt(s / W)); }
+  // K-가중 순간 라우드니스 최대
+  const kl = iir(iir(L.subarray(i0, i1), KS[0]), KS[1]), kr = iir(iir(R.subarray(i0, i1), KS[0]), KS[1]);
+  const M = Math.floor(sr * 0.4); let km = 0;
+  if (kl.length < M) { let s = 0; for (let j = 0; j < kl.length; j++) s += kl[j] * kl[j] + kr[j] * kr[j]; km = s / M; }
+  for (let i = 0; i + M <= kl.length; i += Math.floor(sr * 0.05)) { let s = 0; for (let j = i; j < i + M; j++) s += kl[j] * kl[j] + kr[j] * kr[j]; km = Math.max(km, s / M); }
+  return { peak: r2(peak, 3), rms: r2(Math.sqrt(ss / Math.max(1, i1 - i0)), 4), rmsAct: r2(act, 4), st50: r2(st, 4), lufsM: r2(km > 0 ? -0.691 + 10 * Math.log10(km) : -200, 1),
+    dur: first >= 0 ? r2((last - first) / sr, 3) : 0, start: first >= 0 ? r2(first / sr, 3) : -1, nan, clip };
+}
+function goertzel(buf, f, t0, t1) { // 그 주파수의 세기 (Hann 창)
+  const sr = buf.sampleRate, L = buf.getChannelData(0), R = buf.getChannelData(1), i0 = Math.floor(t0 * sr), i1 = Math.floor(t1 * sr), N = i1 - i0;
+  const w = 2 * Math.PI * f / sr, cw = 2 * Math.cos(w); let s1 = 0, s2 = 0;
+  for (let i = 0; i < N; i++) { const h = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1)); const x = (L[i0 + i] + R[i0 + i]) * 0.5 * h; const s = x + cw * s1 - s2; s2 = s1; s1 = s; }
+  return Math.sqrt(Math.max(0, s1 * s1 + s2 * s2 - cw * s1 * s2)) / N;
+}
+function lowShare(buf, f = 200) { // f 아래 에너지 비율
+  const x = buf.getChannelData(0), y = iir(x, lowpassCoef(f, buf.sampleRate)); let a = 0, b = 0;
+  for (let i = 0; i < x.length; i++) { a += x[i] * x[i]; b += y[i] * y[i]; } return a > 0 ? b / a : 0;
+}
+async function off(dur, fn, sr = 48000) {
+  const ctx = new OfflineAudioContext(2, Math.ceil(dur * sr), sr), e = new Engine(ctx, { volume: 0.8 });
+  e.setListener(LP, LF); await fn(e, ctx); return ctx.startRendering();
+}
+
+// ── 자동 검사 ──
+const SND = { knock: [2.2], beep: [1], chime: [5.2], switch: [0.8], door: [1.6], gate: [2], radioIn: [0.8], radioOut: [0.9], static: [2], footstep: [0.6],
+  stepOther: [1, { pos: [LP.x + 2.5, 0.05, LP.z + 1] }], paper: [1], flicker: [1.4], phoneRing: [7], phoneHang: [0.8], stinger: [2.6], gameover: [2.6], decide: [0.6],
+  breath: [3.2], warn: [2.4], clunk: [1.6], 'door:close': [1.6, { close: true }], 'door:lock': [0.8, { lock: true }], 'gate:close': [2, { close: true }] };
+const VOX = [['cityhall', SCRIPT.intro[0].t, {}], ['cityhall', SCRIPT.intro[2].t, {}], ['jiwoo', SCRIPT.intro[5].t, {}], ['jiwoo', SCRIPT.intro[3].t, {}, 'silent'],
+  ['senior', SCRIPT.senior.t, {}], ['senior', SCRIPT.fakeRadio.t, { radio: true }], ['senior', SCRIPT.senior.t, { radio: true }, 'radioCmp'], ['control', SCRIPT.controlReply.t, { radio: true }],
+  ['control', SCRIPT.controlReply.t, {}], ['drunk', SCRIPT.drunkAsk.t, {}], ['guest', SCRIPT.knock1.t, {}], ['guest', SCRIPT.knock2.t, {}], ['jiwoo', SCRIPT.controlCall.t, { radio: true }]];
+
+async function check() {
+  const R = { ok: true, fails: [], preInit: {}, sounds: {}, voices: {}, ambience: {}, tests: {}, order: {}, rt: {} };
+  const fail = (m) => { R.ok = false; R.fails.push(m); };
+  const t00 = performance.now();
+  // 1) init 전: AudioContext가 없어야 하고, 무엇을 불러도 에러 없이 무시
+  R.preInit.acAtLoad = window.__AC_COUNT;
+  if (!audio.ready) {
+    try {
+      audio.setListener(LP, LF); audio.ambience(true); audio.setViolation(1); audio.setVolume(0.5); audio.silence(0.7);
+      for (const n of PLAY_NAMES) if (audio.play(n, { pos: [0, 0, 0] }) !== null) fail('init 전 play가 null이 아님: ' + n);
+      const p = audio.voice('senior', '…밥은 먹고 다니냐.'); R.preInit.voicePromise = p instanceof Promise;
+      const t = performance.now(); await audio.voice('guest', '네.'); R.preInit.voiceWaitMs = Math.round(performance.now() - t);
+      audio.ambience(false); audio.setViolation(0); audio.setVolume(0.8);
+    } catch (e) { fail('init 전 호출에서 에러: ' + e.message); }
+    R.preInit.acAfterCalls = window.__AC_COUNT;
+    if (window.__AC_COUNT !== 0) fail('init 전에 AudioContext가 만들어짐');
+  } else R.preInit.skipped = 'already init';
+
+  // 2) 모든 play 이름을 OfflineAudioContext로 렌더
+  for (const [key, [dur, o = {}]] of Object.entries(SND)) {
+    const name = key.split(':')[0];
+    const buf = await off(dur, (e) => { const h = e.play(name, o); if (!h) fail('play가 null: ' + key); });
+    const s = stats(buf); R.sounds[key] = s;
+    if (s.nan) fail(`${key}: NaN ${s.nan}`);
+    if (s.peak < 0.004) fail(`${key}: 무음 (peak ${s.peak})`);
+    if (s.peak >= 0.95 || s.clip) fail(`${key}: 클리핑 (peak ${s.peak})`);
+  }
+  // 3) 대사
+  for (const [sp, text, o, tag] of VOX) {
+    const key = `${sp}${o.radio ? '/radio' : ''}${tag ? ':' + tag : ''}`;
+    const exp = voiceDuration(sp, text, o), plan = planVoice(sp, text);
+    let h; const buf = await off(exp + 1.2, (e) => { e.revIn.gain.value = 0; h = e.voice(sp, text, o); }); // 길이는 리버브 꼬리 빼고 잼
+    const s = stats(buf);
+    s.expect = r2(exp, 3); s.handle = r2(h.t1 - h.t0, 3); s.contract = r2(plan.chars * 0.07 * SPEAKERS[sp].speed, 3); s.ratio = r2(plan.total / Math.max(0.01, plan.chars * 0.07 * SPEAKERS[sp].speed), 2);
+    s.low200 = r2(lowShare(buf), 3);
+    R.voices[key] = s;
+    if (s.nan) fail(`voice ${key}: NaN`);
+    if (s.peak < 0.004) fail(`voice ${key}: 무음`);
+    if (s.peak >= 0.95) fail(`voice ${key}: 클리핑 ${s.peak}`);
+    if (tag !== 'silent' && Math.abs(s.dur - (exp - (o.radio ? 0 : 0.05))) > 0.35) fail(`voice ${key}: 길이 ${s.dur} vs 예상 ${exp}`);
+    if (tag !== 'silent' && (s.ratio < 0.7 || s.ratio > 1.45)) fail(`voice ${key}: 글자수×0.07×speed 대비 ${s.ratio}`);
+  }
+  if (!(R.voices['senior/radio:radioCmp'].low200 < R.voices['senior'].low200 * 0.3)) fail('무전 필터: 저역이 충분히 안 빠짐');
+  // 4) 환경음 + 위반 단계
+  const amb = {};
+  for (const n of [0, 1, 2]) {
+    const buf = await off(7, (e) => { e.setViolation(n, true); e.ambience(true, { fade: 0.05 }); e.clunk(3.0); });
+    const s = stats(buf, 1, 7); s.hum120 = r2(goertzel(buf, 120, 1, 7) * 1e5, 2); s.hum113 = r2(goertzel(buf, 113.3, 1, 7) * 1e5, 2);
+    s.clunkWin = stats(buf, 2.95, 3.6).st50;
+    amb[n] = s; R.ambience['v' + n] = s;
+    if (s.nan || s.peak < 0.0005) fail(`ambience v${n}: 무음/NaN`);
+  }
+  if (!(amb[0].rms > amb[1].rms && amb[1].rms > amb[2].rms)) fail('ambience: 위반이 늘어도 층이 안 줄어듦');
+  if (!(amb[0].hum120 > 3 * amb[0].hum113)) fail('ambience v0: 형광등 120Hz가 안 보임');
+  if (!(amb[1].hum113 > 3 * amb[1].hum120)) fail('ambience v1: 형광등 음높이가 안 내려감');
+  if (!(amb[2].hum113 < amb[1].hum113 * 0.1 && amb[2].hum120 < amb[0].hum120 * 0.1)) fail('ambience v2: 형광등이 남아 있음');
+  if (!(amb[0].clunkWin > amb[1].clunkWin * 2)) fail('ambience: 에스컬레이터 덜컥이 v0에서 안 들리거나 v1에서 남음');
+  // 5) 차임 위반 단계 (음 하나 반음 틀림, 한 음 빠짐)
+  const ch = {};
+  for (const n of [0, 1, 2]) {
+    const buf = await off(5.2, (e) => { e.setViolation(n, true); e.play('chime'); });
+    const g = CHIME_TEST(buf); ch[n] = g; R.tests['chime_v' + n] = g;
+  }
+  if (!(ch[0].d587 > 4 * ch[0].cs554)) fail('chime v0: 둘째 음 레(587)가 아님');
+  if (!(ch[1].cs554 > 4 * ch[1].d587)) fail('chime v1: 둘째 음이 도#(554)로 안 틀어짐');
+  if (!(ch[2].c523 < ch[0].c523 * 0.15)) fail('chime v2: 마지막 음이 안 빠짐');
+  // 6) silence(0.7)
+  {
+    const buf = await off(4, (e) => { e.ambience(true, { fade: 0.05 }); e.play('warn', { dur: 3.4, volume: 0.3 }); e.silence(0.7, 2.0); });
+    const b = stats(buf, 1.2, 1.9).rms, d = stats(buf, 2.1, 2.65).rms, a = stats(buf, 2.85, 3.4).rms;
+    // 0.7초 끝에 바로 부른 beep 첫머리가 살아 있는지 (게임이 silence(3) 직후 beep을 부름)
+    const bb = await off(1.2, (e) => { e.silence(0.7); e.play('beep', { delay: 0.7 }); });
+    const onset = stats(bb, 0.7, 0.74).peak, ref = stats(bb, 0.74, 0.78).peak;
+    R.tests.silence = { before: b, during: d, after: a, dropDb: r2(db(d) - db(b), 1), beepOnsetRatio: r2(onset / Math.max(1e-6, ref), 2) };
+    if (!(onset > ref * 0.8)) fail('silence 직후 beep 첫머리가 잘림');
+    if (!(d < b * 0.02)) fail('silence: 0.7초 동안 충분히 안 줄어듦');
+    if (!(a > b * 0.5)) fail('silence: 복귀 안 됨');
+  }
+  // 7) gameover: 환경음 + 대사 도중 → 빨려 들어가 무음 → 그 뒤 beep은 정상
+  {
+    const buf = await off(4.6, (e) => { e.ambience(true, { fade: 0.05 }); e.voice('control', SCRIPT.controlReply.t, { radio: true }); e.play('gameover', { delay: 1.0 }); e.play('beep', { delay: 3.6 }); });
+    const pre = stats(buf, 0.3, 0.95), suck = stats(buf, 1.0, 2.8), tail = stats(buf, 2.9, 3.55), beep = stats(buf, 3.6, 3.95);
+    R.tests.gameover = { pre: pre.rms, suckPeak: suck.peak, tailRms: tail.rms, tailPeak: tail.peak, beepAfter: beep.peak };
+    if (!(tail.peak < 0.002)) fail('gameover: 끝난 뒤에도 소리가 남음 ' + tail.peak);
+    if (!(beep.peak > 0.05)) fail('gameover 뒤 beep이 안 들림');
+  }
+  // 8) HRTF: 오른쪽(+z)에 둔 구두 소리는 오른쪽 채널이 더 큼 (리버브 끄고)
+  {
+    const buf = await off(1.0, (e) => { e.revIn.gain.value = 0; e.play('stepOther', { pos: [LP.x, LP.y, LP.z + 2] }); });
+    const hp = (x) => iir(x, highpassCoef(2000, buf.sampleRate)); // 저역 쿵은 양쪽 귀 차이가 거의 없으니 2kHz 위로만 비교
+    const L = hp(buf.getChannelData(0)), Rr = hp(buf.getChannelData(1)); let l = 0, r = 0; for (let i = 0; i < L.length; i++) { l += L[i] * L[i]; r += Rr[i] * Rr[i]; }
+    R.tests.hrtfRightDb = r2(10 * Math.log10(r / l), 1);
+    if (!(r > l * 2)) fail('HRTF: 오른쪽 소리가 오른쪽에서 안 들림');
+  }
+  // 8b) 작은 신호 이득: 마스터 체인(컴프 메이크업 상쇄)이 볼륨 0.8 그대로 나오는지
+  {
+    const buf = await off(1.0, (e, c) => { const o = c.createOscillator(); o.frequency.value = 1000; const g = c.createGain(); g.gain.value = 0.01; o.connect(g); g.connect(e.sfx); o.start(0); });
+    R.tests.smallGain = r2(stats(buf, 0.5, 1).peak / (0.01 * 0.8), 3);
+  }
+  // 9) 상대 크기: 환경음 << 대사 < beep < stinger (LUFS-M 최대)
+  const vk = Object.entries(R.voices).filter(([k]) => !k.includes(':')).map(([, v]) => v.lufsM);
+  R.order = { ambience: amb[0].lufsM, voiceMin: Math.min(...vk), voiceMax: Math.max(...vk), voiceAvg: r2(vk.reduce((a, b) => a + b, 0) / vk.length, 1), beep: R.sounds.beep.lufsM, stinger: R.sounds.stinger.lufsM };
+  const O = R.order;
+  if (!(O.ambience + 12 < O.voiceMin)) fail('크기 순서: 환경음이 대사보다 충분히 작지 않음');
+  if (!(O.voiceMax < O.beep)) fail('크기 순서: 대사 ≥ beep');
+  if (!(O.beep < O.stinger)) fail('크기 순서: beep ≥ stinger');
+  R.offlineMs = Math.round(performance.now() - t00);
+
+  // 10) 실제 AudioContext (init 뒤): 상태, AnalyserNode로 신호 확인, voice Promise 길이
+  try {
+    const before = window.__AC_COUNT; audio.init(); audio.setListener(LP, LF);
+    R.rt.acCreated = window.__AC_COUNT - before; R.rt.state0 = audio.ctx.state;
+    for (let i = 0; i < 20 && audio.ctx.state !== 'running'; i++) await sleep(50);
+    R.rt.state = audio.ctx.state; R.rt.sampleRate = audio.ctx.sampleRate;
+    const an = audio.engine.analyser, buf = new Float32Array(an.fftSize);
+    audio.play('beep', { volume: 0.5 }); let pk = 0;
+    for (let i = 0; i < 8; i++) { await sleep(25); an.getFloatTimeDomainData(buf); for (const v of buf) pk = Math.max(pk, Math.abs(v)); }
+    R.rt.beepPeak = r2(pk, 3);
+    const t = performance.now(), txt = '확인.'; await audio.voice('control', txt, { volume: 0.4 });
+    R.rt.voiceMs = Math.round(performance.now() - t); R.rt.voiceExpectMs = Math.round(voiceDuration('control', txt) * 1000);
+    audio.ambience(true); audio.setViolation(1); audio.silence(0.2); audio.setVolume(0.8); await sleep(300); audio.ambience(false); audio.setViolation(0);
+    // 게임오버(실시간): 타이머로 리버브/에코를 새로 만들고, 그 뒤 beep이 다시 들려야 함. init 두 번째는 컨텍스트를 새로 안 만듦
+    audio.init(); R.rt.acAfterSecondInit = window.__AC_COUNT - before;
+    audio.ambience(true); const fx0 = audio.engine.fx; audio.play('gameover', { volume: 0.3 }); await sleep(2300);
+    R.rt.fxRebuilt = audio.engine.fx !== fx0; R.rt.ambAfterGameover = !!audio.engine.layers;
+    audio.play('beep', { volume: 0.5 }); let pk2 = 0;
+    for (let i = 0; i < 8; i++) { await sleep(25); an.getFloatTimeDomainData(buf); for (const v of buf) pk2 = Math.max(pk2, Math.abs(v)); }
+    R.rt.beepAfterGameover = r2(pk2, 3);
+    audio.setListener([LP.x, LP.y, LP.z], [1, 0, 0]); R.rt.listenerArray = audio.engine.L.x === LP.x && audio.engine.L.fx === 1;
+    if (R.rt.acAfterSecondInit !== 1) fail('init 두 번째에 AudioContext가 또 만들어짐');
+    if (!R.rt.fxRebuilt || R.rt.ambAfterGameover) fail('실시간 게임오버 정리(리버브 재생성/환경음 끔)가 안 됨');
+    if (!R.rt.listenerArray) fail('setListener 배열 입력이 안 먹음');
+    if (R.rt.state === 'running' && !(pk > 0.01 && pk2 > 0.01)) fail('실제 컨텍스트: beep 신호가 Analyser에 안 잡힘');
+    if (Math.abs(R.rt.voiceMs - R.rt.voiceExpectMs) > 250) fail('voice Promise 길이가 예상과 다름');
+  } catch (e) { fail('실제 컨텍스트 검사 에러: ' + e.message); }
+
+  R.summary = `${R.ok ? 'OK' : 'FAIL'} · 소리 ${Object.keys(R.sounds).length} · 대사 ${Object.keys(R.voices).length} · 실패 ${R.fails.length} · ${R.offlineMs}ms`;
+  window.RESULT = R; show(R); return R;
+}
+function CHIME_TEST(buf) {
+  const g = 0.62, k = 1e4;
+  return { d587: r2(goertzel(buf, 587.33, g + 0.03, g + 0.5) * k, 2), cs554: r2(goertzel(buf, 554.37, g + 0.03, g + 0.5) * k, 2), c523: r2(goertzel(buf, 523.25, 3 * g + 0.03, 3 * g + 0.5) * k, 2) };
+}
+function table(title, obj, cols) {
+  let h = `<h2>${title}</h2><table><tr><th></th>${cols.map((c) => `<th>${c}</th>`).join('')}</tr>`;
+  for (const [k, v] of Object.entries(obj)) h += `<tr><td>${k}</td>${cols.map((c) => `<td class="${c === 'peak' && v[c] > 0.9 ? 'bad' : ''}">${v[c] ?? ''}</td>`).join('')}</tr>`;
+  return h + '</table>';
+}
+function show(R) {
+  $('#sum').textContent = R.summary; $('#sum').className = R.ok ? 'ok' : 'bad';
+  $('#out').innerHTML = (R.fails.length ? `<div class="bad">${R.fails.join('<br>')}</div>` : '')
+    + table('play (offline 렌더, 마스터 체인 포함)', R.sounds, ['lufsM', 'st50', 'rmsAct', 'peak', 'dur', 'nan', 'clip'])
+    + table('voice', R.voices, ['lufsM', 'st50', 'peak', 'dur', 'expect', 'contract', 'ratio', 'low200'])
+    + table('ambience (1~7초)', R.ambience, ['lufsM', 'rms', 'peak', 'hum120', 'hum113', 'clunkWin'])
+    + `<h2>기타</h2><pre>${JSON.stringify({ order: R.order, tests: R.tests, preInit: R.preInit, rt: R.rt }, null, 1)}</pre>`;
+}
+$('#run').onclick = () => check();
+// 소리 하나를 렌더해서 16비트 WAV base64로 (검사 스크립트가 스펙트로그램을 그려 보는 용도)
+async function wav(kind, a, b, o = {}, dur = 3) {
+  const buf = await off(dur, (e) => { if (o.viol) e.setViolation(o.viol, true); if (kind === 'voice') e.voice(a, b, o); else if (kind === 'amb') { e.ambience(true, { fade: 0.05 }); e.clunk(1); } else e.play(a, o); });
+  const n = buf.length, L = buf.getChannelData(0), R = buf.getChannelData(1), ab = new ArrayBuffer(44 + n * 4), v = new DataView(ab);
+  const w = (o2, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o2 + i, str.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 4, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true);
+  v.setUint32(24, buf.sampleRate, true); v.setUint32(28, buf.sampleRate * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 4, true);
+  for (let i = 0; i < n; i++) { v.setInt16(44 + i * 4, Math.max(-1, Math.min(1, L[i])) * 32767, true); v.setInt16(46 + i * 4, Math.max(-1, Math.min(1, R[i])) * 32767, true); }
+  let s = ''; const u = new Uint8Array(ab); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+window.T = { check, stats, off, goertzel, wav };
+</script>
+</body>
+</html>

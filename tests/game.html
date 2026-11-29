@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Unclaimed — Game 테스트 (가짜 모듈)</title>
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.js" } }</script>
+<style>
+  body { margin: 0; background: #0b0a0d; }
+  #screen { position: relative; width: 960px; height: 540px; }
+  #game { width: 960px; height: 540px; image-rendering: pixelated; display: block; }
+  body.mock #overlay { position: absolute; inset: 0; pointer-events: none; }
+  body.mock #overlay button { pointer-events: auto; }
+</style>
+</head>
+<body>
+<div id="screen"><canvas id="game" width="480" height="270"></canvas><div id="overlay"></div></div>
+<script type="module">
+// 기본은 전부 가짜 모듈. ?real=render,ui,audio,world,props 로 실제 모듈을 골라 끼울 수 있음(통합 확인용).
+import * as THREE from 'three';
+import * as M from './mocks.js';
+import { bootGame } from '../js/game.js';
+
+const real = new Set((new URLSearchParams(location.search).get('real') || '').split(',').filter(Boolean));
+const mods = { buildWorld: M.buildWorld, Renderer: M.Renderer, audio: M.audio, ui: M.ui, makeFigure: M.makeFigure };
+if (real.has('render')) mods.Renderer = (await import('../js/render.js')).Renderer;
+if (real.has('audio')) mods.audio = (await import('../js/audio.js')).audio;
+if (real.has('world')) mods.buildWorld = (await import('../js/world.js')).buildWorld;
+if (real.has('props')) mods.makeFigure = (await import('../js/props.js')).makeFigure;
+if (real.has('ui')) {
+  const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '../css/ui.css'; document.head.appendChild(l);
+  mods.ui = (await import('../js/ui.js')).ui;
+}
+else document.body.classList.add('mock');
+const canvas = document.getElementById('game');
+const { game } = bootGame({ THREE, ...mods, canvas });
+mods.ui.title(() => { mods.audio.init(); game.start(); });
+window.MOCK = { audio: mods.audio, ui: mods.ui, real: [...real] };
+</script>
+</body>
+</html>

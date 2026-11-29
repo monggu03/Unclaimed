@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UI 테스트 — 인수인계 / Unclaimed</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nanum+Gothic+Coding&family=Nanum+Pen+Script&family=Noto+Sans+KR:wght@400;500;700&family=Song+Myung&display=swap">
+<link rel="stylesheet" href="../css/ui.css">
+<style>
+  .tbar { margin: 40px auto 0; padding: 14px; border: 1px dashed #3a3440; border-radius: 8px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .tbar b { width: 100%; font: 400 13px var(--f-num); color: var(--mut); }
+  .tbar button { min-height: 36px; padding: 0 12px; background: #1b1820; color: var(--ink); border: 1px solid #3e3844; border-radius: 4px; font: 13px var(--f-body); cursor: pointer; }
+</style>
+</head>
+<body>
+<p style="padding:20px;color:#9b9284">불러오는 중…</p>
+<script type="module">
+// main.js 없이 ui.js만 불러서 기능을 하나씩 띄워 보는 페이지.
+// 페이지 뼈대는 ../index.html의 body를 그대로 가져온다(스크립트 제외) → 실제 페이지와 같은 배치.
+// 사용: window.T.show('clipboard') 등. 이름 목록은 T.list. T.play()는 전부 차례로.
+import { ui } from '../js/ui.js';
+import { RULEBOOK, SCRIPT, CLOCK } from '../js/const.js';
+
+const html = await (await fetch('../index.html')).text();
+const doc = new DOMParser().parseFromString(html, 'text/html');
+doc.querySelectorAll('script').forEach(s => s.remove());
+document.body.innerHTML = doc.body.innerHTML;
+
+// 캔버스 자리: 어두운 회색 그라데이션 (480×270, 픽셀 그대로 늘림)
+const cv = document.getElementById('game'), g = cv.getContext('2d');
+const grd = g.createRadialGradient(240, 120, 10, 240, 135, 300);
+grd.addColorStop(0, '#3a3a3e'); grd.addColorStop(.55, '#1d1d21'); grd.addColorStop(1, '#09090b');
+g.fillStyle = grd; g.fillRect(0, 0, 480, 270);
+const lin = g.createLinearGradient(0, 0, 0, 270);
+lin.addColorStop(0, 'rgba(0,0,0,.35)'); lin.addColorStop(.6, 'rgba(0,0,0,0)'); lin.addColorStop(1, 'rgba(0,0,0,.4)');
+g.fillStyle = lin; g.fillRect(0, 0, 480, 270);
+for (let i = 0; i < 2600; i++) { g.fillStyle = `rgba(255,255,255,${Math.random() * .035})`; g.fillRect((Math.random() * 480) | 0, (Math.random() * 270) | 0, 1, 1); }
+
+ui.init();
+const log = (...a) => console.log('[T]', ...a);
+const unsub = ui.onSettings(s => log('settings', JSON.stringify(s)));
+void unsub;
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const NAMES = [{ name: '박영식', red: true }, { name: '이춘자', red: true }, { name: '최동훈', red: true }, { name: '김정수', red: true }];
+const clip = (struck = [], extra = false) => ({
+  title: RULEBOOK.title, stamp: RULEBOOK.stamp, preface: RULEBOOK.preface, redNote: RULEBOOK.redNote,
+  lines: RULEBOOK.lines.map(l => ({ ...l, struck: struck.includes(l.n) })),
+  extra: extra ? RULEBOOK.fake8 : undefined,
+});
+const hudBase = (t = 'b0030') => { ui.clock(CLOCK[t]); ui.radio('idle'); };
+
+const SCENES = {
+  title: async () => { ui.title(() => log('start')); await sleep(600); },
+  hud: async () => {
+    hudBase(); ui.objective('수칙지 확인 (Q)'); ui.prompt('문 열기'); ui.toast('[F] 손전등 · [Q] 수칙지'); await sleep(700);
+  },
+  hold: async () => { hudBase('b0105'); ui.objective('개찰구 승객 확인'); ui.prompt('E 꾹 눌러 비상게이트 열기'); ui.hold(.62); await sleep(400); },
+  clipboard: async () => { hudBase(); ui.objective('수칙지 확인 (Q)'); ui.clipboard.open(clip()); await sleep(1200); },
+  clipboard8: async () => {
+    hudBase('b0240'); ui.objective('수칙지 확인');
+    ui.clipboard.open(clip([1, 6], true)); await sleep(1500);
+  },
+  clipboardLive: async () => { // 열린 채로 위반 → 그 줄만 새로 그어짐
+    hudBase('b0140'); ui.clipboard.open(clip([1])); await sleep(900);
+    ui.subtitle(SCRIPT.stairsVoice.t, { src: 'voice', ms: 99999 });
+    ui.clipboard.open(clip([1, 4])); await sleep(1400);
+  },
+  subPhone: async () => {
+    ui.hud(false); await ui.fadeBlack(true, 0);
+    ui.subtitle(SCRIPT.intro[2].t, { speaker: 'cityhall', src: 'phone', ms: 99999 }); await sleep(400);
+  },
+  subRadio: async () => {
+    hudBase('b0140'); ui.objective('계단 쪽 확인'); ui.radio('rx');
+    ui.subtitle(SCRIPT.fakeRadio.t, { speaker: 'senior', src: 'radio', ms: 99999 }); await sleep(500);
+  },
+  subSound: async () => { hudBase('b0230'); ui.subtitle('문 두드리는 소리, 세 번', { src: 'sound', ms: 99999 }); await sleep(400); },
+  radio: async () => { hudBase('b0140'); ui.radio('rx'); await sleep(500); },
+  radioTx: async () => { hudBase('b0140'); ui.radio('tx'); ui.subtitle(SCRIPT.controlCall.t, { src: 'radio', ms: 99999 }); await sleep(500); },
+  cctv: async () => { hudBase('b0040'); ui.objective('CCTV 2번 확인'); ui.cctv({ ch: 2, label: '대합실', time: CLOCK.b0040 }); await sleep(1300); },
+  timeCard: async () => { ui.hud(false); ui.fadeBlack(true, 0); ui.timeCard('솔고개역, 00:30', 6000); await sleep(1500); },
+  timeCard2: async () => { ui.hud(false); ui.timeCard('석 달 뒤', 6000); await sleep(1500); },
+  journal: async () => {
+    hudBase('b0040');
+    ui.journal.show({
+      title: '근무일지', names: [...NAMES, { name: '김지우', red: false }],
+      rows: [{ time: '00:05', text: '막차 통과. 이상 없음.' }, { time: '00:20', text: '셔터 내림.' }, { time: '00:30', text: '신입 인수인계.' }, { time: '00:40', text: 'CCTV 2번 — 발권기 옆 확인.' }],
+    });
+    await sleep(900);
+  },
+  gameOver: async () => { ui.gameOver({ names: NAMES }, () => log('retry')); await sleep(5400); },
+  gameOverWriting: async () => { ui.gameOver({ names: NAMES }, () => log('retry')); await sleep(1650); },
+  endCard: async () => { ui.endCard({ violations: 1, time: '02:40' }, () => log('restart')); await sleep(700); },
+  pause: async () => { hudBase(); ui.objective('수칙지 확인 (Q)'); ui.pause(true, { resume: () => log('resume'), restart: () => log('restart') }); await sleep(700); },
+};
+
+window.T = {
+  ui, list: Object.keys(SCENES),
+  async show(name) {
+    if (!SCENES[name]) throw new Error('없는 장면: ' + name);
+    ui.reset();
+    await sleep(60);
+    await SCENES[name]();
+    return name;
+  },
+  async play(gap = 2200) { for (const n of Object.keys(SCENES)) { await window.T.show(n); await sleep(gap); } ui.reset(); },
+};
+
+// 손으로 눌러 보는 줄 (페이지 맨 아래)
+const bar = document.createElement('div');
+bar.className = 'tbar col';
+bar.innerHTML = '<b>UI 테스트 — window.T.show(이름)</b>';
+for (const n of [...Object.keys(SCENES), 'reset', 'play']) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = n;
+  b.onclick = () => (n === 'reset' ? ui.reset() : n === 'play' ? window.T.play() : window.T.show(n));
+  bar.append(b);
+}
+document.body.append(bar);
+window.T.ready = true;
+</script>
+</body>
+</html>

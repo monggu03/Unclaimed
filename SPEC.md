@@ -1,0 +1,148 @@
+# 인수인계 / Unclaimed — 브라우저 수직 슬라이스 SPEC
+
+1인칭 저해상도 공포 게임의 1장 앞부분(00:30~02:40)을 브라우저에서 돌아가게 만든다. 막차 끊긴 가상의 지하철역 '솔고개역', 첫 야간 근무 날인 신입 역무원 김지우. 한국 괴담이 숨은 근무 수칙을 지키며 버틴다. 추격·숨기 없음. 수칙을 어길수록 '손님'이 한 칸씩 가까워진다(쫓아오지 않음, 움직이는 순간을 절대 안 보여 줌).
+
+모든 공용 숫자·이름·수칙·대사는 `js/const.js`에 있다. **const.js는 읽기만 하고 고치지 말 것.** 필요하면 보고서에 요청으로 적는다.
+
+## 기술 규칙
+- ES 모듈, 번들러 없음. `index.html`의 importmap: `"three": "./vendor/three.module.js"` (three r187, three.core.js도 같은 폴더).
+- 외부 네트워크는 런타임에 Google Fonts만. 라이브러리는 전부 `vendor/`에 로컬로 (three, zzfx, Galmuri 폰트가 이미 있음). 새 오픈소스를 쓰면 `vendor/`에 넣고 `vendor/LICENSES.md`에 한 줄 추가.
+- 렌더: WebGLRenderer, antialias false, 캔버스 내부 해상도 480×270. 장면을 160×90(어둠)과 480×270(손전등 원 안)으로 두 번 그려 셰이더로 합성(아래 Renderer).
+- 저폴리 + 캔버스로 그린 픽셀 텍스처(NearestFilter). 외부 이미지 파일 없음. 재질은 픽셀 단위 조명이 되는 MeshPhongMaterial(shininess 0)이나 MeshLambert 대신 Phong을 쓸 것(Lambert는 정점 조명이라 손전등 원이 큰 면에 안 맺힘 — 이전 프로토타입에서 확인된 버그).
+- 성능: 동시에 켜진 라이트 8개 이하. 그림자는 손전등 SpotLight 하나만(BasicShadowMap, 512).
+- 이전 프로토타입 참고(같은 기법): 숨바꼭질 프로토타입의 render.js, audio.js, main.js(이 저장소에는 없음). 저해상도 합성 셰이더, 손전등, Web Audio 합성 코드를 가져다 써도 됨(three r128 → r187 차이 주의: 라이트 세기 단위가 물리 기반, decay 기본 2, `outputColorSpace` 등).
+
+## 파일과 담당
+| 파일 | 담당 |
+|---|---|
+| js/world.js, js/textures.js, js/props.js | World |
+| js/render.js | Render |
+| js/audio.js (+ vendor/zzfx.js 사용 가능) | Audio |
+| index.html, css/ui.css, js/ui.js | UI |
+| js/main.js, js/game.js, js/beats.js, js/input.js | Game |
+| js/const.js, SPEC.md | 메인 세션 (읽기 전용) |
+
+다른 담당의 파일은 고치지 말 것. 각자 자기 모듈을 따로 확인할 수 있는 테스트 페이지를 `tests/<담당>.html`로 만들어도 된다.
+
+## 모듈 API (계약). 이름과 모양을 지킬 것. 더 넣는 건 자유.
+
+### world.js
+```js
+import { buildWorld } from './world.js';
+const world = buildWorld(scene); // THREE.Scene에 역 전체를 추가
+world.floorAt(x, z)            // 걸을 수 있는 바닥 높이(number) 또는 null(못 감). 계단은 경사.
+world.moveCircle(pos, dx, dz, r) // pos {x,y,z}를 충돌 처리하며 이동(축 분리), pos.y = floorAt
+world.occluders                // THREE.Object3D[] — 시야/손전등 가림 판정용 벽·큰 가구 메시
+world.zones                    // { office, concourse, gates, paid, stairs, platform } 각각:
+                               //   { setOn(bool), isOn(), flicker(seconds), setEmergency(bool) }  형광등 그룹
+world.anchors                  // { [ANCHORS 이름]: THREE.Vector3 }
+world.interactables            // Map<id, THREE.Object3D>  (mesh.userData.interact = { id, label })
+world.emergencyGate            // { open(), close(), isOpen() } 열리면 충돌 해제
+world.monitorMesh              // 역무실 책상 모니터의 화면 메시 (Render가 CCTV 텍스처를 붙임)
+world.chain                    // 계단참 체인 메시
+world.update(dt, t)            // 형광등 깜빡임 등
+```
+- 역 배치: const.js의 AREAS / OFFICE / GATES / SHUTTER / ELEVATOR / ANCHORS를 따른다. 벽은 공간 경계에, 공간끼리 이어지는 곳(대합실↔유료 구역은 개찰구 줄, 유료 구역↔계단 입구, 대합실↔화장실 통로)만 뚫는다. 역무실은 동쪽 벽에 유리창과 문.
+- **역무실 문은 E로 열고 닫는 여닫이문**(플레이어가 드나드는 유일한 길). 02:30 노크 비트 동안 game이 닫고 잠근다. `world.officeDoor = { open(), close(), isOpen(), lock(bool), isLocked(), mesh }` (mesh.userData.interact = { id: 'officeDoor', label: '문 열기/닫기' }).
+- 비상게이트도 E로 여닫는다(직원인 플레이어는 여기로 개찰구를 지나감). 일반 개찰구 9대는 막혀 있음.
+- 시각 요소: 타일 벽, 형광등 줄, 초록 출구 표지(픽토그램), 역명판 3단 표기(솔고개 / Solgogae / 松峴, 손전등으로 가까이 비춰야 영문·한자가 읽히게 작은 글씨), 가상 노선 '0호선' 쑥색(PALETTE.line0) 띠, 개찰구 9대 + 비상게이트, 발권기, 벤치, 셔터, 고장 난 엘리베이터(종이 '점검 중'), 화장실 앞 통로(막다른 곳), 계단과 계단참 체인('야간 출입 통제'), 승강장(안전선만, 스크린도어 없음), 선로, 양 끝 터널 입구. 역무실: 책상, 의자, 모니터, 수칙지 클립보드, 근무일지, 무전기와 충전기, 비상게이트 버튼 패널, 조명 스위치, 벽시계, 유리창, 문.
+- 실제 서울교통공사 로고·노선색·폰트·광고 금지. 가짜 광고판 1~2개(바랜 치과/학원, 모델 얼굴이 흐림)는 좋음.
+
+### props.js (인물과 '정해지는' 물건)
+```js
+import { makeFigure } from './props.js';
+const obj = makeFigure(kind, opts?) // THREE.Object3D, 발이 y=0, 앞이 -z(기본). userData.kind = kind
+```
+kind: `senior`(선임 역무원, 조끼, 얼굴은 픽셀 몇 개 수준으로 뭉개짐) · `drunk`(취객, 손전등을 비추면 보이는 눈 = 검은 사각 2개) · `faceless`(달걀귀신 승객, 얼굴이 매끈) · `guest`(손님: 사람보다 10% 큰 키, 팔이 무릎 아래, 완전 검정이라 빛을 받아도 구멍처럼 보임; `obj.userData.setPose('back'|'facing'|'glass')`) · `extinguisher`(소화기) · `blob`(정해지기 전 어두운 흐릿한 덩어리) · `seated`(벤치에 앉은 사람 형체) · `shadow`(어둑시니: 사람 모양 그림자, `obj.userData.setGrowth(0..1)`로 커짐).
+- 사람 형체는 300~800폴리곤 저폴리, 뼈대 없이 자세별 모델. 얼굴이 있는 kind는 `userData.face`(머리 메시)와 `userData.hasEyes`(bool)를 둔다.
+- 괴물 원칙: 틀린 비율, 사람과 거의 같음, 얼굴은 끝까지 흐림. 귀엽거나 만화 같은 기호(X자 눈 등) 금지.
+
+### render.js
+```js
+import { Renderer } from './render.js';
+const r = new Renderer(canvas);   // 480×270, 합성 셰이더 준비
+r.camera                         // THREE.PerspectiveCamera(70)
+r.setScene(scene)
+r.setOccluders(meshes)           // world.occluders
+r.flashlight                     // { on:boolean } — 카메라에 붙은 SpotLight(그림자 512). 원 반경도 이걸로 연출
+r.setupCCTV(CCTV, world.monitorMesh) // 채널별 카메라 + 80×45 렌더 타깃, 모니터용 2×2 합성 텍스처를 monitorMesh에 붙임
+r.cctvMode(ch | null)            // 숫자면 그 채널을 전체 화면(160×90 느낌, 주사선)으로, null이면 일반 시점
+r.inFlashlight(pos, radius=0.3)  // 0..1 — 손전등이 켜져 있고, pos가 화면 안 원 안쪽일수록 1, 벽에 가리면 0
+r.onScreen(pos)                  // 0..1 — 시야 중앙에 가까울수록 1(손전등 무관), 가리면 0
+r.fx                             // { flash, red, fade(1=보임), collapse(0..1: 160→80→40으로 뭉개짐), shake, lowres(bool) }
+r.render(dt, t)
+```
+- 합성 셰이더: 손전등 원 안은 480×270 장면, 밖은 160×90 장면. 원 경계는 부드럽게 섞지 말고 계단 테두리가 남게(스크린샷 정체성). 디더링, 색 단계 줄이기, 필름 잡음, 비네트. 레퍼런스: 숨바꼭질 프로토타입의 render.js.
+- 손전등이 꺼지면 원 반경 0. 켜면 원 반경 약 화면 높이의 30%.
+
+### audio.js
+```js
+import { audio } from './audio.js';
+audio.init()                       // 사용자 제스처 안에서 호출
+audio.setListener(pos, forward)    // THREE.Vector3 둘
+audio.ambience(on)                 // 환기 팬, 형광등 120Hz 웅웅, 먼 터널 바람, 가끔 에스컬레이터 덜컥
+audio.play(name, { pos?, volume? }) // 이름 목록은 아래. pos 있으면 HRTF 방향 소리
+audio.voice(speaker, text, { pos?, radio? }) => Promise // 사람 목소리 대신 '말소리처럼 들리는' 합성(포먼트 필터 웅얼거림). 길이 = 글자 수 × 약 0.07초. radio면 무전 필터 + 잡음. 자막은 UI가 띄움
+audio.silence(seconds)             // 환경음까지 전부 잠깐 끊음(큰 사건 직전 0.7초용)
+audio.setViolation(n)              // 0~2: 위반이 늘수록 환경음 층이 하나씩 빠지고 안내 차임 한 음이 반음 틀어짐
+audio.setVolume(v)
+```
+play 이름: `knock`(역무실 문 노크, 세 번), `beep`(교통카드 단말기 "삑", 위반 신호), `chime`(직접 작곡한 4음 안내 차임), `switch`, `door`, `gate`(비상게이트), `radioIn`(무전 수신 칙), `radioOut`, `static`, `footstep`(플레이어), `stepOther`(다른 사람 발소리, pos), `paper`(수칙지 넘김), `flicker`(형광등 틱틱), `phoneRing`, `phoneHang`, `stinger`(위반 순간 짧은 저음 충격), `gameover`, `decide`(무언가가 정해지는 순간 아주 작은 '틱'), `breath`(뒤에서 숨소리).
+- 실제 서울 지하철 환승음악·안내방송 금지. ZzFX(vendor/zzfx.js, MIT) 사용 가능.
+
+### ui.js (+ index.html, css/ui.css)
+```js
+import { ui } from './ui.js';
+ui.init()                                  // index.html의 오버레이 요소 연결
+ui.title(onStart)                          // 시작 화면 + 콘텐츠 안내(죽음·고독사 소재, 갑자기 놀라는 장면) + 헤드폰 권장
+ui.subtitle(text, { speaker, src, ms })    // 화면 아래 자막. src: phone|voice|radio|sound → [전화] [무전] 표시
+ui.prompt(label | null)                    // 화면 중앙 아래 "E 무엇" (hold면 진행 막대: ui.hold(0..1))
+ui.objective(text | null)                  // 왼쪽 위 손글씨 메모 느낌 한 줄
+ui.clock(text)                             // 오른쪽 위 작은 시계(역무실 벽시계와 같은 시각)
+ui.clipboard.open(state) / close() / isOpen()
+  // state = { lines:[{ n, text, font, struck }], preface, title, stamp, redNote:{line,text}, extra?:{n,text,font} }
+  // typewriter = 'Nanum Gothic Coding'(옛 타자기 느낌, 약간 번진 잉크), laser = 'Noto Sans KR'(지나치게 깔끔), redpen = 'Nanum Pen Script'(빨강)
+  // struck: 어긴 줄은 빨간 줄로 그어짐. 수칙지를 보는 동안 게임은 계속 진행(무방비)
+ui.journal.show({ title, rows:[{time, text}], names:[{name, red}] }) / hide()  // 근무일지(앞장에 빨간 이름들)
+ui.radio(state)                            // 'hidden'|'idle'|'rx'|'tx' — 화면 오른쪽 아래 무전기 그림(화면 안 물건 느낌)
+ui.cctv(info | null)                       // { ch, label, time } — CCTV 모드 오버레이(REC, 채널, 시각, 채널 버튼 안내 1 2 3 5)
+ui.timeCard(text, ms)                      // "석 달 뒤", "솔고개역, 00:30" 같은 검은 화면 자막
+ui.fadeBlack(on, ms)
+ui.gameOver({ names }, onRetry)            // 근무일지 페이지, 앞사람들 이름 아래 '김지우'가 빨간 글씨로 써짐 → 다시 하기
+ui.endCard({ violations, time }, onRestart) // 수직 슬라이스 끝 카드
+ui.pause(on) / ui.settings → { sens, volume, subs, lowres } 변경 콜백 ui.onSettings(fn)
+ui.toast(text)                             // 조작 안내 짧게
+```
+- 화면은 16:9 캔버스 하나 + 그 위 HTML 오버레이. 페이지는 다크(배경 #0b0a0d), 폰트: 제목 Song Myung, 숫자/CCTV Galmuri(vendor/fonts), 본문 Noto Sans KR.
+- 체력바·미니맵 없음. 모든 정보는 화면 안 물건처럼.
+- 페이지 아래에 조작법 줄, 설정(마우스 감도, 소리, 자막, '어둠 속 저해상도' 끄기), 짧은 소개 카드. 모바일이면 "키보드와 마우스가 있는 컴퓨터에서" 안내.
+
+### main.js / game.js / beats.js / input.js (Game)
+- 조작: WASD 이동, 마우스 시점(포인터 락, 방향키 대체), Shift 빠른 걸음, C 웅크리기, F 손전등, Q 수칙지(누르면 열고 다시 누르면 닫기), E 상호작용(대상 이름이 prompt에 뜸), R 무전(누르고 있으면 송신), Esc 일시정지. CCTV 모드(의자에서 E): 1·2·3·5 채널, E/Esc로 나옴.
+- 상호작용 대상 찾기: 카메라 정면 레이캐스트 2m 안 `userData.interact`.
+- 상태: `{ beat, violations, officeLight, flashlight, struck:Set, checkpoint }`. 체크포인트 = 각 비트 시작 시점 스냅샷.
+- 수칙 판정 함수 하나로 통일: `lit(obj)` = renderer.inFlashlight(머리/중심) > 0.5 가 누적 1.2초(1.5초 경고: 그림자가 부풀고 저음) → 위반.
+- 위반(`violate(ruleN)`): 수칙지의 그 줄에 빨간 줄, `audio.play('beep')` + `stinger`, 모든 구역 형광등이 0.25초 꺼졌다 켜짐(그 사이 손님이 다음 단계 자리로 순간이동), 위반 1회에 대합실 조명 절반 끄기, 2회에 유료 구역 끄기, `audio.setViolation(n)`. 3회째 = 게임오버 연출(조명 전부 꺼짐 → r.fx.collapse 0→1 → 정적 3초 → 뒤에서 beep → ui.gameOver) → 체크포인트에서 다시.
+- 손님 자리: 위반 0 → guestStage0(승강장 끝, CCTV 3번에서만 보임, 등 돌림), 1 → guestStage1(개찰구 안쪽, 역무실 쪽을 봄), 2 → guestStage2(역무실 유리창 밖, 'glass' 자세).
+- '비추면 정해진다': `blob`이 손전등 원보다 조금 넓은 범위(inFlashlight > 0.05)에 처음 들어오는 프레임에 후보 하나로 교체(`audio.play('decide')`). 위반 0 → extinguisher, 1 → seated/faceless 사람 형체, 2 → guest. 바뀐 뒤엔 그대로.
+- 비트 (수직 슬라이스):
+  1. **intro**: 검은 화면, 전화벨 → SCRIPT.intro를 전화 자막으로 → '석 달 뒤' → '솔고개역, 00:30'.
+  2. **b0030**: 역무실. 선임(senior)이 서 있다. 다가가면(2m) SCRIPT.senior. 수칙지를 책상에 두고 문으로 나가 셔터 쪽으로 걸어가서, 안 볼 때 사라진다. 할 일: "수칙지 확인(Q)". 수칙지를 한 번 열었다 닫으면 다음.
+  3. **b0040**: 할 일 "CCTV 2번 확인". CCTV 2번에 발권기 옆에 '사람'(seated가 아니라 서 있는 사람 형체)이 보인다. 가서 보면 그 자리에 blob → 비추면 정해짐(위반 0이면 소화기). 역무실로 돌아와 CCTV 2번을 보면 비어 있음(사람이 아니라 소화기가 찍힘). 벤치에는 따로 benchBlob이 있고, 그걸 비추면 수칙 1 위반.
+  4. **b0105**: CCTV 1번(개찰구)에 취객. 할 일 "개찰구 승객 확인". 가서 얼굴을 비춰(lit, 1초) 눈을 확인 → 역무실 비상게이트 버튼(또는 비상게이트에서 E)으로 내보냄 → SCRIPT.drunkLeave → 셔터 쪽으로 사라짐. 얼굴을 안 비추고 열어 주면 수칙 3 위반.
+  5. **b0140**: 무전 수신(호출부호 없음) SCRIPT.fakeRadio → 잠시 뒤 계단 아래에서 SCRIPT.stairsVoice(pos: stairsVoice). R로 대답하면(송신) 수칙 4 위반, FOLLOW_Z를 넘어 내려가면 수칙 4 위반. 올바른 대응: 무전이 끝난 뒤 R로 관제 호출 → SCRIPT.controlCall → SCRIPT.controlReply. 또는 응답 없이 60초 버팀.
+  6. **b0230**: 플레이어가 역무실 안에 있을 때 시작(아니면 "역무실로 돌아가기" 할 일). 문 잠김. knock + SCRIPT.knock1. 5초 안에 조명 스위치로 불을 끄지 않으면 수칙 6 위반. 어둠 속 officeCorner에 shadow가 생기고 점점 자람: 그림자를 비추면 수칙 1 위반. 약 20초 뒤 knock2, 노크가 멈춤 → 멈춘 뒤 10초 안에 불을 다시 켜지 않으면 수칙 2 위반.
+  7. **b0240**: 불을 켜면 수칙지 맨 아래 여덟째 줄(RULEBOOK.fake8, laser)이 생겨 있다. 할 일 "수칙지 확인". 열면 → 2초 뒤 암전 → ui.endCard.
+- 시각: ui.clock(CLOCK[beat]) + 역무실 벽시계.
+- 디버그 훅: `window.UNCLAIMED = { state, jump(beat), violate(n), world, renderer, setPlayer(x,z,yaw,pitch) }` (테스트용).
+
+## 공포 연출 원칙
+- 손님은 움직이는 순간 0초, 정면으로 오래 보여 주지 않기. 얼굴은 손전등 안에서도 흐림.
+- 큰 사건 직전 0.7초 무음.
+- 실제 참사 연상 금지: 스크린도어 고장·수리, 열차 화재·그을음, 고시원 화재, 선로 추락.
+- 점프스케어는 게임오버 하나뿐.
+
+## 테스트
+- 서버: 저장소 루트에서 `python3 -m http.server <포트> &` (담당별 포트: World 8101, Render 8102, Audio 8103, UI 8104, Game 8105, 메인 8100).
+- 헤드리스 크롬: `python3 tests/shot.py <url> <out.png> [wait_ms] [js_to_eval]` — 에러 목록과 스크린샷. (swiftshader 옵션 포함)
+- 스크린샷은 `shots/<담당>-*.png`. Read 도구로 직접 보고 확인할 것.

@@ -1,0 +1,78 @@
+<!-- VOICE: 담담한 근무 안내문(합니다체), 짧고 낮게 — 겁주지 않고 사실만 · IDEA: 막차 끊긴 역무실 책상 위, 누렇게 바랜 1985년 수칙지 한 장과 빨간 펜 · COLOUR: 먹색 #0b0a0d 바탕, 바랜 종이색 글자, 빨간 펜·직인 한 가지 빨강, 0호선 쑥색은 작은 노선 표시에만 · TYPE: 제목 Song Myung / 본문 Noto Sans KR / 숫자·시계·CCTV Galmuri / 수칙지 Nanum Gothic Coding 타자기 / 메모 Nanum Pen Script -->
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>인수인계 / Unclaimed</title>
+<meta name="description" content="막차가 끊긴 지하철역, 첫 야간 근무. 수칙지 한 장으로 버티는 1인칭 저해상도 공포 게임의 수직 슬라이스.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0a0d">
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nanum+Gothic+Coding&family=Nanum+Pen+Script&family=Noto+Sans+KR:wght@400;500;700&family=Song+Myung&display=swap">
+<link rel="stylesheet" href="css/ui.css">
+</head>
+<body>
+<p class="touch-note col" role="note">이 게임은 키보드와 마우스가 있는 컴퓨터에서 해 주세요. 휴대폰과 태블릿에서는 움직일 수 없습니다.</p>
+
+<header class="top col">
+  <h1><span class="br" aria-hidden="true">「</span>인수인계<span class="br" aria-hidden="true">」</span><small lang="en">Unclaimed</small></h1>
+  <p class="lead">막차가 끊긴 솔고개역, 첫 야간 근무. 선임이 두고 간 수칙지 한 장으로 버팁니다.</p>
+  <span class="badge" aria-label="가상 노선 0호선 솔고개역"><i aria-hidden="true">0</i>솔고개 Solgogae</span>
+</header>
+
+<main>
+  <div id="screen" class="col">
+    <canvas id="game" width="480" height="270" tabindex="0" aria-label="게임 화면"></canvas>
+    <div id="overlay"><noscript><p style="padding:24px;color:#e2dacb">자바스크립트를 켜야 합니다.</p></noscript></div>
+  </div>
+
+  <ul class="keys col" aria-label="조작법">
+    <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 걷기</li>
+    <li>마우스 · <kbd>←</kbd><kbd>→</kbd> 둘러보기</li>
+    <li><kbd>Shift</kbd> 빠른 걸음</li>
+    <li><kbd>C</kbd> 웅크리기</li>
+    <li><kbd>F</kbd> 손전등</li>
+    <li><kbd>Q</kbd> 수칙지</li>
+    <li><kbd>E</kbd> 살피기 · 문</li>
+    <li><kbd>R</kbd> 누르고 무전</li>
+    <li><kbd>Esc</kbd> 멈춤</li>
+    <li class="sep">CCTV <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>5</kbd></li>
+  </ul>
+
+  <section class="lower col" aria-label="설정과 소개">
+    <form class="settings" aria-labelledby="set-h" autocomplete="off">
+      <h2 id="set-h">설정</h2>
+      <label>마우스 감도 <input type="range" data-setting="sens" min="0.3" max="2.5" step="0.1" value="1"><output data-out="sens">1.0</output></label>
+      <label>소리 <input type="range" data-setting="volume" min="0" max="1" step="0.05" value="0.8"><output data-out="volume">80%</output></label>
+      <label><input type="checkbox" data-setting="subs" checked> 소리 자막 (노크·발소리)</label>
+      <label><input type="checkbox" data-setting="lowres" checked> 어둠 속 저해상도</label>
+      <p class="hint">대사 자막은 늘 나옵니다. '어둠 속 저해상도'를 끄면 손전등 밖도 선명하게 보입니다(비교용).</p>
+    </form>
+
+    <div class="cards">
+      <section class="card">
+        <h3>솔고개역, <span class="num">00:30</span></h3>
+        <p>가상의 노선 0호선의 작은 역. 막차는 끊겼고 첫차까지는 멉니다. 오늘이 첫 야간 근무입니다. 선임은 수칙지 한 장을 책상에 두고 나갑니다.</p>
+      </section>
+      <section class="card">
+        <h3>수칙지</h3>
+        <p><kbd>Q</kbd>로 꺼내 봅니다. 읽는 동안에도 역은 멈추지 않습니다. 어긴 줄에는 빨간 줄이 그어지고, 그때마다 손님이 역무실 쪽으로 한 칸 가까워집니다.</p>
+      </section>
+      <section class="card warn">
+        <h3>읽고 시작하세요</h3>
+        <p>죽음, 고독사, 무연고 사망을 다룹니다. 갑자기 놀라는 장면이 한 번 있습니다. 헤드폰을 권장합니다. 1장 앞부분(<span class="num">00:30</span>–<span class="num">02:40</span>)만 담은 수직 슬라이스입니다.</p>
+      </section>
+    </div>
+
+    <footer class="foot">
+      <p>글꼴 Galmuri, Song Myung, Noto Sans KR, Nanum Gothic Coding, Nanum Pen Script (SIL OFL) · 3D three.js, 효과음 ZzFX (MIT). 실제 지하철 노선·역과 관계없습니다.</p>
+    </footer>
+  </section>
+</main>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
