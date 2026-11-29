@@ -1,13 +1,12 @@
 // 인수인계 / Unclaimed — 입력 (키보드, 마우스 포인터 락, 방향키 시점)
 // 키 이름(code) → 행동 이름. 게임은 행동 이름만 본다.
-// 키 재설정: setBindings({ 행동: code }) — 바꾼 것만 넘긴다. KEYMAP은 같은 객체를 고쳐 쓰므로 input.KEYMAP을 들고 있어도 늘 최신.
+// 키 재설정: setBindings({ 행동: code }) — 바꾼 것만 넘긴다. KEYMAP은 같은 객체를 고쳐 쓰므로 import한 KEYMAP을 들고 있어도 늘 최신.
 const DEFAULT_KEYMAP = Object.freeze({
   forward: ['KeyW'], back: ['KeyS'], left: ['KeyA'], right: ['KeyD'],
   lookLeft: ['ArrowLeft'], lookRight: ['ArrowRight'], lookUp: ['ArrowUp'], lookDown: ['ArrowDown'],
   brisk: ['ShiftLeft', 'ShiftRight'], crouch: ['KeyC'], light: ['KeyF'], rules: ['KeyQ'],
   use: ['KeyE'], radio: ['KeyR'], pause: ['Escape'],
-  ch1: ['Digit1', 'Numpad1'], ch2: ['Digit2', 'Numpad2'], ch3: ['Digit3', 'Numpad3'],
-  ch4: ['Digit4', 'Numpad4'], ch5: ['Digit5', 'Numpad5'],
+  ch1: ['Digit1', 'Numpad1'], ch2: ['Digit2', 'Numpad2'], ch3: ['Digit3', 'Numpad3'], ch5: ['Digit5', 'Numpad5'], // CCTV 4번은 없음
 });
 export const KEYMAP = {};
 const ACTION = {};
@@ -57,7 +56,7 @@ export function keyLabel(code) {
   return { Space: 'Space', Escape: 'Esc', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓' }[code] || code;
 }
 
-export const LOOK = { mouse: 0.0022, keyYaw: 2.2, keyPitch: 1.6, pitchMax: 1.35 };
+const LOOK = { mouse: 0.0022, keyYaw: 2.2, keyPitch: 1.6 };
 // 한 사건의 마우스 이동 상한(px). 넘으면 버리지 않고 방향은 그대로 크기만 이만큼으로 자른다.
 // (크롬은 mousemove를 프레임마다 모아 보내서, fps가 낮을 때 빨리 돌리면 한 사건이 200px을 넘는다 — 버리면 시점이 끊김)
 // 포인터 락을 막 잡은 뒤·창에 돌아온 뒤 첫 사건만은 튀는 값일 수 있어 상한을 넘으면 버린다.
@@ -69,15 +68,14 @@ export function clampMove(x, y, max = SPIKE) {
   return [x * k, y * k];
 }
 
-// canvas: 포인터 락을 거는 요소
-export function createInput(canvas, opts = {}) {
+// canvas: 포인터 락을 거는 요소. 키는 window에서, 클릭은 캔버스의 부모(#screen)에서 받는다
+export function createInput(canvas) {
   const held = new Set();      // 눌려 있는 code
   const queue = [];            // { action, down, repeat, code }
   const lockFns = [];
   const errFns = [];
   const clickFns = [];
   let mdx = 0, mdy = 0, lastErr = -1e9;
-  const target = opts.target || window;
   const locked = () => !!canvas && document.pointerLockElement === canvas;
 
   // 입력칸·슬라이더·라디오에서 쓰는 키는 게임으로 보내지 않음. 키 바꾸기 중이면 전부 무시
@@ -101,7 +99,7 @@ export function createInput(canvas, opts = {}) {
     held.clear();
   };
 
-  target.addEventListener('keydown', e => {
+  window.addEventListener('keydown', e => {
     // Ctrl·Cmd·Alt 조합(새로 고침, 찾기, 탭 닫기 …)은 브라우저 몫: 게임도 안 받고 막지도 않음
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (typing(e)) return;
@@ -112,7 +110,7 @@ export function createInput(canvas, opts = {}) {
     held.add(e.code);
     queue.push({ action: a, down: true, repeat: e.repeat || wasHeld, code: e.code });
   }, { capture: true });
-  target.addEventListener('keyup', e => {
+  window.addEventListener('keyup', e => {
     if (isMeta(e.code)) { releaseAll(); return; } // macOS: Cmd를 누르는 동안 다른 키의 keyup이 안 옴
     if (held.has(e.code)) {
       held.delete(e.code);
@@ -145,7 +143,7 @@ export function createInput(canvas, opts = {}) {
   };
   document.addEventListener('pointerlockerror', () => lockError(null));
   // 오버레이가 캔버스를 덮으므로 #screen(캔버스의 부모)에서 받는다. UI 버튼·입력칸 클릭은 무시.
-  const clickHost = opts.clickTarget || (canvas && canvas.parentElement) || canvas;
+  const clickHost = (canvas && canvas.parentElement) || canvas;
   clickHost && clickHost.addEventListener('click', e => {
     const t = e.target;
     if (t && t.closest && t.closest('button, input, label, select, textarea, a, [data-act]')) return;
@@ -153,10 +151,9 @@ export function createInput(canvas, opts = {}) {
   });
 
   const api = {
-    sens: opts.sens || 1,
+    sens: 1,
     /** 마우스 상하 반전(설정 invertY). 방향키 시점은 그대로 */
-    invertY: !!opts.invertY,
-    KEYMAP,
+    invertY: false,
     // 행동이 지금 눌려 있는가
     down(action) { const cs = KEYMAP[action]; if (!cs) return false; for (const c of cs) if (held.has(c)) return true; return false; },
     // 쌓인 키 사건을 꺼냄 (한 프레임에 한 번)
@@ -185,7 +182,6 @@ export function createInput(canvas, opts = {}) {
     /** 포인터 락 실패(pointerlockerror, 너무 빨리 다시 잡기 등). fn(err|null) */
     onLockError(fn) { if (typeof fn === 'function') errFns.push(fn); },
     onCanvasClick(fn) { clickFns.push(fn); },
-    setBindings,
     // 테스트용: 키 사건을 직접 넣기
     inject(code, down = true) {
       const a = ACTION[code]; if (!a) return;

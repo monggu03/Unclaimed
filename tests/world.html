@@ -103,7 +103,7 @@ window.T = {
     list.forEach(([k, p], i) => place(k, x0 + i * 0.9, z, 180, p));
     return list.length;
   },
-  door(open) { open ? world.officeDoor.open() : world.officeDoor.close(); return world.officeDoor.isOpen(); },
+  door(open) { open ? world.officeDoor.open() : world.officeDoor.close(); for (let i = 0; i < 120; i++) world.update(1 / 60); return world.officeDoor.isOpen(); },
   shake(s = 1) { return world.chain.shake(s); },   // 계단참 체인 흔들기(1.5초에 걸쳐 멈춤)
   gate(open) { open ? world.emergencyGate.open() : world.emergencyGate.close(); return world.emergencyGate.isOpen(); },
   floor: (x, z) => world.floorAt(x, z),
@@ -134,6 +134,26 @@ window.T = {
       if (!h) { miss.push(n); continue; }
       if (!h.userData.interact || h.material.visible !== false || !h.visible || h.castShadow) miss.push(n + ' 설정');
       if (n === 'hit:lightSwitch') { const sz = new THREE.Box3().setFromObject(h).getSize(new THREE.Vector3()); if (Math.min(sz.y, sz.z) < 0.35) miss.push('스위치 판정 ' + sz.y.toFixed(2) + '×' + sz.z.toFixed(2)); }
+    }
+    // 라운드 3: 열린 역무실 문짝은 충돌에서 빠지고(닫힌 문은 막음), 열리면 문간 판정 상자가 켜짐, 문틀 모서리에서 미끄러짐
+    { const D = world.officeDoor, gap = scene.getObjectByName('hit:officeDoorGap');
+      T.door(true);
+      if (!world.isFree(7.6, 5.82)) miss.push('열린 문짝이 아직 충돌');
+      if (!gap || !gap.visible || !gap.userData.interact || gap.userData.interact.id !== 'officeDoor') miss.push('문간 판정 상자');
+      for (const [x, z, dx, want] of [[6.0, 5.7, 0.027, 7.5], [6.0, 4.9, 0.027, 7.5], [8.5, 4.95, -0.027, 6.3], [8.5, 5.65, -0.027, 6.3]]) {
+        const p = { x, y: 0, z }; for (let i = 0; i < 100; i++) world.moveCircle(p, dx, 0, 0.28);
+        if (dx > 0 ? p.x < want : p.x > want) miss.push(`문틀 모서리에 걸림 (${x},${z})→${p.x.toFixed(2)}`);
+      }
+      T.door(false);
+      if (world.isFree(7.0, 5.3) || (gap && gap.visible)) miss.push('닫힌 문이 안 막음');
+      const p = { x: 6.2, y: 0, z: 5.3 }; for (let i = 0; i < 100; i++) world.moveCircle(p, 0.027, 0, 0.28);
+      if (p.x > 6.7) miss.push('닫힌 문 통과 ' + p.x.toFixed(2));
+    }
+    // 라운드 3: 취객 눈 반사광(눈동자 점 + 반사광 점), 눈 없는 취객, 달걀귀신 입 막음
+    { const d = makeFigure('drunk'), n = makeFigure('drunk', { eyes: false });
+      if (!d.getObjectByName('eyeGlint') || !d.getObjectByName('eyePupil')) miss.push('취객 반사광');
+      if (n.userData.hasEyes !== false || n.getObjectByName('eyeGlint') || (n.userData.eyes && n.userData.eyes.length)) miss.push('눈 없는 취객');
+      if (makeFigure('faceless').userData.rig && !makeFigure('faceless').getObjectByName('mouthPlug')) miss.push('달걀귀신 입 막음');
     }
     return miss.length ? 'MISSING ' + miss.join(', ') : 'API OK';
   },

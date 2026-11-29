@@ -7,6 +7,8 @@
 //  환경음 amb → ambTrim → ambDuck → ambHush ┤                                       ↑ 게임오버 '빨려 듦' 소리는 여기로 직접(필터·페이드를 안 탐)
 //  리버브·에코 ─────────────────┘  (위치가 있는 소리는 HRTF Panner를 거쳐 버스로, 리버브 송신은 패너 앞에서)
 //  ambDuck = 손님이 말하는 동안 0.25로 가라앉음(세상이 숨을 죽임), ambHush = hush(on)로 환경음 바닥만 0.12까지 낮춤(floor=0이면 끔).
+//  hush·손님 duck·silence(duck)는 서로 다른 게인이라 겹치면 곱해진다(예: 소등 hush 0.12 × 손님 0.25). 셋 다 _dip 하나로 움직인다.
+//  소리 정의(s_<이름>)는 PLAY_NAMES·EXTRA_NAMES가 이름 표이고, pos 없이 불릴 때의 기본 자리는 CH1 표에만 있다.
 //  trainFar는 따로 먼 승강장 리버브(어두운 3.6초)를 갖고, 그 귀환은 fx.gate로(게임오버 때 함께 끊김).
 //  setBoost(true) = '작은 소리 키우기': 컴프레서 문턱·비율을 올리고 메이크업을 다시 맞춤(+ ambTrim으로 환경음 바닥은 덜 키움).
 import { ANCHORS, OFFICE } from './const.js';
@@ -24,9 +26,10 @@ const GUEST_DUCK = 0.25;   // 손님이 말하는 동안 환경음 배율
 const AMB = { fan: 0.0165, hum: 0.0042, tunnel: 0.0375, esc: 0.18 }; // 환경음 층 크기 (대사·발소리 아래 바닥)
 // 소리별 크기 배율 (환경음 < 남 발소리·decide·현장 대사 < 노크·무전·차임 < beep < stinger 가 되게, OfflineAudioContext로 잰 값에 맞춤)
 // (r2) warn 0.42→0.21: 경고 저음이 노크만큼 컸음. chain 1.6→4.5: 체인이 발소리보다 8~10dB 작았음
-const LV = { knock: 2.3, beep: 1.03, chime: 0.37, switch: 8, flash: 23, door: 1.3, lock: 2.6, gate: 1.7, static: 0.4, footstep: 7, stepOther: 12, paper: 2.5,
+// (r3) train 0.17→0.097: 열차(-25 LUFS)가 노크(-26.7)보다 커서 엔딩의 정점('…지우야.')을 가져갔음 → 노크보다 약 2.5dB 작게(0.11로는 1.6dB뿐). unlock: 문 잠금 풀림 철컥
+const LV = { knock: 2.3, beep: 1.03, chime: 0.37, switch: 8, flash: 23, door: 1.3, lock: 2.6, unlock: 2.2, gate: 1.7, static: 0.4, footstep: 7, stepOther: 12, paper: 2.5,
   flicker: 0.85, radio: 0.9, phoneRing: 0.4, phoneHang: 5.5, stinger: 3.3, gameover: 1.1, decide: 80, breath: 1.05, warn: 0.21, clunk: 1,
-  chain: 4.5, handset: 2.4, handle: 2.2, press: 0.3, train: 0.17, nearDoor: 1.0 };
+  chain: 4.5, handset: 2.4, handle: 2.2, press: 0.3, train: 0.097, nearDoor: 1.0 };
 const REF = { stepOther: 3, decide: 3 }; // HRTF 거리 감쇠 기준(m). 기본 1.5보다 멀리까지 잘 들리게
 const HUM_HZ = 120, HUM_LOW = 113.3; // 위반 1부터 형광등이 반음 가까이 내려감
 const HUSH_FLOOR = 0.12;   // hush(true) 때 환경음 바닥이 내려가는 곳 (완전 무음이면 어색하다는 지적)
@@ -59,10 +62,13 @@ export function trainHits() { // [{ t, v(m/s), a(크기), g(묶음: 앞 차 뒤 
   return out.sort((a, b) => a.t - b.t);
 }
 
+// 소리 이름 표: 이름 → Engine의 s_<이름>(t, o) → 길이(초). play·has는 이 표만 본다.
+// 새 소리 = s_<이름> 메서드 하나 + 아래 목록에 이름 하나 (tests/audio.html이 메서드와 목록이 맞는지 검사)
 export const PLAY_NAMES = ['knock', 'beep', 'chime', 'switch', 'door', 'gate', 'radioIn', 'radioOut', 'static', 'footstep',
   'stepOther', 'paper', 'flicker', 'phoneRing', 'phoneHang', 'stinger', 'gameover', 'decide', 'breath', 'chain', 'handset', 'handle', 'trainFar'];
 // warn: 1.5초 경고 저음(그림자가 부풀 때), clunk: 먼 에스컬레이터 덜컥 한 번, flashlight: 손전등 딸깍(= pos 없는 switch)
 export const EXTRA_NAMES = ['warn', 'clunk', 'flashlight'];
+const NAMES = new Set([...PLAY_NAMES, ...EXTRA_NAMES]);
 
 // 직접 쓴 4음 차임: 솔-레-시-도(G4 D5 B4 C5). 공공시설 '딩-동' 느낌, 실제 지하철 음악과 무관.
 // 위반 1+: 둘째 음 레→도#(솔과 3온음이 되어 어긋나게 들림). 위반 2+: 마지막 '도'가 빠져 끝나지 않음.
@@ -73,9 +79,17 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const xyz = (p) => p == null ? null : Array.isArray(p) ? { x: +p[0] || 0, y: +p[1] || 0, z: +p[2] || 0 }
   : typeof p === 'object' ? { x: +p.x || 0, y: +p.y || 0, z: +p.z || 0 } : null;
 const at3 = (a, dy = 0) => ({ x: a[0], y: a[1] + dy, z: a[2] });
-// 역무실 문(안팎 0.9m 안)에 붙은 자리인가: 그 자리 현장 대사는 '문 바로 뒤' 처리
-const DOOR_C = { x: OFFICE.door.x, z: (OFFICE.door.z0 + OFFICE.door.z1) / 2 };
-const atOfficeDoor = (p) => !!p && Math.hypot(p.x - DOOR_C.x, p.z - DOOR_C.z) < 0.9;
+// ── 1장(솔고개역) 자리 표 ── 소리 정의가 pos 없이 불릴 때 쓰는 기본 자리는 전부 여기(s_* 안에서 ANCHORS를 직접 보지 않음).
+// 2장은 같은 이름의 표를 new Engine(ctx, { places })로 넘기면 같은 소리를 다른 역에서 쓴다.
+const CH1 = {
+  knock: at3(ANCHORS.officeDoorOut, 1.25),   // 노크: 역무실 문 바깥
+  door: at3(ANCHORS.officeDoorIn, 1.0),      // 문 여닫이·잠금·잠금 풀림·문손잡이: 문 안쪽 손잡이 높이
+  switch: at3(ANCHORS.officeSwitch),         // 벽 조명 스위치
+  gate: at3(ANCHORS.emergencyGate, 0.8),     // 비상게이트
+  chain: at3(ANCHORS.stairsTop, 0.85),       // 계단 입구 체인
+  train: { from: { x: 56, y: -5.4, z: 34 }, to: { x: 21, y: -5.4, z: 34 } }, // trainFar: 동쪽 터널 → 아래층 승강장 정차 위치
+  doorway: { x: OFFICE.door.x, z: (OFFICE.door.z0 + OFFICE.door.z1) / 2, r: 0.9 }, // 이 안의 현장 대사 = '문 바로 뒤'(_nearDoor)
+};
 const perc = (v, a, d) => [[0, 0], [a, v], [a + d, 1e-4, 'e']];
 const scl = (env, k) => env.map(([t, v, m]) => [t, v * k, m]);
 
@@ -181,11 +195,11 @@ export const SPEAKERS = {
   guest:    { speed: 1.12, fs: 1.04, vol: 0, even: true, silent: true },
 };
 const U = 0.072; // 기본 음절 길이(초)
-const ONSET = [['lax', 'k'], ['tense', 'k'], ['nasal', 'n'], ['lax', 't'], ['tense', 't'], ['liquid', 'l'], ['nasal', 'm'], ['lax', 'p'], ['tense', 'p'],
-  ['fric', 's'], ['tfric', 's'], ['none', ''], ['aff', 'c'], ['taff', 'c'], ['asp', 'c'], ['asp', 'k'], ['asp', 't'], ['asp', 'p'], ['h', 'h']]; // ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ
+// 첫소리 종류(ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ): 무성이면 '지직'이 더 빨리 열림
+const ONSET = ['lax', 'tense', 'nasal', 'lax', 'tense', 'liquid', 'nasal', 'lax', 'tense', 'fric', 'tfric', 'none', 'aff', 'taff', 'asp', 'asp', 'asp', 'asp', 'h'];
 const VOW_F2 = { a: 1250, e: 1850, eo: 950, o: 780, u: 860, eu: 1400, i: 2250 }; // 모음 둘째 포먼트(Hz): 잡음 대역의 중심으로만 씀
-const JUNG = [['a'], ['e'], ['i', 'a'], ['i', 'e'], ['eo'], ['e'], ['i', 'eo'], ['i', 'e'], ['o'], ['o', 'a'], ['o', 'e'], ['o', 'e'], ['i', 'o'],
-  ['u'], ['u', 'eo'], ['u', 'e'], ['u', 'i'], ['i', 'u'], ['eu'], ['eu', 'i'], ['i']]; // ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ
+// 가운뎃소리(ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ)가 끝나는 모음: 이중모음은 끝 모음만 씀
+const JUNG = ['a', 'e', 'a', 'e', 'eo', 'e', 'eo', 'e', 'o', 'a', 'e', 'e', 'o', 'u', 'eo', 'e', 'i', 'u', 'eu', 'i', 'i'];
 const HAS_CODA = (i) => i % 28 !== 0;
 const UNVOICED = new Set(['lax', 'tense', 'asp', 'fric', 'tfric', 'h', 'aff', 'taff']);
 
@@ -205,7 +219,7 @@ export function planVoice(speaker, text) {
     else if (ch === '.' || ch === '!' || ch === '?' || ch === '。') toks.push({ k: 'stop', len: 2.2 });
     else if (ch === ',' || ch === '、') toks.push({ k: 'pause', len: 1.5 });
     else if (/\s/.test(ch)) toks.push({ k: 'space', len: 0.55 });
-    else if (/[0-9A-Za-z]/.test(ch)) toks.push({ k: 'syl', on: ONSET[11], v: ['eo'], coda: false });
+    else if (/[0-9A-Za-z]/.test(ch)) toks.push({ k: 'syl', on: ONSET[11], v: 'eo', coda: false });
   }
   // 문장 끝 음절(마침표·물음표 앞, 그리고 맨 끝)은 조금 길고 약하게
   for (let i = 0; i < toks.length; i++) if (toks[i].k === 'stop') {
@@ -228,10 +242,10 @@ export function planVoice(speaker, text) {
   for (const k of toks) {
     if (k.k !== 'syl') { p = 0; continue; }
     k.a = (p === 0 ? 1 : 0.88) * (k.fin ? 0.85 : 1) * (1 - (sp.tired || 0) * k.t / Math.max(0.05, total)) * (0.88 + R() * 0.24);
-    k.f2 = VOW_F2[k.v[k.v.length - 1]] * sp.fs * (0.92 + R() * 0.16);
+    k.f2 = VOW_F2[k.v] * sp.fs * (0.92 + R() * 0.16);
     p++;
   }
-  return { sp, toks, total, syl: sy.length, chars: [...String(text ?? '')].length };
+  return { sp, toks, total, syl: sy.length };
 }
 // 대사 길이(초) = 자막을 읽을 시간(한 글자 약 0.1초). radio면 앞뒤 '칙' 포함. Promise도 이만큼 뒤에 resolve.
 export function readTime(text) {
@@ -256,6 +270,7 @@ export class Engine {
     this.rt = !(typeof OfflineAudioContext !== 'undefined' && ctx instanceof OfflineAudioContext);
     this.viol = 0; this.layers = null; this.active = new Set(); this._col = null; this._gs = null;
     this.L = { x: 0, y: 1.6, z: 0, fx: 0, fz: -1 };
+    this.at = { ...CH1, ...(o.places || {}) }; // 기본 자리 표 (위 CH1)
     this.white = makeNoise(c, 3, 'white'); this.pink = makeNoise(c, 5, 'pink'); this.brown = makeNoise(c, 6, 'brown');
     this.staticBuf = makeStatic(c, 2); this.irBuf = makeIR(c, 2.3);
     this.humWave = c.createPeriodicWave(new Float32Array(8), new Float32Array([0, 1, 0.42, 0.2, 0.12, 0.07, 0.05, 0.03]));
@@ -290,13 +305,22 @@ export class Engine {
     if (!this.rt || st === 'running' || st === 'closed' || !this.ctx.resume) return Promise.resolve(false);
     return this.ctx.resume().then(() => true, () => false);
   }
+  // 게인 하나를 지금 값에서 level로 미끄러뜨림(시상수 tau) — hush·손님 대사 duck·silence가 같이 쓰는 하나뿐인 경로.
+  // (linearRamp는 앞 이벤트 시각부터 기울어져 앞 이벤트가 오래전이면 뚝 떨어짐 → 지금 값에서 출발하는 setTargetAtTime)
+  // back(되돌림, 없으면 그대로 둠): { at, tau } = at초부터 1로 지수 복귀 / { at, end } = at초까지 level을 지키다 end초에 1로 직선 복귀
+  _dip(node, t, level, tau, back) {
+    const p = node.gain; hold(p, t); p.setTargetAtTime(level, t, tau);
+    if (!back) return;
+    if (back.end != null) { p.setValueAtTime(level, back.at); p.linearRampToValueAtTime(1, back.end); }
+    else p.setTargetAtTime(1, back.at, back.tau);
+  }
   // 환경음 바닥(팬·웅웅·터널 바람·에스컬레이터)만 서서히 floor(기본 0.12 ≈ −18dB)까지 낮춤 / 되돌림. 효과음·대사는 그대로.
-  // 완전 무음(0)은 floor=0으로만: 끊긴 게 아니라 '숨죽인' 느낌이 나게 바닥을 조금 남긴다
-  hush(on, fade = 0.6, floor = HUSH_FLOOR) {
+  // 완전 무음(0)은 floor=0으로만: 끊긴 게 아니라 '숨죽인' 느낌이 나게 바닥을 조금 남긴다. fade·floor가 null이면 기본값
+  hush(on, fade, floor) {
     this.hushed = !!on;
-    if (on) this.hushFloor = clamp(Number.isFinite(+floor) ? +floor : HUSH_FLOOR, 0, 1);
-    const t = this.now(), p = this.ambHush.gain, f = Math.max(0.01, +fade || 0);
-    hold(p, t); p.setTargetAtTime(on ? this.hushFloor : 1, t, f / 4); // fade초 뒤 약 98%
+    const fl = +(floor ?? HUSH_FLOOR);
+    if (on) this.hushFloor = clamp(Number.isFinite(fl) ? fl : HUSH_FLOOR, 0, 1);
+    this._dip(this.ambHush, this.now(), on ? this.hushFloor : 1, Math.max(0.01, +(fade ?? 0.6) || 0) / 4); // fade초 뒤 약 98%
   }
   setBoost(on, instant) { // '작은 소리 키우기': 문턱 -20→-32dB, 비율 2.5→4. 메이크업은 큰 소리(위반 신호)가 그대로이게 맞춤
     this.boost = !!on;
@@ -345,6 +369,7 @@ export class Engine {
     return g;
   }
   _dist(p) { return p ? Math.hypot(p.x - this.L.x, p.y - this.L.y, p.z - this.L.z) : 0; }
+  _atDoorway(p) { const w = this.at.doorway; return !!p && !!w && Math.hypot(p.x - w.x, p.z - w.z) < w.r; } // 문(안팎 0.9m 안)에 붙은 자리인가
   _noise(dest, t, dur, o = {}) {
     const c = this.ctx, s = c.createBufferSource(); s.buffer = this[o.buf || 'white']; s.loop = true;
     s.playbackRate.value = o.rate ?? rnd(0.9, 1.1);
@@ -420,7 +445,7 @@ export class Engine {
 
   // ── play ──
   play(name, o = {}) {
-    const f = this['s_' + name]; if (typeof f !== 'function') return null;
+    const f = NAMES.has(name) ? this['s_' + name] : null; if (typeof f !== 'function') return null;
     o = o || {};
     const t = this.now() + (o.delay || 0);
     this._col = []; this._gs = [];
@@ -446,7 +471,7 @@ export class Engine {
   stopAll(fade = 0.05) { for (const h of [...this.active]) this._stopH(h, fade); }
 
   s_knock(t, o) { // 나무 문을 손등으로 세 번: 관절 '똑' + 문판 울림 + 낮은 쿵
-    const d = this._dest(o, at3(ANCHORS.officeDoorOut, 1.25), 0.3, LV.knock);
+    const d = this._dest(o, this.at.knock, 0.3, LV.knock);
     const n = o.count || 3, times = [0, 0.26 + rnd(-0.01, 0.01), 0.5 + rnd(-0.015, 0.015)], vs = [1, 0.88, 0.95];
     let tl = 0;
     for (let i = 0; i < n; i++) {
@@ -482,7 +507,7 @@ export class Engine {
   }
   s_switch(t, o) { // 조명 스위치 딸깍. pos를 아예 안 주면 = 손에 든 손전등 스위치(game이 { volume } 만 줌)
     if (o.pos === undefined) return this.s_flashlight(t, o);
-    const d = this._dest(o, at3(ANCHORS.officeSwitch), 0.12, LV.switch);
+    const d = this._dest(o, this.at.switch, 0.12, LV.switch);
     this._noise(d, t, 0.006, { f: [{ type: 'highpass', f: 2500 }], env: perc(0.45, 0.0005, 0.005) });
     this._noise(d, t, 0.03, { f: [{ type: 'bandpass', f: 850, q: 2.5 }], env: perc(0.4, 0.001, 0.025) });
     this._osc(d, t, 0.04, { f: 190, f2: 120, env: perc(0.15, 0.001, 0.035) });
@@ -497,15 +522,33 @@ export class Engine {
     this._noise(d, t + 0.022, 0.004, { f: [{ type: 'highpass', f: 4000 }], env: perc(0.16, 0.0004, 0.003) });
     return 0.2;
   }
-  s_door(t, o) { // 역무실 문. 기본은 열림(걸쇠+삐걱), {close:true} 닫힘(바람+쿵+걸쇠), {lock:true} 잠금 철컥
-    const lock = o.lock || o.action === 'lock', d = this._dest(o, at3(ANCHORS.officeDoorIn, 1.0), 0.25, lock ? LV.lock : LV.door);
+  // 역무실 문. 기본은 열림(걸쇠+삐걱), {close} 닫힘(바람+쿵+걸쇠), {lock} 잠긴 문에서 걸리는 '딸-깍'(가볍고 높은 딸깍 둘, 잠긴 문을 열려 할 때),
+  // {unlock} 잠금 풀림: 데드볼트가 빠지는 금속 '철컥' 한 번(lock의 마른 딸-깍 둘과 헷갈리지 않게 한 번에 크게, 짧은 쇳소리 울림이 남음)
+  s_door(t, o) {
+    const unlock = !!o.unlock, lock = !unlock && !!o.lock, d = this._dest(o, this.at.door, 0.25, unlock ? LV.unlock : lock ? LV.lock : LV.door);
+    if (unlock) {
+      // 바깥에서 실린더가 돎: 아주 작은 핀 틱 둘 + 마찰 (무엇이 시작됐다는 정도로만)
+      this._noise(d, t, 0.006, { f: [{ type: 'bandpass', f: 4200, q: 4 }], env: perc(0.05, 0.0004, 0.005) });
+      this._noise(d, t + 0.045, 0.006, { f: [{ type: 'bandpass', f: 3800, q: 4 }], env: perc(0.06, 0.0004, 0.005) });
+      this._noise(d, t, 0.11, { f: [{ type: 'bandpass', f: 2400, q: 1.2 }], env: [[0, 0], [0.04, 0.025], [0.11, 0]] });
+      // '철': 볼트가 빠지며 쇠끼리 짧게 긁힘
+      const tb = t + 0.11, tk = tb + 0.04;
+      this._noise(d, tb, 0.045, { f: [{ type: 'bandpass', f: 2000, f2: 1300, q: 3 }], env: [[0, 0], [0.01, 0.16], [0.045, 0.02]] });
+      // '컥': 볼트가 끝까지 빠져 멈춤쇠에 부딪힘 — 날카로운 첫머리 + 쇠 몸통 + 짧은 비조화 쇳소리 울림 + 문짝으로 퍼지는 낮은 몸통
+      this._noise(d, tk, 0.004, { f: [{ type: 'highpass', f: 3000 }], env: perc(0.5, 0.0003, 0.0035) });
+      this._noise(d, tk, 0.04, { f: [{ type: 'bandpass', f: 1250, q: 6 }], env: perc(0.6, 0.0006, 0.038) });
+      for (const [f, g, dk] of [[2140, 0.05, 0.12], [3390, 0.03, 0.08], [5210, 0.015, 0.05]]) this._osc(d, tk, dk + 0.01, { f, env: perc(g, 0.0005, dk) });
+      this._osc(d, tk, 0.09, { f: 165, f2: 100, env: perc(0.28, 0.001, 0.085) });
+      this._noise(d, tk + 0.002, 0.08, { buf: 'brown', f: [{ type: 'lowpass', f: 450 }], env: [[0, 0], [0.006, 0.2], [0.08, 1e-4, 'e']] }); // 문짝이 틀 안에서 풀림
+      return tk - t + 0.4;
+    }
     if (lock) {
       this._noise(d, t, 0.02, { f: [{ type: 'bandpass', f: 2600, q: 6 }], env: perc(0.5, 0.0008, 0.018) });
       this._noise(d, t + 0.07, 0.03, { f: [{ type: 'bandpass', f: 1700, q: 5 }], env: perc(0.55, 0.0008, 0.03) });
       this._osc(d, t + 0.07, 0.06, { f: 240, f2: 150, env: perc(0.2, 0.001, 0.05) });
       return 0.4;
     }
-    if (o.close || o.action === 'close') {
+    if (o.close) {
       this._noise(d, t, 0.35, { buf: 'brown', f: [{ type: 'lowpass', f: 450 }], env: [[0, 0], [0.25, 0.22], [0.35, 0]] });
       this._osc(d, t + 0.33, 0.2, { f: 82, f2: 48, env: perc(0.55, 0.002, 0.18) });
       this._noise(d, t + 0.33, 0.12, { f: [{ type: 'lowpass', f: 700 }], env: perc(0.4, 0.001, 0.1) });
@@ -518,7 +561,7 @@ export class Engine {
     return 0.9;
   }
   s_gate(t, o) { // 비상게이트: 솔레노이드 철컥 → 모터 윙 → 멈춤 딱
-    const d = this._dest(o, at3(ANCHORS.emergencyGate, 0.8), 0.3, LV.gate), close = o.close || o.action === 'close';
+    const d = this._dest(o, this.at.gate, 0.3, LV.gate), close = !!o.close;
     this._noise(d, t, 0.025, { f: [{ type: 'bandpass', f: 2100, q: 4 }], env: perc(0.45, 0.0008, 0.022) });
     this._osc(d, t, 0.08, { f: 140, f2: 90, env: perc(0.3, 0.001, 0.07) });
     const mt = t + 0.08, md = 0.85;
@@ -636,7 +679,7 @@ export class Engine {
     return 2.6;
   }
   s_chain(t, o) { // 계단 입구 체인이 흔들려 덜컥: 쇠고리끼리 짤랑 + 기둥에 부딪는 덜컥, 2~3번 (pos, 기본 = 계단 입구)
-    const d = this._dest(o, at3(ANCHORS.stairsTop, 0.85), 0.3, LV.chain), n = o.count ?? (Math.random() < 0.5 ? 2 : 3);
+    const d = this._dest(o, this.at.chain, 0.3, LV.chain), n = o.count ?? (Math.random() < 0.5 ? 2 : 3);
     let tt = t;
     for (let i = 0; i < n; i++) {
       const v = i === 0 ? 1 : rnd(0.5, 0.8);
@@ -666,7 +709,7 @@ export class Engine {
     return 0.35;
   }
   s_handle(t, o) { // 잠긴 문손잡이를 두 번 돌림: 레버 '착' → 걸쇠가 받침쇠에 걸려 덜컥 + 문짝 흔들림 → 레버 복귀 '틱' (pos)
-    const d = this._dest(o, at3(ANCHORS.officeDoorIn, 1.0), 0.25, LV.handle), n = o.count ?? 2;
+    const d = this._dest(o, this.at.door, 0.25, LV.handle), n = o.count ?? 2;
     let tt = t;
     for (let i = 0; i < n; i++) {
       const v = (i === 0 ? 0.85 : 1) * rnd(0.95, 1.05);
@@ -698,7 +741,7 @@ export class Engine {
     const c = this.ctx, T = TRAIN, k = (o.volume ?? 1) * LV.train, tS = t + T.stop, END = T.stop + 0.7;
     if (!this.farIR) this.farIR = makeFarIR(c, 3.6);
     const m = gn(c, k); m.connect(this.sfx); this._gs.push(m);
-    const fixed = o.pos != null, p1 = fixed ? xyz(o.pos) : { x: 21, y: -5.4, z: 34 }, p0 = fixed ? p1 : { x: 56, y: -5.4, z: 34 };
+    const fixed = o.pos != null, p1 = fixed ? xyz(o.pos) : this.at.train.to, p0 = fixed ? p1 : this.at.train.from;
     const pn = this._panner(p1, 1); pn.rolloffFactor = 0; pn.connect(m);
     if (!fixed && pn.positionX) { pn.positionX.setValueAtTime(p0.x, t); pn.positionX.linearRampToValueAtTime(p1.x, tS); }
     // 먼 승강장 리버브 → fx.gate (게임오버 때 꼬리가 되살아나지 않게)
@@ -852,8 +895,8 @@ export class Engine {
   }
   silence(s, delay = 0) { // 마스터를 s초 동안 거의 0으로(환경음 포함) 내렸다가 복귀.
     // 복귀는 s초 '직전'에 끝냄 → s초 뒤에 바로 부른 소리(예: 게임오버 beep)의 첫머리가 잘리지 않게
-    const t = this.now() + delay, g = this.duck.gain, d = Math.max(0.1, +s || 0);
-    hold(g, t); g.setTargetAtTime(0.002, t, 0.012); g.setValueAtTime(0.002, t + d - 0.04); g.linearRampToValueAtTime(1, t + d - 0.01); // 약 40ms에 걸쳐 내려감
+    const t = this.now() + delay, d = Math.max(0.1, +s || 0);
+    this._dip(this.duck, t, 0.002, 0.012, { at: t + d - 0.04, end: t + d - 0.01 }); // 약 40ms에 걸쳐 내려감
   }
   setVolume(v) { const p = this.vol.gain; hold(p, this.now()); p.setTargetAtTime(clamp(+v || 0, 0, 1), this.now(), 0.03); }
   setListener(pos, fwd) {
@@ -891,8 +934,9 @@ export class Engine {
       const lp = biq(c, 'lowpass', 700, 0.7), lp2 = biq(c, 'lowpass', 700, 0.7); lp.connect(lp2); lp2.connect(into);
       this._hiss(into, vt, T + 0.05, 0.03);
       this._chatter(lp, plan, vt, T, { buf: 'pink', fk: 0.55, q: 1.6, k: CHAT.phone });
-    } else if (sp.silent) { // 손님: 세상이 숨을 죽임
-      this._duckAmb(t0, end); onStop = (t) => this._unduckAmb(t);
+    } else if (sp.silent) { // 손님: 세상이 숨을 죽임 — 환경음을 0.3초에 걸쳐 0.25로, 대사가 끝나면 0.8초에 걸쳐 되돌림 (멈추면 바로)
+      this._dip(this.ambDuck, t0, GUEST_DUCK, 0.1, { at: Math.max(t0 + 0.3, end), tau: 0.25 });
+      onStop = (t) => this._dip(this.ambDuck, t, 1, 0.15);
       this._pressure(t0, end, vol);
     } else this._field(sp, o, vt, T, vol);
     const h = this._handle('voice', t0, end); h.onStop = onStop;
@@ -909,14 +953,14 @@ export class Engine {
     for (const s of syl) {
       const ts = t0 + 0.04 + s.t * sc, d = Math.max(0.05, s.d * sc);
       if (ts + d * 0.5 > t0 + T) break;
-      const a = s.a * k, at = UNVOICED.has(s.on[0]) ? 0.004 : 0.012;
+      const a = s.a * k, at = UNVOICED.has(s.on) ? 0.004 : 0.012;
       tf.set(ts, s.f2 * fk);
       tg.to(ts + at, a); tg.to(ts + d * 0.55, a * 0.8); tg.to(ts + d * 0.76, 0);
     }
   }
   _field(sp, o, vt, T, vol) { // 현장(사람 앞에서 하는 말): 숨 + 몸짓 소리. 위치에 붙고, 거리 감쇠는 3m부터
     const pos = o.pos == null ? null : xyz(o.pos), dist = this._dist(pos), far = !!pos && dist > FIELD.far, v = sp.vol;
-    if (pos && !far && (o.door ?? atOfficeDoor(pos))) { this._nearDoor(sp, pos, vt, T, vol); return; }
+    if (pos && !far && (o.door ?? this._atDoorway(pos))) { this._nearDoor(sp, pos, vt, T, vol); return; }
     const out = this._dest({ pos, volume: vol }, null, far ? 0 : 0.2, VOICE_NORM, this.vbus, { ref: FIELD.ref });
     if (far) { // 계단 아래처럼 멀리: 부르는 숨(길게) + 긴 리버브 꼬리(거리로 줄이지 않음) + 굽 끌리는 소리 한 번. 마른 소리는 HRTF로 방향
       const rs = gn(this.ctx, FIELD.farSend); out.connect(rs); rs.connect(this.revIn);
@@ -979,13 +1023,6 @@ export class Engine {
     this._osc(g, t0, D, { f: 30.6, env: env(0.016) });
     this._noise(g, t0, D, { buf: 'brown', f: [{ type: 'lowpass', f: 42 }, { type: 'highpass', f: 18 }], env: env(0.05) });
   }
-  // 환경음을 0.3초에 걸쳐 0.25로 내리고, 대사가 끝나면 0.8초에 걸쳐 되돌림.
-  // (linearRamp는 앞 이벤트 시각부터 기울어져서 앞 이벤트가 오래전이면 뚝 떨어짐 → 지금 값에서 출발하는 setTargetAtTime)
-  _duckAmb(t, t1) {
-    const p = this.ambDuck.gain, e = Math.max(t + 0.3, t1);
-    hold(p, t); p.setTargetAtTime(GUEST_DUCK, t, 0.1); p.setTargetAtTime(1, e, 0.25);
-  }
-  _unduckAmb(t) { const p = this.ambDuck.gain; hold(p, t); p.setTargetAtTime(1, t, 0.15); }
 }
 
 // ── 게임이 쓰는 싱글턴 ─────────────────────────────────────────────────────────
@@ -1016,9 +1053,11 @@ export const audio = {
     if (E) E.setListener(p, S.L[1]);
   },
   ambience(on) { S.amb = !!on; if (E) E.ambience(!!on); },
+  // play(name)에 그 이름의 소리가 있는가 (init 전에도 이름 표로 답함). 변형은 옵션이라 이름이 아님: door {unlock} 등
+  has(name) { return typeof name === 'string' && NAMES.has(name) && typeof Engine.prototype['s_' + name] === 'function'; },
   play(name, opts = {}) { // 반환: { stop(fade) } 또는 null(init 전·모르는 이름)
     if (!E) return null;
-    if (typeof E['s_' + name] !== 'function') { if (!S.warned.has(name)) { S.warned.add(name); console.warn('[audio] 모르는 소리:', name); } return null; }
+    if (!audio.has(name)) { if (!S.warned.has(name)) { S.warned.add(name); console.warn('[audio] 모르는 소리:', name); } return null; }
     if (name === 'gameover') S.amb = false; // 게임오버는 환경음을 끔 → 다시 하기 때 ambience(true)
     try { return E.play(name, opts || {}); } catch (e) { console.warn('[audio] play 실패', name, e); return null; }
   },
@@ -1035,7 +1074,8 @@ export const audio = {
   setVolume(v) { S.volume = clamp(+v || 0, 0, 1); if (E) E.setVolume(S.volume); },
   stopAll() { if (E) E.stopAll(); },
   // 환경음 바닥만 서서히 floor(기본 0.12)까지 낮춤(on=true) / 되돌림. 효과음·대사는 그대로. init 전이면 기억했다가 적용
-  hush(on, fade = 0.6, floor = HUSH_FLOOR) { S.hush = !!on; if (on) S.hushFloor = floor; if (E) E.hush(S.hush, fade, floor); },
+  // fade·floor는 생략·undefined·null이면 기본값(0.6초, 0.12) → 부르는 쪽은 hush(on, fade, floor) 한 줄로 넘기면 됨
+  hush(on, fade, floor) { S.hush = !!on; if (on) S.hushFloor = floor ?? HUSH_FLOOR; if (E) E.hush(S.hush, fade, floor); },
   // 작은 소리 키우기(설정 boost): 컴프레서를 더 세게. init 전이면 기억했다가 적용
   setBoost(on) { S.boost = !!on; if (E) E.setBoost(S.boost); },
   // 멈춤·탭 숨김. init 전에는 조용히 무시. Promise<boolean> (실제로 바뀌었으면 true)

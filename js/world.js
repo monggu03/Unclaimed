@@ -8,9 +8,11 @@ import { tex, texDef, OFFICE_ATLAS } from './textures.js';
 
 const CH = CEILING;
 export const ZONE_NAMES = ['office', 'concourse', 'gates', 'paid', 'stairs', 'platform'];
-const SPLIT_X = [18.5], SPLIT_Z = [6.5, 9.5];
+// 경계는 const.js AREAS·GATES에서 읽음(2장 역 확장 대비). 형광등 그룹으로 면을 나누는 선: 대합실은 가운데에서 서/동, 개찰구 줄 앞뒤 1.5m가 'gates'
+const SPLIT_X = [(AREAS.concourse.x0 + AREAS.concourse.x1) / 2], SPLIT_Z = [GATES.z - 1.5, GATES.z + 1.5];
 const WALK_ZMAX = CHAIN_Z - 0.1;          // 계단참: 체인 10cm 앞까지
-const STAIR = { x0: 14, x1: 18 };
+const STAIR = { x0: AREAS.stairs.x0, x1: AREAS.stairs.x1 };
+const WALK_FLAT = [AREAS.office, AREAS.concourse, AREAS.paid, AREAS.toilet];   // 평평하게 걷는 곳(계단·계단참은 floorAt에서 따로)
 const FLUORO = new THREE.Color(PALETTE.fluoro), EMER = new THREE.Color(PALETTE.emergency);
 // 대합실 비상등: 위치·거리·세기 배율(1.2 × 0.9)·붉은 채움
 export const EM = { pos: [9.4, 2.45, 0.8], dist: 5.5, k: 1.08, fill: 0.6 };
@@ -19,22 +21,26 @@ const GUIDE_HALO = { w: 0.9, h: 0.5, kWall: 0.3, kFloor: 0.22 };
 export const KEYBOX = { x0: 0.62, x1: 0.94, y0: 1.32, y1: 1.74 };   // 역무실 열쇠함(남쪽 벽 z 0, 남서쪽 구석)
 const PILOT = 0xff7a1a;                                             // 스위치 표시등(주황 네온)
 
-// 면 중심 → (구역, 반쪽). 대합실은 x 18.5 기준 서쪽(0)/동쪽+화장실(1)
+// 면 중심 → (구역, 반쪽). 대합실은 가운데(SPLIT_X) 기준 서쪽(0)/동쪽+화장실(1).
+// 면 중심은 면에서 1cm 앞이라, 벽 두께(0.2)만큼 바깥 면도 그 공간 쪽에 들도록 여유를 둠(값은 예전 숫자와 같음)
 export function zoneOf(x, y, z) {
-  if (y < -4.4 && z > 25.4) return ['platform', 0];
-  if (z > 16.05 && x > 13.5 && x < 18.5) return ['stairs', 0];
-  if (x < 7.0 && z < 6.3 && y > -1) return ['office', 0];
-  if (x >= 6.9 && x <= 24.3 && z > 9.5) return ['paid', 0];
-  if (x >= 6.9 && x <= 24.3 && z > 6.5) return ['gates', 0];
-  return ['concourse', x >= 18.5 ? 1 : 0];
+  const A = AREAS;
+  if (y < A.platform.y + 1.6 && z > A.stairs2.z1 - 0.6) return ['platform', 0];               // 승강장 + 아래 계단 끝
+  if (z > A.stairs.z0 + 0.05 && x > A.stairs.x0 - 0.5 && x < A.stairs.x1 + 0.5) return ['stairs', 0];
+  if (x < A.office.x1 && z < A.office.z1 + 0.3 && y > -1) return ['office', 0];
+  const paidX = x >= A.paid.x0 - 0.1 && x <= A.paid.x1 + 0.3;
+  if (paidX && z > SPLIT_Z[1]) return ['paid', 0];
+  if (paidX && z > SPLIT_Z[0]) return ['gates', 0];
+  return ['concourse', x >= SPLIT_X[0] ? 1 : 0];
 }
-// 계단 구간의 바닥 높이(보이는 계단 + 아래 계단 포함)
+// 계단 구간의 바닥 높이(보이는 계단 + 계단참 + 아래 계단). AREAS.stairs·landing·stairs2·platform에서
 function stairFloor(z) {
-  if (z <= 16) return 0;
-  if (z <= 21) return -0.6 * (z - 16);
-  if (z <= 23) return -3;
-  if (z <= 26) return -3 - (z - 23);
-  return -6;
+  const S = AREAS.stairs, LD = AREAS.landing, S2 = AREAS.stairs2;
+  if (z <= S.z0) return S.yTop;
+  if (z <= S.z1) return S.yTop + (S.yBottom - S.yTop) * (z - S.z0) / (S.z1 - S.z0);
+  if (z <= LD.z1) return LD.y;
+  if (z <= S2.z1) return S2.yTop + (S2.yBottom - S2.yTop) * (z - S2.z0) / (S2.z1 - S2.z0);
+  return AREAS.platform.y;
 }
 
 // 면 방향별 (오른쪽, 위) 축. 바깥에서 볼 때 BL→BR→TR이 반시계.
@@ -141,13 +147,13 @@ export function buildWorld(scene) {
   function gmat(tname, k) {
     const key = tname + '|' + k;
     let m = glowMats.get(key);
-    if (!m) { const t = tex(tname); m = new THREE.MeshPhongMaterial({ map: t, emissiveMap: t, emissive: new THREE.Color(k, k, k), shininess: 0, specular: 0x000000 }); m.userData.k = k; m.name = 'glow|' + key; glowMats.set(key, m); }
+    if (!m) { const t = tex(tname); m = new THREE.MeshPhongMaterial({ map: t, emissiveMap: t, emissive: new THREE.Color(k, k, k), shininess: 0, specular: 0x000000 }); m.name = 'glow|' + key; glowMats.set(key, m); }
     return m;
   }
   const basicMats = new Map();
   function bmat(tname, k = 1) {
     let m = basicMats.get(tname);
-    if (!m) { m = new THREE.MeshBasicMaterial({ map: tex(tname), color: new THREE.Color(k, k, k) }); m.userData.k = k; m.name = 'basic|' + tname; basicMats.set(tname, m); }
+    if (!m) { m = new THREE.MeshBasicMaterial({ map: tex(tname), color: new THREE.Color(k, k, k) }); m.name = 'basic|' + tname; basicMats.set(tname, m); }
     return m;
   }
 
@@ -466,6 +472,9 @@ export function buildWorld(scene) {
   setClock('00:30');
 
   // 역무실 문 (여닫이, 바깥(+x)으로 열림, 경첩 z=5.8)
+  // 열린 각 약 143°: 문짝이 바깥 벽 쪽으로 젖혀져 문간 앞(대합실 ↔ 개찰구 길)을 가로막지 않음. 열린 문짝은 충돌에서 빠지므로
+  // 사람이 지나가는 자리에 문짝이 서 있지 않게(라운드 3: 93° → 143°, 드나들다 문짝·문틀에 걸린다는 플레이테스트)
+  const DOOR_OPEN = -2.5;
   const doorPivot = new THREE.Group(); doorPivot.name = 'officeDoorPivot';
   doorPivot.position.set(7.0, 0, D.z1);
   const doorPanel = solo('officeDoor', () => box(-0.025, 0, -(D.z1 - D.z0) + 0.01, 0.025, 2.08, -0.01, { px: 'doorOut', nx: 'doorIn', side: 'deskSide', top: 'deskSide' }), { zone: ['concourse', 0] });
@@ -477,14 +486,19 @@ export function buildWorld(scene) {
   interact(doorPanel, IDS.officeDoor, '문 열기/닫기');
   const door = { ang: 0, target: 0, locked: false, L: D.z1 - D.z0 };
   const officeDoor = {
-    open() { if (door.locked) return false; door.target = -1.62; return true; },
+    open() { if (door.locked) return false; door.target = DOOR_OPEN; return true; },
     close() { door.target = 0; return true; },
     isOpen() { return door.target !== 0; },
     lock(b) { door.locked = !!b; },
     isLocked() { return door.locked; },
     mesh: doorPanel,
   };
-  dynamicCols.push(() => { const a = door.ang; return seg(7.0, D.z1, 7.0 - Math.sin(a) * door.L, D.z1 - Math.cos(a) * door.L, 0.03); });
+  // 충돌은 닫혀 있거나 닫히는 중인 문짝만(열린·열리는 문짝은 빠짐). 닫히는 문짝에 끼이면 canStep이 빠져나가게 해 줌
+  dynamicCols.push(() => { if (door.target !== 0) return null; const a = door.ang; return seg(7.0, D.z1, 7.0 - Math.sin(a) * door.L, D.z1 - Math.cos(a) * door.L, 0.03); });
+  // 문간 판정 상자(보이지 않음, 문이 열렸을 때만 켬): 젖혀진 문짝은 역무실 안에서 벽에 가려 안 보이므로 빈 문간을 봐도 '문 닫기'가 뜨게.
+  // interactables(Map)는 문짝 그대로
+  const doorGap = hitBox(IDS.officeDoor, '문 열기/닫기', 7.0, 1.04, (D.z0 + D.z1) / 2, 0.2, 2.08, D.z1 - D.z0);
+  doorGap.name = 'hit:officeDoorGap'; doorGap.userData.interact = doorPanel.userData.interact; doorGap.visible = false;
 
   // ════════════════════════════════════════════
   // 2. 대합실 / 개찰구 / 유료 구역 / 화장실 앞
@@ -869,87 +883,89 @@ export function buildWorld(scene) {
   // ───────── 걷기 ─────────
   const inR = (a, x, z) => x >= a.x0 && x <= a.x1 && z >= a.z0 && z <= a.z1;
   function floorAt(x, z) {
-    if (inR(AREAS.office, x, z) || inR(AREAS.concourse, x, z) || inR(AREAS.paid, x, z) || inR(AREAS.toilet, x, z)) return 0;
-    if (x >= SX0 && x <= SX1) {
-      if (z >= 16 && z <= 21) return -0.6 * (z - 16);
-      if (z > 21 && z <= WALK_ZMAX) return -3;
-    }
+    for (const a of WALK_FLAT) if (inR(a, x, z)) return a.y;
+    if (x >= SX0 && x <= SX1 && z >= AREAS.stairs.z0 && z <= WALK_ZMAX) return stairFloor(z);   // 계단 → 계단참(체인 앞까지)
     return null;
   }
   function seg(ax, az, bx, bz, hw) { return { seg: true, ax, az, bx, bz, hw }; }
-  function hits(x, z, r) {
-    for (const b of colliders) {
-      const cx = Math.max(b.x0, Math.min(x, b.x1)), cz = Math.max(b.z0, Math.min(z, b.z1));
-      if ((x - cx) ** 2 + (z - cz) ** 2 < r * r) return true;
+  const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+  // 충돌체 하나(정적 상자 또는 문짝·게이트 날개 선분)에서 (x,z)에 가장 가까운 점 → out = [x, z, 두께 반(상자 0), 꼭짓점·선분 끝이면 true]
+  function closestOn(o, x, z, out) {
+    if (o.seg) {
+      const dx = o.bx - o.ax, dz = o.bz - o.az, L2 = dx * dx + dz * dz;
+      const t = L2 > 0 ? clamp(((x - o.ax) * dx + (z - o.az) * dz) / L2, 0, 1) : 0;
+      out[0] = o.ax + dx * t; out[1] = o.az + dz * t; out[2] = o.hw; out[3] = t === 0 || t === 1;
+    } else {
+      out[0] = clamp(x, o.x0, o.x1); out[1] = clamp(z, o.z0, o.z1); out[2] = 0; out[3] = out[0] !== x && out[1] !== z;
     }
-    for (const f of dynamicCols) {
-      const s = f(); const dx = s.bx - s.ax, dz = s.bz - s.az, L2 = dx * dx + dz * dz;
-      const t = L2 > 0 ? Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / L2)) : 0;
-      const px = s.ax + dx * t, pz = s.az + dz * t;
-      if ((x - px) ** 2 + (z - pz) ** 2 < (r + s.hw) ** 2) return true;
-    }
-    return false;
+    return out;
+  }
+  const _cq = [0, 0, 0, false], _sq = [0, 0, 0, false];
+  // (x,z)에 놓인 반경 r 원과 가장 깊이 겹친 충돌체: { o (충돌체), pen (겹친 깊이 > 0) } 또는 null. 충돌 판정은 전부 이 함수 하나로.
+  // mode 비트: 1 = 벽·가구(정적 상자), 2 = 움직이는 문짝·게이트 날개(dynamicCols — null을 돌려주면 빠짐)
+  function deepest(x, z, r, mode = 3) {
+    let best = null, bp = 0;
+    const test = o => { closestOn(o, x, z, _cq); const pen = r + _cq[2] - Math.hypot(x - _cq[0], z - _cq[1]); if (pen > bp) { bp = pen; best = o; } };
+    if (mode & 1) for (const b of colliders) test(b);
+    if (mode & 2) for (const f of dynamicCols) { const sg = f(); if (sg) test(sg); }
+    return best ? { o: best, pen: bp } : null;
   }
   function free(x, z, r, y, noDyn) {
     const f = floorAt(x, z);
     if (f == null || (y != null && Math.abs(f - y) > 0.5)) return false;
     for (const [ox, oz] of [[r, 0], [-r, 0], [0, r], [0, -r], [r * 0.7, r * 0.7], [-r * 0.7, r * 0.7], [r * 0.7, -r * 0.7], [-r * 0.7, -r * 0.7]]) if (floorAt(x + ox, z + oz) == null) return false;
-    return noDyn ? !hitsStatic(x, z, r) : !hits(x, z, r);
-  }
-  function hitsStatic(x, z, r) {
-    for (const b of colliders) {
-      const cx = Math.max(b.x0, Math.min(x, b.x1)), cz = Math.max(b.z0, Math.min(z, b.z1));
-      if ((x - cx) ** 2 + (z - cz) ** 2 < r * r) return true;
-    }
-    return false;
+    return !deepest(x, z, r, noDyn ? 1 : 3);
   }
   // 움직이는 문짝·게이트 날개가 플레이어 위로 닫히거나 열린 경우 겹친 깊이(0 = 안 겹침)
-  function dynPen(x, z, r) {
-    let pen = 0;
-    for (const f of dynamicCols) {
-      const s = f(); const dx = s.bx - s.ax, dz = s.bz - s.az, L2 = dx * dx + dz * dz;
-      const t = L2 > 0 ? Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / L2)) : 0;
-      const d = Math.hypot(x - (s.ax + dx * t), z - (s.az + dz * t));
-      pen = Math.max(pen, r + s.hw - d);
-    }
-    return pen;
-  }
-  // (x,z)에서 거리 maxD 안의 가장 가까운 벽·문짝 점
-  function nearestContact(x, z, maxD) {
-    let best = null, bd = maxD;
-    for (const b of colliders) {
-      const cx = Math.max(b.x0, Math.min(x, b.x1)), cz = Math.max(b.z0, Math.min(z, b.z1)), d = Math.hypot(x - cx, z - cz);
-      if (d < bd && d > 1e-6) { bd = d; best = { x: cx, z: cz }; }
-    }
-    for (const f of dynamicCols) {
-      const s = f(); const dx = s.bx - s.ax, dz = s.bz - s.az, L2 = dx * dx + dz * dz;
-      const t = L2 > 0 ? Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / L2)) : 0;
-      const cx = s.ax + dx * t, cz = s.az + dz * t, d = Math.hypot(x - cx, z - cz) - s.hw;
-      if (d < bd && d > 1e-6) { bd = d; best = { x: cx, z: cz }; }
-    }
-    return best;
-  }
+  const dynPen = (x, z, r) => { const c = deepest(x, z, r, 2); return c ? c.pen : 0; };
   // 이동 가능? 이미 문짝에 겹쳐 있으면(끼임) 덜 겹치는 쪽으로는 빠져나갈 수 있게
   function canStep(x0, z0, x, z, r, y) {
     if (free(x, z, r, y)) return true;
     const p0 = dynPen(x0, z0, r);
     return p0 > 0 && free(x, z, r, y, true) && dynPen(x, z, r) < p0;
   }
+  // 한 걸음을 미끄러지며: 그대로 가 보고, 막히면 막은 충돌체의 (지금 자리에서 본) 법선 성분을 빼고 다시(안쪽 구석이면 두 번).
+  // 상자 꼭짓점(문틀·기둥 모서리)·문짝 끝은 둥근 모서리처럼: 법선이 꼭짓점에서 원 중심 쪽이라 접선으로 돌아 나가고, 거의 정면으로 걸려도
+  // 접선 속도를 걸음의 60%까지 올림 — 축을 나눠 움직이던 예전엔 옆 성분이 조금만 있어도 모서리에 1~2초씩 붙었음(라운드 3)
+  // 좁은 틈(두 꼭짓점 사이가 몸보다 좁음, 예: 발권기와 충전기 사이)에 정면으로 밀면 양쪽 꼭짓점이 번갈아 밀어 떨 수 있음 →
+  // 꼭짓점 미끄럼 방향이 바로 앞 걸음과 반대로 뒤집히면 잠깐(20걸음) 속도 올리기를 끔
+  const CORNER_SLIDE = 0.6;
+  let lastCorner = null, cornerCool = 0;
+  function slideStep(pos, sx, sz, r) {
+    const L = Math.hypot(sx, sz);
+    let tx = sx, tz = sz;
+    for (let k = 0; k < 3; k++) {
+      const x = pos.x + tx, z = pos.z + tz;
+      if (canStep(pos.x, pos.z, x, z, r, pos.y)) { pos.x = x; pos.z = z; return true; }
+      const c = deepest(x, z, r);
+      if (!c) return false;                                         // 바닥 끝(벽 아님) → 축 나눠 걷기로
+      const q = closestOn(c.o, pos.x, pos.z, _sq);
+      let nx = pos.x - q[0], nz = pos.z - q[1]; const nl = Math.hypot(nx, nz);
+      if (nl < 1e-6) return false;
+      nx /= nl; nz /= nl;
+      const dot = tx * nx + tz * nz;
+      if (dot >= 0) return false;
+      tx -= dot * nx; tz -= dot * nz;
+      if (tx * sx + tz * sz <= 0) return false;                     // 두 면·꼭짓점 사이(오목한 구석)에서 뒤로 밀려나지 않게: 멈춤
+      const tl = Math.hypot(tx, tz);
+      if (tl < L * 1e-3) return false;                              // 면에 정면: 멈춤(떨림 없이)
+      if (q[3]) {
+        const ux = tx / tl, uz = tz / tl;
+        if (lastCorner && lastCorner[0] * ux + lastCorner[1] * uz < -0.5) cornerCool = 20;
+        lastCorner = [ux, uz];
+        if (cornerCool <= 0 && tl < L * CORNER_SLIDE) { tx = ux * L * CORNER_SLIDE; tz = uz * L * CORNER_SLIDE; }
+      }
+    }
+    return false;
+  }
   function moveCircle(pos, dx, dz, r = 0.28) {
     const n = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dz)) / 0.1));
     const sx = dx / n, sz = dz / n;
     for (let i = 0; i < n; i++) {
-      const bx = pos.x, bz = pos.z;
-      if (sx && canStep(pos.x, pos.z, pos.x + sx, pos.z, r, pos.y)) pos.x += sx;
-      if (sz && canStep(pos.x, pos.z, pos.x, pos.z + sz, r, pos.y)) pos.z += sz;
-      // 모서리·문짝 끝에 정면으로 걸려 두 축 다 막히면, 가장 가까운 접점의 접선 방향으로 미끄러짐(걸려서 멈추지 않게)
-      if (pos.x === bx && pos.z === bz) {
-        const c = nearestContact(bx, bz, r + 0.05);
-        if (c) {
-          let nx = bx - c.x, nz = bz - c.z; const nl = Math.hypot(nx, nz) || 1; nx /= nl; nz /= nl;
-          const dot = sx * nx + sz * nz;
-          if (dot < 0) { const tx = sx - dot * nx, tz = sz - dot * nz; if ((tx || tz) && canStep(bx, bz, bx + tx, bz + tz, r, pos.y)) { pos.x += tx; pos.z += tz; } }
-        }
+      if (cornerCool > 0) cornerCool--;
+      if (!slideStep(pos, sx, sz, r)) {   // 미끄러질 수 없으면(바닥 끝·끼임) 예전처럼 축을 나눠
+        if (sx && canStep(pos.x, pos.z, pos.x + sx, pos.z, r, pos.y)) pos.x += sx;
+        if (sz && canStep(pos.x, pos.z, pos.x, pos.z + sz, r, pos.y)) pos.z += sz;
       }
       const f = floorAt(pos.x, pos.z); if (f != null) pos.y = f;
     }
@@ -961,18 +977,6 @@ export function buildWorld(scene) {
   const anchors = {};
   for (const k in ANCHORS) anchors[k] = new THREE.Vector3(...ANCHORS[k]);
 
-  // ───────── 비상 유도등(항상 켜짐, 따로 끌 수 있음) ─────────
-  const exitSigns = {
-    on: true,
-    setOn(b) {
-      this.on = !!b;
-      for (const m of basicMats.values()) m.color.setScalar(b ? m.userData.k : 0.02);
-      for (const m of glowMats.values()) m.emissive.setScalar(b ? m.userData.k : 0);
-      haloMat.color.setScalar(b ? 1 : 0);
-    },
-    isOn() { return this.on; },
-  };
-
   // ───────── 매 프레임 ─────────
   let ticks = 0;   // 자체 시계: 게임이 넘기는 t가 체크포인트에서 되감겨도 깜빡임이 멈추지 않게
   function update(dt = 1 / 60) {
@@ -982,23 +986,21 @@ export function buildWorld(scene) {
     if (cshake.on) { cshake.self = false; chainTick(dt); }
     for (const zn of ZONE_NAMES) Z[zn].update(dt, ticks);
     const step = (cur, tgt, sp) => { const d = tgt - cur; return Math.abs(d) < 1e-3 ? tgt : cur + d * Math.min(1, dt * sp); };
-    door.ang = step(door.ang, door.target, 7); doorPivot.rotation.y = door.ang;
+    door.ang = step(door.ang, door.target, 7); doorPivot.rotation.y = door.ang; doorGap.visible = door.target !== 0;
     egate.ang = step(egate.ang, egate.target, 6); gatePivot.rotation.y = egate.ang;
   }
 
   root.updateMatrixWorld(true);
   const world = {
     root, scene, zones, anchors, interactables, occluders, colliders, monitorMesh, chain, officeDoor, emergencyGate,
-    floorAt, moveCircle, update, exitSigns, ambient,
+    floorAt, moveCircle, update, ambient,
     // 깜빡임 줄이기: 형광등 깜빡임 간격 0.18초 이상, 꺼지지 않고 얕게만 흔들림
     get reduceFlicker() { return opt.reduceFlicker; },
     set reduceFlicker(v) { opt.reduceFlicker = !!v; for (const n of ZONE_NAMES) Z[n].apply(); },
     setClock, wallClock: { set: setClock, group: clock },
     lights: ZONE_NAMES.map(n => Z[n].light),
-    setAll(on) { for (const n of ZONE_NAMES) zones[n].setOn(on); },
     isFree: (x, z, r = 0.28) => free(x, z, r),
     zoneOf,
-    _Z: Z,
   };
   return world;
 }

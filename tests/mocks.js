@@ -1,4 +1,5 @@
-// Game 담당 테스트용 가짜 모듈 — SPEC API 모양만 흉내 낸다 (다른 담당 모듈이 없어도 game.js를 돌리기 위해)
+// Game 담당 테스트용 가짜 모듈 — SPEC API(라운드 1~3 약속 포함) 모양을 전부 흉내 낸다.
+// game.js는 이제 대체 분기 없이 약속된 함수를 바로 부르므로, 새 약속이 생기면 여기에도 채울 것.
 import * as THREE from 'three';
 import { AREAS, ANCHORS, OFFICE, GATES, CHAIN_Z, IDS, CCTV } from '../js/const.js';
 
@@ -88,9 +89,14 @@ export function buildWorld(scene) {
   const zones = {};
   const zone = (name, pts, inten = 6) => {
     const lights = pts.map(p => { const l = new THREE.PointLight(0xdfe8ff, inten, 16, 1.4); l.position.set(...p); scene.add(l); return l; });
-    let on = true, emerg = false, flickT = 0;
-    const apply = () => lights.forEach(l => { l.intensity = (on && flickT <= 0) ? (emerg ? inten * .25 : inten) : 0; l.color.setHex(emerg ? 0xc42a22 : 0xdfe8ff); });
-    zones[name] = { setOn(b) { on = !!b; apply(); }, isOn: () => on, flicker(s) { flickT = s; apply(); }, setEmergency(b) { emerg = !!b; apply(); }, _tick(dt) { if (flickT > 0) { flickT -= dt; if (flickT <= 0) apply(); } } };
+    let on = true, emerg = false, flickT = 0, level = 1, half = false;
+    // 대합실 '절반 소등'(setHalf)은 동쪽 등(두 번째)만 끔
+    const apply = () => lights.forEach((l, i) => { l.intensity = (on && flickT <= 0 && !(half && i > 0)) ? (emerg ? inten * .25 : inten * level) : 0; l.color.setHex(emerg ? 0xc42a22 : 0xdfe8ff); });
+    zones[name] = {
+      setOn(b) { on = !!b; apply(); }, isOn: () => on, flicker(s) { flickT = s; apply(); }, setEmergency(b) { emerg = !!b; apply(); }, isEmergency: () => emerg,
+      setLevel(v) { level = Math.max(0, Math.min(1, v)); apply(); }, setHalf(b) { half = !!b; apply(); }, isHalf: () => on && half,
+      _tick(dt) { if (flickT > 0) { flickT -= dt; if (flickT <= 0) apply(); } },
+    };
   };
   zone('office', [[3.5, 2.8, 3]], 4);
   zone('concourse', [[13, 2.8, 4], [24, 2.8, 4]]);
@@ -130,8 +136,11 @@ export function buildWorld(scene) {
     return pos;
   }
   const anchors = {}; for (const k in ANCHORS) anchors[k] = v3(ANCHORS[k]);
+  let clock = '';
   return {
     floorAt, moveCircle, occluders, zones, anchors, interactables, emergencyGate, officeDoor, monitorMesh, chain,
+    isFree: (x, z, r = 0.28) => ok(x, z, r),
+    setClock(t) { clock = t; }, get clock() { return clock; },
     update(dt) { for (const z in zones) zones[z]._tick(dt); },
   };
 }
@@ -172,7 +181,10 @@ export class Renderer {
     let on = false; spot.intensity = 0; // 실제 Renderer처럼 기본은 꺼짐
     const flick = this.flickLog = []; // 손전등 떨림 기록 (경고 0.35 등)
     const dips = this.dipLog = [];    // 라운드 2 약속: dip(depth, dur) — 반드시 한 번 어두워졌다 돌아옴 (decide 순간 [0.3, 0.15])
-    this.flashlight = { light: spot, power: 1, radius: 1, flicker(s) { flick.push(s); }, dip(d = 0.3, s = 0.15) { dips.push([d, s]); }, get on() { return on; }, set on(v) { on = !!v; spot.intensity = on ? 40 : 0; } };
+    this.flashlight = { light: spot, power: 1, radius: 1, aim: null, flicker(s) { flick.push(s); }, dip(d = 0.3, s = 0.15) { dips.push([d, s]); }, get on() { return on; }, set on(v) { on = !!v; spot.intensity = on ? 40 : 0; } };
+    // 렌더 레이어(라운드 1): 'cctv' = CCTV 카메라에만, 'eye' = 플레이어 눈에만
+    this.layers = { cctv: 1, eye: 2 };
+    this.camera.layers.enable(this.layers.eye);
     this.fx = { flash: 0, red: 0, fade: 1, collapse: 0, shake: 0, lowres: true };
     this.occ = []; this.cctv = null; this.cams = {};
     this.ray = new THREE.Raycaster();
@@ -180,10 +192,9 @@ export class Renderer {
   }
   setScene(s) { this.scene = s; s.add(this.camera); }
   snap() { this.camera.updateMatrixWorld(); }
-  tween(key, to) { this.fx[key] = to; }
   setOccluders(m) { this.occ = m || []; }
   setupCCTV(list, monitorMesh) {
-    for (const c of list) { const cam = new THREE.PerspectiveCamera(c.fov, 16 / 9, .1, 80); cam.position.set(...c.pos); cam.lookAt(...c.target); this.cams[c.ch] = cam; }
+    for (const c of list) { const cam = new THREE.PerspectiveCamera(c.fov, 16 / 9, .1, 80); cam.position.set(...c.pos); cam.lookAt(...c.target); cam.layers.enable(this.layers.cctv); this.cams[c.ch] = cam; }
     this.monitor = monitorMesh;
   }
   cctvMode(ch) { if (ch != null && !this.cams[ch]) return false; this.cctv = ch == null ? null : ch; return true; }
@@ -215,7 +226,7 @@ export class Renderer {
     if (this._blocked(pos)) return 0;
     return Math.max(0, Math.min(1, v));
   }
-  onScreen(pos) {
+  onScreen(pos) {   // (radius는 실제 Renderer처럼 받기만 함)
     if (this.cctv != null) return 0;
     const { a } = this._angle(pos);
     if (a > .95) return 0;
@@ -233,8 +244,13 @@ export class Renderer {
 
 // ───────── audio (아무것도 안 함, 호출 기록만) ─────────
 const alog = [];
+const NAMES = new Set(['knock', 'beep', 'chime', 'switch', 'door', 'gate', 'radioIn', 'radioOut', 'static', 'footstep', 'stepOther', 'paper', 'flicker',
+  'phoneRing', 'phoneHang', 'stinger', 'gameover', 'decide', 'breath', 'chain', 'handset', 'handle', 'trainFar', 'warn', 'clunk', 'flashlight']);
 export const audio = {
   log: alog,
+  has: name => NAMES.has(name),   // 라운드 3 약속
+  // 실제 audio.voiceDuration 자리(가짜는 예전 game 대체식과 같은 길이: say가 기다리는 시간이 그대로)
+  voiceDuration: (speaker, text) => Math.max(0.95, String(text).length * 0.07 + 0.45),
   init() { alog.push(['init']); }, setListener() {}, ambience(on) { alog.push(['ambience', on]); },
   play(name, o) { alog.push(['play', name, o && o.pos ? 'pos' : '', performance.now(), o && o.pos ? +(+o.pos.y).toFixed(2) : null, o && o.volume != null ? o.volume : null, o && o.pos ? [+(+o.pos.x).toFixed(2), +(+o.pos.z).toFixed(2)] : null]); }, // [.., 시각, pos.y, volume, [x,z]]
   voice(speaker, text, o = {}) { alog.push(['voice', speaker, text, o.radio ? 'radio' : '', o.fake ? 'fake' : '', o.volume ?? null, performance.now()]); return new Promise(r => setTimeout(r, text.length * 70)); },
@@ -268,6 +284,7 @@ export const ui = {
   clipboard: {
     open(st) { clip = true; ui.state.clipboard = st; say('clipboard.open', st.lines.filter(l => l.struck).map(l => l.n).join(','), st.extra ? 'extra8' : ''); },
     close() { clip = false; say('clipboard.close'); }, isOpen: () => clip,
+    update(st) { ui.state.clipboard = st; say('clipboard.update', st.lines.filter(l => l.struck).map(l => l.n).join(','), st.extra ? 'extra8' : ''); },
   },
   journal: { show(j) { say('journal.show', j.title); }, hide() { say('journal.hide'); } },
   radio(s) { if (ui.state.radio !== s) say('radio', s); ui.state.radio = s; },
@@ -276,13 +293,15 @@ export const ui = {
   fadeBlack(on, ms) { ui.state.black = !!on; say('fadeBlack', on, ms); },
   gameOver(info, onRetry) {
     if (info == null) { ui.state.gameOver = false; const b = document.getElementById('retry'); b && b.remove(); say('gameOver.close'); return; }
-    ui.state.gameOver = true; ui.state.gameOverInfo = info; say('gameOver', info.names.join(','), info.rule ?? null, !!info.quick); btn('retry', '다시 하기', () => { ui.state.gameOver = false; onRetry(); });
+    ui.state.gameOver = true; ui.state.gameOverInfo = info; say('gameOver', info.names.join(','), info.rule ?? null, !!info.quick, !!info.seven); btn('retry', '다시 하기', () => { ui.state.gameOver = false; onRetry(); });
   },
   // 라운드 1 약속(UI)
   ruleBroken(n) { say('ruleBroken', n); },
   skipHint(p) { if (ui.state.skipHint !== p) say('skipHint', p); ui.state.skipHint = p; },
   endCard(info, onRestart) { ui.state.endCard = info; say('endCard', info); btn('restart', '처음부터', () => { ui.state.endCard = null; onRestart(); }); },
-  pause(on, h) { ui.state.paused = on; if (h) ui._pauseH = h; say('pause', on); },   // '계속하기' = MOCK.ui._pauseH.resume()
+  pause(on, h) { ui.state.paused = on; ui.state.pauseWait = false; if (h) ui._pauseH = h; say('pause', on); },   // '계속하기' = MOCK.ui._pauseH.resume()
+  pauseWait(on) { ui.state.pauseWait = !!on; say('pauseWait', !!on); },   // 라운드 3: 메뉴만 닫고 '화면을 클릭하면 계속합니다'
+  flashlight(on) { if (ui.state.flashlight !== on) say('flashlight', on); ui.state.flashlight = on; },   // 라운드 3: HUD 손전등 표시
   // 설정: 실제 UI처럼 등록 즉시 한 번 알리고, setSettings로 바꾸면 다시 알림
   settings: { sens: 1, volume: 0.8, subs: true, lowres: true, reduceFlicker: false, shake: 1, boost: false, invertY: false },
   _setFns: [],
@@ -290,5 +309,6 @@ export const ui = {
   setSettings(p) { Object.assign(ui.settings, p); for (const f of ui._setFns) f({ ...ui.settings }); },
   toast(t) { say('toast', t); },
   hud(on) { say('hud', on); }, crosshair() {},
-  reset() { say('reset'); ui.state.gameOver = false; ui.state.endCard = null; clip = false; for (const id of ['retry', 'restart']) { const b = document.getElementById(id); b && b.remove(); } },
+  loading() {},
+  reset() { say('reset'); ui.state.gameOver = false; ui.state.endCard = null; ui.state.black = false; ui.state.pauseWait = false; clip = false; for (const id of ['retry', 'restart']) { const b = document.getElementById(id); b && b.remove(); } },
 };

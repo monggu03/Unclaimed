@@ -4,7 +4,7 @@ window.UNCLAIMED로 플레이어를 옮기고, 손전등을 돌리고, 실제 �
 그 다음 위반(수칙 1·3·4·6), 경고 선행, 손님 단계 이동, 게임오버 → R/버튼 재시작, 일시정지, 힌트를 확인.
 사용: python3 tests/game_run.py [url=http://localhost:8105/tests/game.html] [--shots]
 """
-import asyncio, sys, json
+import asyncio, sys, json, math, time
 from playwright.async_api import async_playwright
 import os
 CHROME = {'executable_path': '/usr/bin/google-chrome'} if os.path.exists('/usr/bin/google-chrome') else {}
@@ -262,15 +262,25 @@ async def main():
         T = await E(f"(()=>{{const L={U}.logs;const f=p=>{{const l=L.find(p);return l?l[0]:null}};return {{read:f(l=>l[1]==='end read'),cut:f(l=>l[1]==='cut'),dark:f(l=>l[1]==='end dark'),k3:f(l=>l[1]==='say'&&l[3]==='김지우 씨.'),k4:f(l=>l[1]==='say'&&l[3]==='…김지우 씨.'),k5:f(l=>l[1]==='say'&&l[3]==='…지우야.'),choose:f(l=>l[1]==='end choose'),train:f(l=>l[1]==='end train'),end:f(l=>l[1]==='beat'&&l[2]==='end')}}}})()")
         print('    02:40 타임라인(게임 초, 수칙지 닫은 때 = 0):', json.dumps({k: (round(v - T['read'], 2) if v is not None and T['read'] is not None else None) for k, v in T.items()}, ensure_ascii=False))
         seq = await E(f"(()=>{{const L=MOCK.audio.log.slice({a0});return L.filter(l=>(l[0]==='play'&&(l[1]==='knock'||l[1]==='trainFar'))||l[0]==='voice'||(l[0]==='hush'&&l[1])).map(l=>l[0]==='voice'?l[1]+':'+l[2]:l[0]==='hush'?'hush:'+l[3]:l[1])}})()")
-        want = ['hush:0.12', 'knock', 'guest:김지우 씨.', 'knock', 'guest:…김지우 씨.', 'senior:…지우야.', 'trainFar']
+        want = ['hush:0.12', 'knock', 'guest:김지우 씨.', 'guest:…김지우 씨.', 'senior:…지우야.', 'trainFar']   # 둘째 노크 없음(이름만 다가옴)
         k5 = await E("MOCK.ui.log.find(l=>l[0]==='subtitle'&&l[3]==='…지우야.')")
         k5v = await E("MOCK.audio.log.find(l=>l[0]==='voice'&&l[2]==='…지우야.')")
         gaps = [T['k3'] - T['dark'], T['k4'] - T['k3'], T['k5'] - T['k4']] if None not in (T['dark'], T['k3'], T['k4'], T['k5']) else []
-        check('02:40: 무음 → 노크 → "김지우 씨." → 가까운 노크 → "…김지우 씨." → 긴 무음 → 노크 없이 "…지우야."(선임) → trainFar', seq == want, json.dumps(seq, ensure_ascii=False))
+        check('02:40: 무음 → 노크 → "김지우 씨." → (노크 없이) 더 가까이 "…김지우 씨." → 긴 무음 → "…지우야."(선임) → trainFar', seq == want, json.dumps(seq, ensure_ascii=False))
+        ul = await E(f"(()=>{{const L=MOCK.audio.log.slice({a0});const k=L.findIndex(l=>l[0]==='voice'&&l[2]==='…지우야.');const u=L.findIndex(l=>l[0]==='play'&&l[1]==='door'&&l[5]===0.7);return k>=0&&u>k?+((L[u][3]-L[k][6])/1000).toFixed(2):null}})()")
+        k5d = await E("MOCK.audio.voiceDuration('senior','…지우야.')")
+        check('"…지우야." 끝나고 약 0.6초 뒤 문 잠금 풀림 철컥(door, volume 0.7) = 고를 차례', ul is not None and T['choose'] is not None and T['k5'] is not None and abs(T['choose'] - T['k5'] - k5d - 0.6) < 0.05, f'real {ul}s, game {None if T["choose"] is None else round(T["choose"] - T["k5"], 2)} (목소리 {k5d:.2f}s)')
+        nch = await E("MOCK.audio.log.filter(l=>l[0]==='play'&&l[1]==='chime').length")
+        check('차임은 00:40·01:05·01:40에만(02:30·02:40 시작엔 없음 — 구간 클리어처럼 들리지 않게)', nch == 3, f'chime {nch}번')
         check('셋째 부름: 선임 목소리, 문 바로 뒤(가까운 숨 — audio가 작게 처리)', k5 and k5[1] == 'senior' and k5[6] == '문 바로 뒤에서' and k5v and k5v[5] is not None and k5v[5] <= 1.0, json.dumps([k5, k5v], ensure_ascii=False))
         check('부름 사이 간격이 조금씩 다름(셋째 앞이 가장 긺)', len(gaps) == 3 and len(set(round(x, 1) for x in gaps)) == 3 and gaps[2] == max(gaps), str([round(x, 2) for x in gaps]))
-        check('열지 않음: 10초 뒤 trainFar → 어둠 → 끝 카드', ok and T['train'] and T['choose'] and abs(T['train'] - T['choose'] - 10) < 0.1 and T['end'] - T['train'] > 9 and (await state())['beat'] == 'end', json.dumps(T))
+        check('열지 않음: 8초 뒤 trainFar → 어둠 → 끝 카드', ok and T['train'] and T['choose'] and abs(T['train'] - T['choose'] - 8) < 0.1 and T['end'] - T['train'] > 9 and (await state())['beat'] == 'end', json.dumps(T))
+        cap = await E("(()=>{const L=MOCK.ui.log.filter(l=>l[0]==='subtitle'&&l[2]==='sound');const r=L.find(l=>l[3]==='아래층에서 덜컹거리는 소리'),d=L.find(l=>l[3]==='아래에서 문 열리는 소리');return {r:!!r,d:!!d,early:L.some(l=>(l[3]||'').includes('열차'))}})()")
+        tr = await log_t("l[1]==='end train'")
+        check('열차 소리 자막: 정체를 먼저 말하지 않고(\'열차\' 없음) 덜컹·문 열림을 들리는 순간에', cap['r'] and cap['d'] and not cap['early'], json.dumps(cap, ensure_ascii=False))
         check('02:40 동안 자동 안내 토스트 없음', await E("!MOCK.ui.log.slice(MOCK.ui.log.findLastIndex(l=>l[0]==='clipboard.close')).some(l=>l[0]==='toast')"))
+        fl = await E("MOCK.audio.log.filter(l=>l[0]==='hush'&&l[1]).map(l=>l[3])")
+        check('환경음 바닥: 01:40·02:30은 0.3, 거의 무음(0.12)은 02:40에서만', fl == [0.3, 0.3, 0.12], json.dumps(fl))
         ec = await E("MOCK.ui.state.endCard")
         check('endCard 위반 0 + 근무일지 훅(ENDCARD rows·hook)', ec and ec['violations'] == 0 and ec.get('hook', {}).get('pen') == '타지 마' and ec.get('rows', [{}])[0].get('time') == '02:40', json.dumps(ec, ensure_ascii=False))
 
@@ -391,19 +401,38 @@ async def main():
         check('Esc → 일시정지 (로직 시간 멈춤)', (await state())['paused'] and t1 == t2)
         check('멈춤 중엔 렌더를 건너뜀', await E(f"{U}.game.rendered===false"))
         await key('Escape'); await pg.wait_for_timeout(300)
-        check('멈춤 중 Esc는 무시(그대로 멈춤)', (await state())['paused'] and await E(f"{U}.state.t") == t2)
+        w1 = await E(f"[{U}.state.paused, {U}.state.pauseWait, MOCK.ui.state.pauseWait, {U}.state.t]")
+        await key('Escape'); await pg.wait_for_timeout(300)
+        w2 = await E(f"[{U}.state.paused, {U}.state.pauseWait, MOCK.ui.state.pauseWait, {U}.state.t]")
+        await key('Escape'); await pg.wait_for_timeout(300)
+        w3 = await E(f"[{U}.state.paused, {U}.state.pauseWait, MOCK.ui.state.pauseWait, {U}.state.t]")
+        check('멈춤 메뉴에서 Esc → 메뉴만 닫고 대기(ui.pauseWait(true), 계속 멈춤) → Esc → 메뉴 다시 → Esc → 대기',
+              w1[:3] == [True, True, True] and w2[:3] == [True, False, False] and w3[:3] == [True, True, True] and w1[3] == w2[3] == w3[3] == t2, f'{w1} {w2} {w3} t={t2}')
         await pg.click('#game'); await pg.wait_for_timeout(300)
-        check('화면 클릭 → 다시 진행', not (await state())['paused'] and await E(f"{U}.state.t") > t2 and await E(f"{U}.game.rendered===true"))
-        await E(f"{U}.advance(91)")
-        check('90초 진행 없음 → 할 일 깜빡임 + 소리 힌트', await E(f"{U}.logs.some(l=>l[1]==='hint')"))
+        check('대기 중 화면 클릭 → 포인터 락 + 다시 진행', not (await state())['paused'] and not await E(f"{U}.state.pauseWait") and await E(f"{U}.state.t") > t2 and await E(f"{U}.game.rendered===true")
+              and await E("document.pointerLockElement===document.getElementById('game')"))
+        await E(f"{U}.setPlayer(4.5, 3.4, 0, 0)"); await E("MOCK.audio.log.length = 0; MOCK.ui.log.length = 0")
+        await E(f"{U}.game.objective({U}.state.objective, {U}.game.A('gatesInside'))")   # 진행 없음 시계를 0부터
+        await E(f"{U}.advance(44)")
+        h44 = await E(f"{U}.logs.some(l=>l[1]==='hint')")
+        await E(f"{U}.advance(1.5)")
+        hs = await E(f"(()=>{{const h={U}.logs.find(l=>l[1]==='hint');const st=MOCK.audio.log.find(l=>l[1]==='stepOther'&&l[2]==='pos');return {{h:h||null,st:st?st[6]:null,cap:MOCK.ui.log.some(l=>l[0]==='subtitle'&&l[2]==='sound'&&l[3]==='발소리')}}}})()")
+        # 할 일 '개찰구 승객 확인' 목표 = 개찰구 안쪽(13, 9.3): 발소리는 플레이어(4.5, 3.4)에서 그쪽으로 4m 앞
+        sx, sz = (hs['st'] or [0, 0])
+        dir_ok = hs['st'] is not None and abs(math.hypot(sx - 4.5, sz - 3.4) - 4.0) < 0.05 and (sx - 4.5) * (13 - 4.5) + (sz - 3.4) * (9.3 - 3.4) > 0
+        check('45초 진행 없음 → 할 일 깜빡임 + 목표 쪽 4m 앞에서 작은 발소리(소리 자막 "발소리")', not h44 and hs['h'] is not None and dir_ok and hs['cap'], json.dumps(hs, ensure_ascii=False))
         await E(f"{U}.setPlayer(4.5, 3.4, 0, 0)"); await E("MOCK.ui.log.length = 0")
         await key('KeyR', 0.15); await E(f"{U}.advance(4)")
         check('평소 R → 관제 대기 응답(controlIdle)', await E("MOCK.ui.log.some(l=>l[0]==='subtitle'&&l[3].startsWith('솔고개 관제입니다. 특이'))"))
         await E(f"{U}.fresh()"); await E(f"{U}.setPlayer(4.5, 3.4, 0, 0)"); await E(f"{U}.jump('b0230')"); await E(f"{U}.setPlayer(4.5, 3.4, 0, 0)")
         await until(f"{U}.world.officeDoor.isLocked()", 8)
         await E(f"{U}.setPlayer(6.3, 5.3, -Math.PI/2, 0)"); t = await aim('officeDoor')
-        await key('KeyE')
-        check('b0230 동안 문 잠김 (E로 안 열림)', t == 'officeDoor' and not await E(f"{U}.world.officeDoor.isOpen()"), str(t))
+        nt = await E("MOCK.ui.log.filter(l=>l[0]==='toast').length")
+        await key('KeyE'); await key('KeyE')
+        nlock = await E("MOCK.audio.log.filter(l=>l[1]==='door'&&l[5]===0.6).length")
+        check('b0230 동안 문 잠김 (E로 안 열림) — 알림은 prompt "잠겨 있다" 하나(토스트 없음), 연타해도 딸깍 한 번',
+              t == 'officeDoor' and not await E(f"{U}.world.officeDoor.isOpen()") and await E("MOCK.ui.state.prompt") == '잠겨 있다'
+              and await E("MOCK.ui.log.filter(l=>l[0]==='toast').length") == nt and nlock == 1, f'{t} toast={nt} lock={nlock}')
         await E(f"{U}.fresh()"); await E(f"{U}.jump('b0040')")
         await E(f"{U}.setPlayer(6.3, 5.3, -Math.PI/2, 0)"); await aim('officeDoor'); await key('KeyE')
         check('평소엔 문 E로 열림', await E(f"{U}.world.officeDoor.isOpen()"))
@@ -554,29 +583,46 @@ async def main():
             await key('KeyQ'); await E(f"{U}.advance(0.1)")
             await adv_until(f"{U}.logs.some(l=>l[1]==='end dark')")
             return locked, await E(f"{U}.world.officeDoor.isLocked()")
-        async def open_door():
-            await E(f"{U}.setPlayer(6.3, 5.3, -Math.PI/2, 0)"); t = await aim('officeDoor')
-            lbl = await E("MOCK.ui.state.prompt")
-            await key('KeyE'); await E(f"{U}.advance(0.2)")
-            opened = await E(f"{U}.world.officeDoor.isOpen()")
-            await adv_until(f"{U}.state.mode==='over'", 400)
-            await pg.wait_for_timeout(100)
-            return t, lbl, opened, await E("MOCK.ui.state.gameOverInfo")
-        # 세 번 부른 뒤 문을 열면(가짜 여덟째 줄대로 하면) → 수칙 6 위반 게임오버
+        # 세 번 부르고 '철컥' 풀린 뒤 문을 열면(가짜 여덟째 줄대로 하면) → 문간에 손님(점프스케어) → 수칙 6 게임오버, 카드는 '일곱 줄'
         lk_read, lk_dark = await end_start()
+        await adv_until(f"{U}.logs.some(l=>l[1]==='say'&&l[3]==='…지우야.')")
+        lk_k5 = await E(f"{U}.world.officeDoor.isLocked()")
         await adv_until(f"{U}.logs.some(l=>l[1]==='end choose')")
-        t, lbl, opened, info = await open_door()
-        check('02:40: 읽는 동안 문 잠김 → 불이 꺼지면 풀림 → 셋째 부름 뒤 문 열기 → 수칙 6 위반 게임오버',
-              lk_read and not lk_dark and t == 'officeDoor' and lbl == '문 열기' and opened and await E(f"{U}.state.mode") == 'over' and info and info.get('rule') == 6 and not await E("MOCK.ui.state.endCard"),
-              f'locked={lk_read}/{lk_dark} t={t} lbl={lbl} open={opened} info={json.dumps(info, ensure_ascii=False)}')
+        lk_ch = await E(f"{U}.world.officeDoor.isLocked()")
+        await E(f"{U}.setPlayer(6.3, 5.3, -Math.PI/2, 0)"); t = await aim('officeDoor')
+        lbl = await E("MOCK.ui.state.prompt")
+        nb0 = await E("MOCK.audio.log.filter(l=>l[1]==='beep'||l[1]==='stinger').length")
+        await key('KeyE'); await E(f"{U}.advance(0.2)")
+        opened = await E(f"{U}.world.officeDoor.isOpen()")
+        g_open = await E(f"{U}.guest()")
+        nb1 = await E("MOCK.audio.log.filter(l=>l[1]==='beep'||l[1]==='stinger').length")
+        await E(f"{U}.advance(1.0)")                      # 문틈 어둠 0.35 + 무음 0.6 → 손님을 봄
+        g_stand = await E(f"{U}.guest()"); yaw_p = await E(f"{U}.player.yaw")
+        lit_on = await E(f"Object.values({U}.world.zones).some(z=>z.isOn())")
+        await E(f"{U}.advance(1.2)")
+        g_still = await E(f"{U}.guest()"); mode_mid = await E(f"{U}.state.mode")
+        await adv_until(f"{U}.state.mode==='over'", 400); await pg.wait_for_timeout(100)
+        info = await E("MOCK.ui.state.gameOverInfo")
+        want_yaw = await E(f"Math.atan2(-({g_stand['pos'][0]}-6.3), -({g_stand['pos'][2]}-5.3))")
+        door_ok = g_open['visible'] and g_open['pose'] == 'facing' and abs(g_open['pos'][0] - 8.0) < 0.05 and abs(g_open['pos'][2] - 5.2) < 0.05
+        check('02:40: 문은 "…지우야."까지 잠긴 채 → 철컥 뒤에야 "문 열기"', lk_read and lk_dark and lk_k5 and not lk_ch and t == 'officeDoor' and lbl == '문 열기',
+              f'locked read={lk_read} dark={lk_dark} k5={lk_k5} choose={lk_ch} t={t} lbl={lbl}')
+        check('문을 열면: 그 순간 문간(8.0, 5.2) 정면에 손님(위반 삑 없이) → 시점이 손님 쪽 → 형광등이 켜진 채 1~2초 서 있음',
+              opened and door_ok and nb1 == nb0 and abs(((yaw_p - want_yaw + math.pi) % (2 * math.pi)) - math.pi) < 0.1 and lit_on and g_still['visible'] and g_still['pos'] == g_open['pos'] and mode_mid == 'dying',
+              f'open={opened} guest={json.dumps(g_open)} beep {nb0}->{nb1} yaw={yaw_p:.3f}/{want_yaw:.3f} lit={lit_on} still={json.dumps(g_still)} mode={mode_mid}')
+        check('문 열기 게임오버 카드: info.seven(본 수칙은 일곱 줄…) + rule 6', await E(f"{U}.state.mode") == 'over' and info and info.get('seven') is True and info.get('rule') == 6 and not await E("MOCK.ui.state.endCard"),
+              json.dumps(info, ensure_ascii=False))
         await E(f"{U}.timeScale = 1"); await key('KeyR')
         ok = await until(f"{U}.state.mode==='play' && {U}.state.beat==='b0240'", 4)
         check('다시 하기 → 02:40 처음(수칙지 확인), 문 잠김·환경음 되돌림', ok and (await state())['obj'] == '수칙지 확인 (Q)' and await E(f"{U}.world.officeDoor.isLocked()") and await E("MOCK.audio.log.filter(l=>l[0]==='hush').pop()[1]===false"))
-        # 첫 부름 직후에 열어도 같음
+        # 첫 부름 직후에 열려고 하면: 아직 잠김(손잡이 딸깍만, 알림은 prompt '잠겨 있다' 하나)
         await end_start()
         await adv_until(f"{U}.logs.some(l=>l[1]==='say'&&l[3]==='김지우 씨.')", 400)
-        t, lbl, opened, info = await open_door()
-        check('02:40: 첫 부름에 바로 열어도 수칙 6 게임오버', opened and info and info.get('rule') == 6, json.dumps(info, ensure_ascii=False))
+        await E(f"{U}.setPlayer(6.3, 5.3, -Math.PI/2, 0)"); t = await aim('officeDoor')
+        lbl = await E("MOCK.ui.state.prompt"); nt = await E("MOCK.ui.log.filter(l=>l[0]==='toast').length")
+        await key('KeyE'); await E(f"{U}.advance(0.3)")
+        check('02:40: 첫 부름 때 문은 잠김 — E는 딸깍만(토스트 없음), 게임오버 아님', t == 'officeDoor' and lbl == '잠겨 있다' and not await E(f"{U}.world.officeDoor.isOpen()") and await E(f"{U}.state.mode") == 'play'
+              and await E("MOCK.ui.log.filter(l=>l[0]==='toast').length") == nt and await E("MOCK.audio.log.some(l=>l[1]==='door'&&l[5]===0.6)"), f'{t} {lbl}')
         await E(f"{U}.timeScale = 1")
 
         # 01:40: 대답하지 않으면 부름은 최대 3번(9초마다 6번 나오지 않게)
@@ -636,6 +682,127 @@ async def main():
         if await E(f"typeof {U}.game.input.onLockError==='function'"):
             await E("MOCK.ui.log.length = 0; document.dispatchEvent(new Event('pointerlockerror'))"); await pg.wait_for_timeout(100)
             check('포인터 락 실패 → "화면을 클릭하면 계속합니다"', await E("MOCK.ui.log.some(l=>l[0]==='toast'&&l[1]==='화면을 클릭하면 계속합니다')"))
+
+        # ───────── 라운드 3: 수칙 2 꼼수 · 노크 첫마디 · 발권기 덩어리 · 얼굴 확인 · 걷는 인물 · R 겹침 · 체크포인트 · 넘기기 ─────────
+        print('[라운드 3]')
+        adv = lambda sec: E(f"{U}.advance({sec})")
+        async def to_switch_and_press():
+            await E(f"{U}.setPlayer(6.3, 4.4, -Math.PI/2, 0)"); t = await aim('lightSwitch'); await key('KeyE'); await adv(0.05)
+            return t
+        # 수칙 2: 00:40에 불을 끄고 나가 있어도(노크 구간 밖) → 4초 경고 → 8초 위반, 그 뒤 같은 어둠에선 더 없음
+        await E(f"{U}.fresh()"); await E(f"{U}.jump('b0040')"); await E(f"{U}.timeScale = 0"); await E("MOCK.audio.log.length = 0")
+        t = await to_switch_and_press()
+        off = (await state())['light'] is False
+        await E(f"{U}.setPlayer(12, 4, Math.PI, 0)")
+        await adv(3.8); w38 = await E(f"{U}.logs.some(l=>l[1]==='dark warn')")
+        await adv(0.4); w42 = await E(f"{U}.logs.some(l=>l[1]==='dark warn') && MOCK.audio.log.some(l=>l[1]==='warn')")
+        await adv(3.6); v79 = (await state())['v']
+        await adv(0.3); st81 = await state()
+        await adv(10); v18 = (await state())['v']
+        await to_switch_and_press(); await adv(12); st_on = await state()
+        check('수칙 2 꼼수 막음: 00:40에 불을 끄면(밖에 나가 있어도) 4초에 경고 → 8초에 수칙 2 위반, 같은 어둠에선 한 번만, 켜 두면 그만',
+              t == 'lightSwitch' and off and not w38 and w42 and v79 == 0 and st81['v'] == 1 and st81['struck'] == [2] and v18 == 1 and st_on['light'] and st_on['v'] == 1,
+              f't={t} off={off} warn3.8={w38} warn4.2={w42} v7.9={v79} v8.1={st81} v18={v18} on={st_on}')
+        # 노크 때 이미 불이 꺼져 있으면 첫마디가 다르고 '불 끄기' 할 일은 안 뜸 → 노크 중 다시 켜면(수칙 6) 그때 '불 끄기'
+        await E(f"{U}.fresh()"); await E(f"{U}.setPlayer(4.5, 3.4, 0, 0)"); await E(f"{U}.jump('b0230')"); await E(f"{U}.timeScale = 0")
+        await E("MOCK.ui.log.length = 0")
+        await to_switch_and_press()
+        await E(f"(()=>{{let n=0;while(!MOCK.ui.log.some(l=>l[0]==='subtitle'&&(l[3]||'').startsWith('계세요'))&&n<400){{{U}.advance(0.05);n++}}}})()")
+        k1 = await E("(MOCK.ui.log.find(l=>l[0]==='subtitle'&&(l[3]||'').startsWith('계세요'))||[])[3]")
+        await adv(2.0)
+        offShown = await E("MOCK.ui.log.some(l=>l[0]==='objective'&&l[1]==='문 옆 스위치로 불 끄기')")
+        v_k = (await state())['v']
+        await to_switch_and_press(); await adv(0.1)
+        st_k = await state()
+        check('노크 전에 불을 꺼 뒀으면 knock1Dark "…안에 계신 거 다 알아요." + "불 끄기" 할 일 안 뜸(위반 없음) → 노크 중 켜면 수칙 6 + 그때 "불 끄기"',
+              k1 == '계세요? 안에 계신 거 다 알아요.' and not offShown and v_k == 0 and st_k['v'] == 1 and st_k['struck'] == [6] and st_k['obj'] == '문 옆 스위치로 불 끄기',
+              f'k1={k1} offShown={offShown} v={v_k} after on={st_k}')
+        # 발권기 덩어리: 원 가장자리에 닿으면 덩어리가 되지만 정해지진 않고, 빛 중심에 0.3초 넘게 비춰야 정해짐(dip · 틱 · 소리 자막)
+        await E(f"{U}.fresh()"); await E(f"{U}.jump('b0040')"); await E(f"{U}.timeScale = 0"); await E("MOCK.ui.log.length = 0")
+        await E(f"{U}.renderer.dipLog.length = 0")
+        await E(f"(()=>{{const U={U};U.setPlayer(12.4, 3.2, 0, 0);const dx=16.4-12.4,dz=0.9-3.2;U.setPlayer(12.4,3.2,Math.atan2(-dx,-dz)+0.42,Math.atan2(0.55-1.6,Math.hypot(dx,dz)))}})()")
+        await adv(1.5)
+        edge = await E(f"{U}.slots().find(s=>s.name==='ticket')")
+        await E(f"{U}.lookAt(16.4, 0.55, 0.9)"); await adv(0.2)
+        k02 = await E(f"{U}.slots().find(s=>s.name==='ticket').kind")
+        await adv(0.2)
+        k04 = await E(f"{U}.slots().find(s=>s.name==='ticket').kind")
+        tick = await E("MOCK.ui.log.some(l=>l[0]==='subtitle'&&l[2]==='sound'&&l[3]==='틱')")
+        dips = await E(f"{U}.renderer.dipLog")
+        check('발권기 덩어리: 가장자리 빛엔 덩어리 그대로 → 빛 중심 0.2초엔 아직 → 0.4초에 정해짐 + dip + 소리 자막 "틱"',
+              edge['kind'] == 'blob' and not edge['decided'] and k02 == 'blob' and k04 == 'extinguisher' and tick and dips == [[0.3, 0.15]],
+              f'edge={edge} 0.2s={k02} 0.4s={k04} tick={tick} dips={dips}')
+        # 얼굴 확인: 3m 안에서 비추는 동안 조금씩 당겨지고 원이 모임 → 다 차면 fov 약 29°로 당기며 시선을 얼굴 쪽으로 60% 보정 → 원래대로
+        await E(f"{U}.fresh()"); await E(f"{U}.jump('b0105')"); await E(f"{U}.timeScale = 0")
+        await E(f"(()=>{{const U={U};U.setPlayer(13, 6.6, 0, 0);U.lookAt(13, 1.5, 9.3);U.setPlayer(13, 6.6, U.player.yaw + 0.08, U.player.pitch - 0.03)}})()")
+        y0 = await E(f"{U}.player.yaw")
+        await adv(0.5)
+        lean = await E(f"[{U}.renderer.camera.fov, {U}.renderer.flashlight.radius, {U}.game.local.checked]")
+        await adv(0.55)
+        z = await E(f"{U}.logs.find(l=>l[1]==='zoom')")
+        await adv(0.35)
+        mid = await E(f"[{U}.renderer.camera.fov, {U}.player.yaw]")
+        await adv(2.5)
+        end = await E(f"[{U}.renderer.camera.fov, {U}.renderer.flashlight.radius, {U}.state.objective]")
+        want = await E("Math.atan2(0, -(9.3-6.6))")
+        wrap = lambda a: (a + math.pi) % (2 * math.pi) - math.pi
+        off0, off1 = wrap(y0 - want), wrap(mid[1] - want)
+        check('얼굴 확인: 비추는 동안 fov·손전등 원이 조금씩(진행) → 1초에 fov≈29°로 당기며 시선 60% 보정 → 원래대로 + 판단 할 일',
+              63 < lean[0] < 69.5 and lean[1] < 0.95 and not lean[2] and z is not None and abs(mid[0] - 70 * 0.42) < 0.3 and abs(off1 - off0 * 0.4) < 0.01 and abs(end[0] - 70) < 0.01 and end[1] == 1 and end[2] == '승객 내보낼지 판단 (수칙 3)',
+              f'lean={lean} zoom={z} mid={mid} yaw off {off0:.3f}→{off1:.3f} end={end}')
+        # 취객이 개찰구를 넘으면 한마디 하고 곧 01:40 (끝난 할 일이 오래 남지 않게), 문 앞의 플레이어를 뚫지 않음
+        await E(f"{U}.setPlayer(8.6, 6.7, 0, 0)"); t = await aim('emergencyGate'); await key('KeyE')
+        md = await E(f"(()=>{{const U={U};let m=99,n=0;while(U.state.beat==='b0105'&&n<800){{U.advance(0.05);n++;const s=U.slots().find(s=>s.name==='drunk');if(s)m=Math.min(m,Math.hypot(s.pos[0]-U.player.pos.x,s.pos[2]-U.player.pos.z))}}return m}})()")
+        tl = await E(f"(()=>{{const L={U}.logs;const f=p=>{{const l=L.find(p);return l?l[0]:null}};return [f(l=>l[1]==='objective'&&l[2]===null&&l[0]>0), f(l=>l[1]==='say'&&l[3]==='여기 혼자 있어요? …이 역에?'), f(l=>l[1]==='beat'&&l[2]==='b0140')]}})()")
+        check('취객: 개찰구를 넘는 순간 한마디 → 3초 안에 01:40, 문 앞 플레이어와 0.45m 이상', t == 'emergencyGate' and None not in tl and tl[2] - tl[1] < 3.0 and md >= 0.45, f'{tl} min={md:.2f}')
+        # 걷는 선임: 길을 막고 서 있으면 멈춰 기다리고(3초), 그다음 살짝 비켜 감 — 0.45m 안으로는 안 들어옴
+        await E(f"{U}.fresh()"); await E(f"{U}.jump('b0030')"); await E(f"{U}.timeScale = 0")
+        await E(f"{U}.setPlayer(3.0, 3.75, Math.PI, 0)")
+        await E(f"(()=>{{let n=0;while(!{U}.logs.some(l=>l[1]==='walk wait')&&n<400){{{U}.advance(0.05);n++}}}})()")
+        p0 = await E(f"{U}.slots().find(s=>s.name==='senior').pos")
+        await adv(2.5)
+        p1 = await E(f"{U}.slots().find(s=>s.name==='senior').pos")
+        md = await E(f"(()=>{{const U={U};let m=99,n=0;while(n<240){{U.advance(0.05);n++;const s=U.slots().find(s=>s.name==='senior');if(!s)break;m=Math.min(m,Math.hypot(s.pos[0]-3.0,s.pos[2]-3.75))}}return m}})()")
+        p2 = await E(f"({U}.slots().find(s=>s.name==='senior')||{{pos:[0,0,99]}}).pos")
+        side = await E(f"{U}.logs.some(l=>l[1]==='walk sidestep')")
+        gap0 = math.hypot(p0[0] - 3.0, p0[2] - 3.75)
+        check('선임이 플레이어를 뚫지 않음: 앞을 막으면 멈춰 3초 기다림 → 비켜 지나감(0.45m 이상)',
+              0.75 < gap0 < 1.2 and p1 == p0 and side and md >= 0.45 and (p2[2] > 4.2 or p2[0] > 5), f'wait at {p0} ({gap0:.2f}m) 2.5s뒤 {p1} side={side} min={md:.2f} end={p2}')
+        # R 겹침: 게임오버에서 R로 다시 하면, 그 R을 뗄 때까지 무전 입력을 받지 않음
+        await E(f"{U}.fresh()"); await E(f"{U}.jump('b0105')"); await E(f"{U}.timeScale = 8; {U}.violate(5); {U}.violate(5); {U}.violate(5)")
+        await until(f"{U}.state.mode==='over'", 12, '게임오버(R 겹침)')
+        await E(f"{U}.timeScale = 1")
+        await pg.keyboard.down('KeyR')
+        ok = await until(f"{U}.state.mode==='play' && {U}.state.beat==='b0105'", 4)
+        gate = await E(f"{U}.radioGate")
+        await E(f"{U}.game.input.clear(); {U}.key('KeyR')"); await pg.wait_for_timeout(200)
+        gated = await E(f"{U}.logs.some(l=>l[1]==='radio gated') && !{U}.game.radio.held && MOCK.ui.state.radio!=='tx'")
+        await pg.keyboard.up('KeyR'); await pg.wait_for_timeout(150)
+        gate2 = await E(f"{U}.radioGate")
+        await E(f"{U}.key('KeyR')"); await pg.wait_for_timeout(200)
+        tx = await E("MOCK.ui.state.radio") == 'tx'
+        await E(f"{U}.key('KeyR', false)"); await pg.wait_for_timeout(100)
+        check('R로 다시 하기 → R을 뗄 때까지 무전 무시 → 떼고 다시 누르면 송신', ok and gate and gated and not gate2 and tx, f'ok={ok} gate={gate} gated={gated} after up={gate2} tx={tx}')
+        # 체크포인트: 불을 꺼 둔 채 저장됐어도 다시 하면 켜진 채(위반 수는 그대로)
+        await E(f"{U}.fresh()"); await E(f"{U}.jump('b0105')"); await E(f"{U}.timeScale = 0")
+        await E(f"{U}.violate(5); {U}.game.setOfficeLight(false); {U}.game.checkpoint()")
+        await E(f"{U}.timeScale = 8; {U}.violate(5); {U}.violate(5)")
+        await until(f"{U}.state.mode==='over'", 12, '게임오버(체크포인트)')
+        await E(f"{U}.timeScale = 1"); await pg.click('#retry')
+        ok = await until(f"{U}.state.mode==='play'", 4)
+        st = await state()
+        check('체크포인트 복원: 역무실 조명은 켜진 채, 위반 수는 저장 때 그대로(1)', ok and st['light'] is True and st['v'] == 1 and await E(f"{U}.world.zones.office.isOn()"), json.dumps(st, ensure_ascii=False))
+        # 두 번째 죽음부터는 게임오버 연출을 키·클릭으로 넘김
+        await E(f"{U}.timeScale = 0; {U}.violate(5); {U}.violate(5)")
+        deaths = await E(f"{U}.state.deaths")
+        await adv(0.6)
+        m0 = await E(f"{U}.state.mode")
+        await key('KeyF'); await pg.wait_for_timeout(150)
+        m1 = await E(f"{U}.state.mode"); skipped = await E(f"{U}.logs.some(l=>l[1]==='gameover skip')")
+        await pg.wait_for_timeout(150)
+        check('두 번째 죽음부터: 게임오버 연출 중 아무 키 → 바로 근무일지(quick)', deaths >= 2 and m0 == 'dying' and m1 == 'over' and skipped and await E("MOCK.ui.state.gameOver && MOCK.ui.state.gameOverInfo.quick === true"),
+              f'deaths={deaths} {m0}->{m1} skip={skipped}')
+        await E(f"{U}.timeScale = 1"); await pg.click('#retry'); await until(f"{U}.state.mode==='play'", 4)
 
         # 다시 하기를 반복해도 텍스처가 새지 않음(인물마다 만드는 뼈 텍스처를 치움)
         tex = []
@@ -706,10 +873,15 @@ async def smoke(real):
             await pg.wait_for_timeout(200)
         await pg.wait_for_timeout(1500)
         await pg.locator('#screen').screenshot(path=f'shots/game-real-{tag}-over.png')
-        st = await E(f"JSON.stringify({{beat:{U}.state.beat, mode:{U}.state.mode, v:{U}.state.violations}})")
+        st = await E(f"({{beat:{U}.state.beat, mode:{U}.state.mode, v:{U}.state.violations, b0030:{U}.logs.some(l=>l[1]==='beat'&&l[2]==='b0030')}})")
         await b.close()
-    print('state', st)
-    print('errors:', errs[:20] if errs else 'none')
+    # 단언: 콘솔 에러·경고 0(GPU stall·favicon 404 제외), intro → 00:30을 지나 게임오버(근무일지)까지 감
+    bad = [e for e in errs if '404' not in e]
+    ok = not bad and st['b0030'] and st['mode'] == 'over' and st['v'] >= 3
+    print('state', json.dumps(st))
+    print('errors:', bad[:20] if bad else 'none')
+    print('스모크', '통과' if ok else '실패', f'({real})')
+    sys.exit(0 if ok else 1)
 
 if '--real' in sys.argv:
     asyncio.run(smoke(sys.argv[sys.argv.index('--real') + 1]))

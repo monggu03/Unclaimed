@@ -138,6 +138,7 @@ async def main():
         await shot('title')
         check('시작 화면: 근무 시작 버튼 + 콘텐츠 안내', await E("!!document.querySelector('.u-title.on [data-act=start]') && document.querySelector('.t-warn').textContent.includes('고독사')"))
         t_start = time.time()
+        await E("document.querySelector('.settings [data-setting=subs]').click()")   # 효과음 자막은 기본 끔(UI r3) → 켜고 시작(소리 자막 확인용)
         await pg.click('[data-act=start]')
         beat_t0['intro'] = (time.time(), 0)
         await pg.wait_for_timeout(300)
@@ -187,7 +188,9 @@ async def main():
         await key('KeyQ'); await pg.wait_for_timeout(300)
         check('Q 다시 → 수칙지 닫힘', not (await st())['clip'])
         await fps_read('b0030 역무실')
+        await E(f"{U}.timeScale = 2")      # 선임이 스위치 시범을 보이고 나갈 때까지(결과와 무관한 기다림)
         beat_done('b0030', await beat_wait('b0040', 14))
+        await E(f"{U}.timeScale = 1")
         demo = await E("clearInterval(__demoT), __demo")
         check('00:30: 선임의 스위치 시범이 수칙지·일지에 가리지 않음', demo is not None and not demo['clip'] and not demo['journal'], str(demo))
 
@@ -279,9 +282,9 @@ async def main():
             await pg.wait_for_timeout(400)
             check('비상게이트 열림', await E(f"{U}.world.emergencyGate.isOpen()"))
             await face(-math.pi * 0.75, -0.05)   # 취객이 나오는 쪽(북동)을 봄
+            await E(f"{U}.timeScale = 2")
             await until(f"{U}.game.local.out===true", 25, '취객 개찰구 밖으로')
-            await pg.wait_for_timeout(300)
-            await pg.wait_for_timeout(2500)
+            await pg.wait_for_timeout(1400)
             d = await E("clearInterval(__minT), __minD")
             check('비상게이트 앞에 선 플레이어를 취객이 뚫고 지나가지 않음(0.45m 이상)', d >= 0.45, f'최소 {d:.2f}m')
             await shot('b0105-leave')
@@ -317,7 +320,9 @@ async def main():
             s = await st()
             check('관제의 반전 대사가 3.5초 뒤에도 그대로(덮이지 않음)', '퇴사 처리됐는데요' in (s['sub'] or ''), str(s['sub']))
             await shot('b0140-reply')
+            await E(f"{U}.timeScale = 3")
             ok = await beat_wait('b0230', 25)
+            await E(f"{U}.timeScale = {WALK_TS}")
             beat_done('b0140', ok and (await st())['v'] == 0)
         except Stuck as e:
             check('01:40', False, str(e)); beat_done('b0140', False)
@@ -344,13 +349,15 @@ async def main():
             s = await st()
             check('잠긴 문 prompt "잠겨 있다"', (s['prompt'] or '').endswith('잠겨 있다'), str(s['prompt']))
             await key('KeyE'); await pg.wait_for_timeout(300)
-            check('잠긴 문 E → 안 열림', not await E(f"{U}.world.officeDoor.isOpen()"))
+            check('잠긴 문 E → 안 열림, 알림은 prompt "잠겨 있다" 하나(같은 문구 토스트 없음)', not await E(f"{U}.world.officeDoor.isOpen()") and (await st())['toast'] != '잠겨 있다')
             await shot('b0230-dark')
             await look(6.92, 1.3, 4.5)
+            await E(f"{U}.timeScale = 3")      # 노크·대사 사이 기다림(판정은 게임 시각 기준)
             ok = await until(f"{U}.game.local.knocking===false", 40, '노크 멈춤')
             check('knock2 뒤 노크 멈춤', ok)
             s0 = await st()
             ok = await until(f"{U}.state.objective==='불 다시 켜기'", 6, '불 다시 켜기')
+            await E(f"{U}.timeScale = 1")
             s = await st()
             gap = await E(f"(()=>{{const a={U}.logs.find(l=>l[1]==='knock stop'),b={U}.logs.find(l=>l[1]==='obj on');return a&&b?+(b[0]-a[0]).toFixed(2):null}})()")
             check('노크가 멈추면 자막 없이 2.5초 정적 → 할 일 "불 다시 켜기"', ok and s0['obj'] is None and '조용해졌다' not in (s0['cap'] or '') and s['uobj'] == '불 다시 켜기' and gap is not None and abs(gap - 2.5) < 0.05, f'gap={gap} {json.dumps(s0, ensure_ascii=False)}')
@@ -371,7 +378,9 @@ async def main():
         await E(f"{U}.timeScale = 1")
         # CH3 컷(2.2초)을 놓치지 않게 페이지 안에서 기록: 화면이 CH3이 된 순간의 손님 자세·자리
         await E(f"window.__cut=null;window.__cutT=setInterval(()=>{{const c=document.querySelector('.u-cctv.on .cc-ch');if(!__cut&&c&&c.textContent.includes('3'))__cut={{pose:{U}.guest().pose,stage:{U}.guest().stage,pos:{U}.guest().pos}}}},20)")
-        await pg.wait_for_timeout(6000)
+        await E(f"{U}.timeScale = 2"); t6 = await E(f"{U}.state.t")
+        await until(f"{U}.state.t - {t6} >= 6", 12, '수칙지 6초')
+        await E(f"{U}.timeScale = 1")
         s = await st()
         check('02:40: 수칙지를 닫을 때까지 기다림(6초 뒤에도 열려 있고 끝나지 않음)', s['clip'] and s['beat'] == 'b0240' and not await E("!!document.querySelector('.u-end.on')"), json.dumps(s, ensure_ascii=False))
         check('02:40: 수칙지를 읽는 동안 문은 잠긴 채', await E(f"{U}.world.officeDoor.isLocked()"))
@@ -395,15 +404,18 @@ async def main():
         p_off = (await st())['prompt']
         check('고르기: 문을 볼 때만 "E 문 열기", 안내 토스트 없음', (p_door or '').endswith('문 열기') and p_off is None and (await st())['toast'] is None, f'{p_door} / {p_off}')
         await shot('b0240-choose')
+        await E(f"{U}.timeScale = 3")
         ok = await until(f"{U}.logs.some(l=>l[1]==='end train')", 12, '열차')
-        check('문을 열지 않음 → 아래 승강장으로 열차(trainFar) 소리 자막', ok and await E("[...document.querySelectorAll('.u-cap')].some(e=>e.textContent.includes('열차'))"))
-        await E(f"{U}.timeScale = 1")
+        cap = await until("[...document.querySelectorAll('.u-cap')].some(e=>e.textContent.includes('덜컹'))", 6, '덜컹 자막')
+        check('문을 열지 않음 → 아래층 열차(trainFar), 소리 자막은 들리는 순간 "(아래층에서 덜컹거리는 소리)"(정체를 먼저 말하지 않음)',
+              ok and cap and not await E("[...document.querySelectorAll('.u-cap')].some(e=>e.textContent.includes('열차'))"))
         ok = await until("document.querySelector('.u-end.on')", 16, '끝 카드')
+        await E(f"{U}.timeScale = 1")
         await until("document.querySelector('.u-end.ready')", 10, '끝 카드 다 써짐')
         await shot('end')
         s = await st()
         beat_done('b0240', ok and s['v'] == 0)
-        check('끝 카드: 위반 0', ok and await E("document.querySelector('.e-v .num').textContent") == '0')
+        check('끝 카드: 위반 0, 결과 줄 없음', ok and s['v'] == 0 and not await E("!!document.querySelector('.e-v, .e-g')"))
         check('끝 카드 제목: 02:40 — 여기까지', await E("document.querySelector('.u-end h2 .num').textContent") == '02:40')
         check('끝 카드 근무일지 훅: 03:15 회송 + 빨간 펜 "타지 마"', await E("document.querySelector('.u-end').textContent.includes('회송') && document.querySelector('.u-end').textContent.includes('타지 마')"))
         check('끝 카드에서 포인터 락 풀림', not await E("!!document.pointerLockElement"))
@@ -431,10 +443,11 @@ async def main():
         await pg.wait_for_timeout(300)
         s = await st()
         check('E 길게 → intro 건너뜀(진행 막대가 중간을 지남) → 00:30, 무전기·HUD 그대로', ok and mid and mid['v'] > 0.1 and s['radio'] == 'idle' and not await E("document.querySelector('.u-skip.on')"), f'mid={mid} {json.dumps(s, ensure_ascii=False)}')
-        await E(f"{U}.timeScale = 1")
+        await E(f"{U}.timeScale = 3")
         await until(f"{U}.state.objective==='수칙지 확인 (Q)'", 12)
         await key('KeyQ'); await pg.wait_for_timeout(300); await key('KeyQ')
         await until(f"{U}.state.beat==='b0040'", 14)
+        await E(f"{U}.timeScale = 1")
         check('다시 하기(끝 카드) → 처음부터 위반 0', (await st())['v'] == 0)
         await until(f"!{U}.world.officeDoor.isOpen()", 12, '선임이 나가며 문 닫음')   # 선임이 문을 잡고 나가는 중이면 기다림
         await E(f"{U}.timeScale = {WALK_TS}")
@@ -478,7 +491,9 @@ async def main():
             await until(f"{U}.state.objective==='승객 내보낼지 판단 (수칙 3)'", 8)
             await route([(8.0, 6.75)])
             await aim('emergencyGate'); await key('KeyE')
+            await E(f"{U}.timeScale = 3")
             await until(f"{U}.state.beat==='b0140'", 30)
+            await E(f"{U}.timeScale = 1")
             await until(f"{U}.game.radio.rx===true", 8)
             await key('KeyR', 0.2)
             s = await st()
@@ -492,7 +507,9 @@ async def main():
             await look(7.45, 1.7, 2.6); await pg.wait_for_timeout(600)
             await shot('v2-guest-window')
             # 위반 3: 계단 아래로 따라감
+            await E(f"{U}.timeScale = 3")
             await until(f"{U}.state.objective==='관제에 확인 (R)'", 10, quiet=True)
+            await E(f"{U}.timeScale = {WALK_TS}")
             await door_pass(False); await route([(8.6, 6.6)])
             # 게이트가 열린 채면 지나감, 닫혀 있으면 열기
             if not await E(f"{U}.world.emergencyGate.isOpen()"):
@@ -529,10 +546,12 @@ async def main():
         check('복원: 포인터 락 다시 잡힘', await E("document.pointerLockElement===document.getElementById('game')"))
         check('복원: 위치가 01:40 시작 자리(개찰구 앞)', s['z'] < 8 and s['x'] > 7, f"{s['x']},{s['z']}")
         await shot('over-restored')
-        # 복원 뒤 정상 진행
+        # 복원 뒤 정상 진행 (기다림은 3배)
+        await E(f"{U}.timeScale = 3")
         await until(f"{U}.state.objective==='관제에 확인 (R)'", 25)
         await key('KeyR', 0.2)
         ok = await until(f"{U}.state.beat==='b0230'", 25)
+        await E(f"{U}.timeScale = 1")
         check('복원 뒤 01:40 → 02:30 진행', ok and (await st())['v'] == 1)
 
         # ═════════ 3. 일시정지 · 설정 ═════════
@@ -550,7 +569,12 @@ async def main():
         await shot('pause')
         await key('Escape'); await pg.wait_for_timeout(400)
         s = await st()
-        check('멈춤 중 Esc는 무시(멈춤 패널 그대로, 시간 멈춤)', s['paused'] and 'u-pause' in ' '.join(s['panels']) and await E(f"{U}.state.t") == t2, json.dumps(s, ensure_ascii=False))
+        wait_on = await E("!!document.querySelector('.u-wait.on')")
+        check('멈춤 메뉴에서 Esc → 메뉴만 닫고 "화면을 클릭하면 계속합니다" 대기(시간 멈춤 그대로)', s['paused'] and 'u-pause' not in ' '.join(s['panels']) and wait_on and await E(f"{U}.state.t") == t2, json.dumps(s, ensure_ascii=False))
+        await shot('pause-wait')
+        await key('Escape'); await pg.wait_for_timeout(400)
+        s = await st()
+        check('대기 중 Esc → 멈춤 메뉴 다시(갇히지 않음)', s['paused'] and 'u-pause' in ' '.join(s['panels']) and not await E("!!document.querySelector('.u-wait.on')") and await E(f"{U}.state.t") == t2, json.dumps(s, ensure_ascii=False))
         # 감도
         await E("""(()=>{const i=document.querySelector('.u-pause [data-setting=sens]');i.value='2.0';i.dispatchEvent(new Event('input',{bubbles:true}))})()""")
         check('감도 2.0 → input.sens', await E(f"{U}.game.input.sens") == 2.0)
@@ -590,7 +614,11 @@ async def main():
         await fps_mark(); await pg.wait_for_timeout(1500); await fps_read('저해상도 끔')
         await key('Escape'); await pg.wait_for_timeout(400)
         await pg.click('.u-pause [data-setting=lowres]')
-        await pg.click('.u-pause [data-act=resume]'); await pg.wait_for_timeout(300)
+        await key('Escape'); await pg.wait_for_timeout(400)          # 메뉴 닫고 대기 → 화면 클릭으로 재개 + 포인터 락
+        w = await E("!!document.querySelector('.u-wait.on')") and (await st())['paused']
+        await pg.click('#screen', position={'x': 300, 'y': 300}); await pg.wait_for_timeout(400)
+        s = await st()
+        check('대기 중 화면 클릭 → 포인터 락 걸고 재개', w and not s['paused'] and await E("document.pointerLockElement===document.getElementById('game')"), json.dumps(s, ensure_ascii=False))
         check('저해상도 다시 켜기', await E(f"{U}.renderer.fx.lowres") is True)
 
         # ═════════ 4. 충돌 · 끼임 (멈춤 → 처음부터 → 00:40에서 손전등 끄고 돌아다님) ═════════
@@ -601,10 +629,11 @@ async def main():
             await pg.click('.u-pause [data-act=restartYes]')   # '처음부터'는 한 번 더 묻는다(UI)
         await E(f"{U}.timeScale = 8")
         await until(f"{U}.state.beat==='b0030'", 30)
-        await E(f"{U}.timeScale = 1")
+        await E(f"{U}.timeScale = 3")
         await until(f"{U}.state.objective==='수칙지 확인 (Q)'", 12)
         await key('KeyQ'); await pg.wait_for_timeout(200); await key('KeyQ')
         await until(f"{U}.state.beat==='b0040'", 14)
+        await E(f"{U}.timeScale = 1")
         check('멈춤 → 처음부터 → 위반 0으로 다시', (await st())['v'] == 0)
         await key('KeyF'); await pg.wait_for_timeout(200)
         check('F → 손전등 끔', not (await st())['flash'])
@@ -639,21 +668,26 @@ async def main():
             await bump('닫힌 역무실 문(안)', 9.0, 5.3, 'x', 6.69)
             await face(-math.pi / 2, -0.15); await aim('officeDoor'); await key('KeyE'); await pg.wait_for_timeout(800)
             await route([(7.75, 5.3), (8.7, 5.1), (8.0, 6.6)])
-            await bump('열린 문짝(북쪽에서)', 8.0, 3.0, 'z', 6.16)
-            # 문짝이 플레이어 위로 열림 → 끼였다가 빠져나올 수 있어야
+            # 열린 문짝은 충돌이 없고(143° 젖혀 벽에 붙음) 대합실 쪽 길을 막지 않는다
+            try:
+                await walk_to(8.0, 3.0, tol=0.15, timeout=12)
+                check('열린 문짝: 대합실 쪽 길을 막지 않음', True)
+            except Stuck as e:
+                check('열린 문짝: 대합실 쪽 길을 막지 않음', False, str(e))
+            # 문짝이 쓸고 지나갈 자리에 서서 문을 열어도 끼이지 않고 그대로 걸어 나감
             await route([(8.7, 5.1), (7.45, 5.3)])
             await face(math.pi / 2, -0.1); await aim('officeDoor'); await key('KeyE'); await pg.wait_for_timeout(800)
             check('문 닫힘(밖에서 E)', not await E(f"{U}.world.officeDoor.isOpen()"))
             await E(f"{U}.setPlayer(7.45, 5.6, Math.PI/2, -0.1)")   # 시험 준비만 순간이동: 문짝이 쓸고 지나갈 자리
             await aim('officeDoor'); await key('KeyE'); await pg.wait_for_timeout(1000)
-            stuck_now = await E(f"(()=>{{const p={U}.player.pos;return !{U}.world.isFree(p.x,p.z,0.28)}})()")
             dopen = await E(f"{U}.world.officeDoor.isOpen()")
-            check('문짝이 열리며 플레이어와 겹침(끼임 상황 만들기)', dopen and stuck_now, f"open={dopen} overlap={stuck_now} {json.dumps(await st(), ensure_ascii=False)}")
+            free_now = await E(f"(()=>{{const p={U}.player.pos;return {U}.world.isFree(p.x,p.z,0.28)}})()")
+            check('문짝이 플레이어 쪽으로 열려도 겹침 없음', dopen and free_now, f"open={dopen} free={free_now}")
             try:
                 await walk_to(7.45, 4.9, timeout=6)
-                check('문짝에 끼인 뒤 빠져나옴', True)
+                check('문간에서 역무실로 바로 들어감', True)
             except Stuck as e:
-                check('문짝에 끼인 뒤 빠져나옴', False, str(e)); await shot('stuck-door')
+                check('문간에서 역무실로 바로 들어감', False, str(e)); await shot('stuck-door')
             # 개찰구
             await route([(8.7, 5.0), (8.6, 6.5)])
             await bump('닫힌 비상게이트', 8.6, 10.0, 'z', 7.68)
@@ -728,16 +762,26 @@ async def main():
         print('[02:40 문 열기]')
         await E(f"{U}.logs.length = 0"); await E(f"{U}.jump('b0240')"); await pg.wait_for_timeout(300)
         await key('KeyQ'); await E(f"{U}.timeScale = 3"); await pg.wait_for_timeout(2200); await key('KeyQ')
-        ok = await until(f"{U}.logs.some(l=>l[1]==='end choose')", 20, '셋째 부름(문 열기)')
+        await E(f"{U}.setPlayer(6.3, 5.3, -Math.PI/2, -0.05)"); await look(7.0, 1.1, 5.3)
+        ok = await until(f"{U}.logs.some(l=>l[1]==='say'&&l[3]==='김지우 씨.')", 20, '첫 부름(문 열기)')
+        await pg.wait_for_timeout(250)
+        p_early = (await st())['prompt']
+        ok = await until(f"{U}.logs.some(l=>l[1]==='end choose')", 20, '셋째 부름 → 철컥') and ok
         await E(f"{U}.timeScale = 1")
-        await E(f"{U}.setPlayer(6.3, 5.3, -Math.PI/2, -0.05)"); await look(7.0, 1.1, 5.3); await pg.wait_for_timeout(250)
+        await look(7.0, 1.1, 5.3); await pg.wait_for_timeout(250)
         p_door = (await st())['prompt']
+        await E("window.__dg=null;window.__dgT=setInterval(()=>{const g=UNCLAIMED.guest();if(!__dg&&UNCLAIMED.logs.some(l=>l[1]==='gameover scare'))__dg={g,lit:Object.values(UNCLAIMED.world.zones).some(z=>z.isOn()),os:UNCLAIMED.renderer.onScreen(UNCLAIMED.game.head(UNCLAIMED.game.guest.obj))}},20)")
         await key('KeyE')
+        ok3 = await until("window.__dg", 6, '문간 손님')
+        await pg.wait_for_timeout(300); await shot('b0240-doorway')
+        dg = await E("clearInterval(__dgT), __dg")
         ok2 = await until("document.querySelector('.u-over.on')", 20, '게임오버(문 열기)')
         await pg.wait_for_timeout(2500)
-        why = await E("(document.querySelector('.u-over .o-why')||{}).textContent||''")
+        over_txt = await E("document.querySelector('.u-over').textContent")
         await shot('b0240-opened-over')
-        check('02:40 셋째 부름 뒤 문 열기 → 게임오버, 이유 "수칙 6 — …"', ok and (p_door or '').endswith('문 열기') and ok2 and '수칙 6' in why, f'prompt={p_door} why={why}')
+        check('02:40: 첫 부름 땐 문이 잠김("잠겨 있다") → "…지우야." 뒤 철컥 풀려야 "문 열기"', ok and (p_early or '').endswith('잠겨 있다') and (p_door or '').endswith('문 열기'), f'early={p_early} door={p_door}')
+        check('문을 열면 문간 정면에 손님(시야 가운데, 형광등 켜짐)', ok3 and dg and dg['g']['visible'] and dg['g']['pose'] == 'facing' and abs(dg['g']['pos'][0] - 8.0) < 0.05 and dg['lit'] and dg['os'] > 0.7, json.dumps(dg))
+        check('문 열기 게임오버 카드: 이유 줄 대신 "본 수칙은 일곱 줄로 되어 있읍니다."', ok2 and '일곱 줄로 되어 있읍니다' in over_txt, over_txt[:120])
         await b.close()
 
     bad = [e for e in errs]

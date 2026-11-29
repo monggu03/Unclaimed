@@ -4,7 +4,9 @@
   "description": "인수인계 / Unclaimed — 저해상도 한국 괴담 공포 게임 (브라우저 수직 슬라이스)",
   "scripts": {
     "start": "python3 -m http.server 8100",
-    "test": "python3 tests/playthrough.py && python3 tests/game_run.py \"http://localhost:8100/tests/game.html?real=render,world,props\""
+    "test": "python3 tests/run_all.py",
+    "test:quick": "python3 tests/run_all.py --quick",
+    "build:web": "python3 tools/build_web.py"
   },
   "dependencies": {
     "galmuri": "^2.40.3",

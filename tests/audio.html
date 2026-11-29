@@ -73,7 +73,7 @@ function posOpt() {
   if (v === 'none') o.pos = null; else if (P) o.pos = [LP.x + P[0], LP.y + P[1], LP.z + P[2]];
   return o;
 }
-const VARIANTS = [['beep', { count: 1 }, 'beep×1'], ['door', { close: true }, 'door 닫힘'], ['door', { lock: true }, 'door 잠금'], ['gate', { close: true }, 'gate 닫힘'],
+const VARIANTS = [['beep', { count: 1 }, 'beep×1'], ['door', { close: true }, 'door 닫힘'], ['door', { lock: true }, 'door 잠금'], ['door', { unlock: true, volume: 0.7 }, 'door 잠금 풀림(unlock)'], ['gate', { close: true }, 'gate 닫힘'],
   ['footstep', { mode: 'brisk' }, 'footstep 빠름'], ['footstep', { mode: 'crouch' }, 'footstep 웅크림'], ['switch', { volume: 0.35, pos: undefined }, '손전등 딸깍(switch, pos 없음)']];
 for (const [n, o, label] of PLAY_NAMES.map((n) => [n, {}, n]).concat(EXTRA_NAMES.map((n) => [n, {}, n + '*']), VARIANTS)) {
   const b = document.createElement('button'); b.textContent = label;
@@ -187,6 +187,18 @@ function ild(buf) { // 2kHz 위 오른쪽-왼쪽 에너지 차(dB). + = 오른�
   const L = hpf(buf.getChannelData(0), buf.sampleRate), Rr = hpf(buf.getChannelData(1), buf.sampleRate); let l = 0, r = 0;
   for (let i = 0; i < L.length; i++) { l += L[i] * L[i]; r += Rr[i] * Rr[i]; } return r2(10 * Math.log10(r / Math.max(1e-20, l)), 1);
 }
+// 귀에 몇 번 '딱'인가: 2ms 창 에너지(dB)의 봉우리 중 가장 큰 것에서 rangeDb 안에 드는 것(서로 minGap초 넘게 떨어짐)의 개수와 시각
+function onsets(buf, rangeDb = 10, minGap = 0.02) {
+  const sr = buf.sampleRate, L = buf.getChannelData(0), Rr = buf.getChannelData(1), W = Math.floor(sr * 0.002), e = [];
+  for (let i = 0; i + W <= L.length; i += W) { let s = 0; for (let j = i; j < i + W; j++) s += (L[j] * L[j] + Rr[j] * Rr[j]) / 2; e.push(10 * Math.log10(s / W + 1e-12)); }
+  const mx = Math.max(...e), g = Math.round(minGap / 0.002), pk = [];
+  for (let i = 0; i < e.length; i++) {
+    if (e[i] < mx - rangeDb) continue;
+    let top = true; for (let j = Math.max(0, i - g); j <= Math.min(e.length - 1, i + g); j++) if (e[j] > e[i]) { top = false; break; }
+    if (top && (!pk.length || i - pk[pk.length - 1] > g)) pk.push(i);
+  }
+  return { n: pk.length, t: pk.map((i) => r2(i * 0.002, 3)) };
+}
 let OFFN = 0, OFF_RETRY = 0;
 // 헤드리스 크롬에서 오프라인 렌더가 끝나지 않는 일은 전부 HRTF 패너가 있는 렌더에서만 났다(라운드 2: 다섯 번 모두, 고치기 전 판에서도).
 // 48kHz HRTF 데이터베이스 로더가 앞 컨텍스트가 GC될 때 내려갔다 다시 올라오는 사이에 걸리는 것으로 보여, 로더를 붙잡아 둘 컨텍스트를 하나 살려 둔다
@@ -213,7 +225,7 @@ const EAST = { x: 1, y: 0, z: 0 }, NORTH = { x: 0, y: 0, z: 1 };
 const SND = { knock: [2.2], beep: [1], chime: [5.2], switch: [0.8, { pos: [6.92, 1.3, 4.5] }], flashlight: [0.6], 'switch:flash': [0.6, { volume: 0.35 }], door: [1.6], gate: [2],
   radioIn: [0.8], radioOut: [0.9], static: [2], footstep: [0.6], stepOther: [1, { pos: [LP.x + 2.5, 0.05, LP.z + 1] }], paper: [1], flicker: [1.4], phoneRing: [7], phoneHang: [0.8],
   stinger: [2.6], gameover: [2.6], decide: [0.6], breath: [3.2], warn: [2.4], clunk: [1.6], chain: [1.6], handset: [0.8], handle: [1.6],
-  'door:close': [1.6, { close: true }], 'door:lock': [0.8, { lock: true }], 'gate:close': [2, { close: true }], trainFar: [TRAIN.end + 1.2] };
+  'door:close': [1.6, { close: true }], 'door:lock': [0.8, { lock: true }], 'door:unlock': [0.9, { unlock: true }], 'gate:close': [2, { close: true }], trainFar: [TRAIN.end + 1.2] };
 const NEAR = (dx, dz) => ({ pos: [LP.x + dx, 1.55, LP.z + dz] });
 // [화자, 대사, opts, 종류] 종류: radio | phone | field | far | guest | silent
 const VOX = [['cityhall', SCRIPT.intro[0].t, { phone: true }, 'phone'], ['cityhall', SCRIPT.intro[2].t, { phone: true }, 'phone'],
@@ -240,6 +252,8 @@ async function check1() {
       const sp = audio.suspend(), rp = audio.resume(); R.preInit.suspendPromise = sp instanceof Promise && rp instanceof Promise;
       R.preInit.suspendResult = await sp; R.preInit.resumeResult = await rp;
       for (const n of PLAY_NAMES.concat(EXTRA_NAMES)) if (audio.play(n, { pos: [0, 0, 0] }) !== null) fail('init 전 play가 null이 아님: ' + n);
+      R.preInit.has = PLAY_NAMES.concat(EXTRA_NAMES).every((n) => audio.has(n) === true) && audio.has('nope') === false; // init 전에도 이름 표로 답함
+      if (!R.preInit.has) fail('init 전 has()가 이름 표대로 답하지 않음');
       const p = audio.voice('senior', '…밥은 먹고 다니냐.'); R.preInit.voicePromise = p instanceof Promise;
       const t = performance.now(); await audio.voice('guest', '네.'); R.preInit.voiceWaitMs = Math.round(performance.now() - t);
       audio.ambience(false); audio.setViolation(0); audio.setVolume(0.8);
@@ -250,6 +264,18 @@ async function check1() {
   } else R.preInit.skipped = 'already init';
 
   step('preInit');
+  // 1b) has(name): 이름 표(PLAY_NAMES·EXTRA_NAMES)와 Engine의 s_<이름> 메서드가 똑같아야 함(어긋나면 play와 has가 다르게 답함).
+  //     엉뚱한 이름·객체 속성 이름·대소문자·빈칸은 false. 다시 돌려도(init 뒤) 같은 답
+  {
+    const listed = PLAY_NAMES.concat(EXTRA_NAMES), methods = Object.getOwnPropertyNames(Engine.prototype).filter((k) => /^s_/.test(k)).map((k) => k.slice(2));
+    const no = ['', 'nope', 'Knock', 'knock ', 's_knock', 'constructor', 'toString', '__proto__', 'hasOwnProperty', 'play', 'unlock', null, undefined, 42, {}, ['knock']];
+    const H = R.tests.has = { listed: listed.length, methods: methods.length, missing: listed.filter((n) => !methods.includes(n)), unlisted: methods.filter((n) => !listed.includes(n)),
+      falseNeg: listed.filter((n) => audio.has(n) !== true), falsePos: no.filter((n) => audio.has(n) !== false).map(String), ready: audio.ready };
+    if (H.missing.length || H.unlisted.length) fail(`has: 이름 표와 소리 정의가 어긋남 (정의 없음 ${H.missing}, 목록 없음 ${H.unlisted})`);
+    if (H.falseNeg.length) fail('has: 있는 소리에 false ' + H.falseNeg);
+    if (H.falsePos.length) fail('has: 없는 이름에 true ' + H.falsePos);
+  }
+  step('has');
   // 2) 모든 play 이름을 OfflineAudioContext로 렌더
   for (const [key, [dur, o = {}]] of Object.entries(SND)) {
     const name = key.split(':')[0];
@@ -302,8 +328,10 @@ async function check1() {
   const amb = {};
   for (const n of [0, 1, 2]) {
     const buf = await off(7, (e) => { e.setViolation(n, true); e.ambience(true, { fade: 0.05 }); e.clunk(3.0); });
-    const s = stats(buf, 1, 7); s.hum120 = r2(goertzel(buf, 120, 1, 7) * 1e5, 2); s.hum113 = r2(goertzel(buf, 113.3, 1, 7) * 1e5, 2);
-    s.floor = r2([104, 108.5, 125.5, 131].reduce((a, f) => a + goertzel(buf, f, 1, 7), 0) / 4 * 1e5, 2); // 주변 주파수 = 팬 잡음 바닥
+    // 1초 조각 여섯의 평균 세기(Welch): 잡음 바닥은 주파수 칸 하나만 보면 크게 흔들려서(라운드 3: 2.0~6.6) 위반 2 검사가 가끔 틀렸음
+    const tone = (f) => Math.sqrt([1, 2, 3, 4, 5, 6].reduce((a, s0) => a + goertzel(buf, f, s0, s0 + 1) ** 2, 0) / 6);
+    const s = stats(buf, 1, 7); s.hum120 = r2(tone(120) * 1e5, 2); s.hum113 = r2(tone(113.3) * 1e5, 2);
+    s.floor = r2([104, 108.5, 125.5, 131].reduce((a, f) => a + tone(f), 0) / 4 * 1e5, 2); // 주변 주파수 = 팬 잡음 바닥
     s.clunkWin = stats(buf, 2.95, 3.6).st50;
     amb[n] = s; R.ambience['v' + n] = s;
     if (s.nan || s.peak < 0.0005) fail(`ambience v${n}: 무음/NaN`);
@@ -418,7 +446,7 @@ async function check1() {
     M.flashlight = L(await off(1, (e) => e.play('switch', { volume: 0.35 }), { L: PS, F: EAST }));
     M.phone = L(await off(4, (e) => e.voice('cityhall', SCRIPT.intro[0].t, { phone: true }), { L: PS, F: EAST }));
     M.radio = L(await off(5, (e) => e.voice('senior', SCRIPT.fakeRadio.t, { radio: true, fake: true }), { L: PS, F: EAST }));
-    M.knock = L(await off(2, (e) => e.play('knock', { pos: v3(ANCHORS.officeDoorOut, 1.25) }), { L: PS, F: EAST }));
+    M.knock = await avg(3, async () => L(await off(2, (e) => e.play('knock', { pos: v3(ANCHORS.officeDoorOut, 1.25) }), { L: PS, F: EAST }))); // trainFar·unlock의 기준이라 평균
     const vc = await off(4, (e) => { e.play('beep'); e.play('stinger'); e.play('flicker'); }, { L: PS, F: EAST });
     M.violation = L(vc); M.violationPeak = stats(vc).peak;
     // (r2) 역무실 소등 뒤(hush 바닥 0.12): 구석 발소리(volume 1.4)·문 바로 뒤 숨(knock5)·경고 저음, 계단 체인 대 발소리, 막차 이후 열차
@@ -429,12 +457,21 @@ async function check1() {
     M.warn = L(await off(2.5, (e) => e.play('warn', { dur: 1.0 }), { L: PS, F: EAST }));
     M.stepStairs = await avg(3, async () => L(await off(1, (e) => e.play('stepOther', { pos: { x: 16, y: -3, z: 22.4 } }), { L: TOP, F: NORTH })));
     M.chainStairs = await avg(3, async () => L(await off(1.6, (e) => e.play('chain', { pos: { x: 16, y: -2.2, z: 22.5 } }), { L: TOP, F: NORTH })));
-    M.trainFar = L(await off(TRAIN.end, (e) => e.play('trainFar'), { L: PS, F: EAST }));
+    M.trainFar = await avg(3, async () => L(await off(TRAIN.end, (e) => e.play('trainFar'), { L: PS, F: EAST })));
+    // (r3) 엔딩: '…지우야.' 0.6초 뒤 문 잠금이 풀림(game이 volume 0.7로 부름). 역무실 안(playerStart)에서
+    // (렌더 첫 0.1초는 마스터 컴프레서가 막 깨어나 크게 눌림(Chrome) → 짧은 소리는 0.3초 뒤에 내서 잼)
+    M.unlock = await avg(3, async () => L(await off(1.3, (e) => e.play('door', { unlock: true, volume: 0.7, delay: 0.3 }), { L: PS, F: EAST })));
+    M.trainUnderKnockDb = r2(M.knock - M.trainFar, 1); M.unlockUnderKnockDb = r2(M.knock - M.unlock, 1);
     if (!(M.cornerStep >= M.amb + 5 && M.cornerStep >= M.ambHushed + 15)) fail(`믹스: 구석 발소리 ${M.cornerStep}이 환경음(${M.amb}, 소등 ${M.ambHushed}) 위로 안 올라옴`);
     if (!(M.knock5Door >= M.ambHushed + 15 && M.knock5Door <= M.knock - 6)) fail(`믹스: 문 뒤 숨(knock5) ${M.knock5Door} — 소등 환경음 +15 이상, 노크 −6 이하`);
     if (!(M.warn <= M.knock - 4)) fail(`믹스: 경고 저음 ${M.warn}이 노크 ${M.knock}만큼 큼`);
     if (!(Math.abs(M.chainStairs - M.stepStairs) <= 4)) fail(`믹스: 체인 ${M.chainStairs} vs 계단 발소리 ${M.stepStairs} (±4dB)`);
     if (!(M.trainFar <= M.violation - 4 && M.trainFar >= M.amb + 12)) fail(`믹스: trainFar ${M.trainFar} — 위반 신호 −4 이하, 환경음 +12 이상`);
+    // (r3) 열차는 노크보다 2~3dB 작게(엔딩의 정점은 '…지우야.'), 그래도 엔딩의 소등 환경음(hush) 위로는 확실히
+    if (!(M.trainUnderKnockDb >= 1.5 && M.trainUnderKnockDb <= 3.5)) fail(`믹스: trainFar ${M.trainFar} — 노크 ${M.knock}보다 2~3dB 작아야 함 (${M.trainUnderKnockDb}dB)`);
+    if (!(M.trainFar >= M.ambHushed + 25)) fail(`믹스: trainFar ${M.trainFar}이 소등 환경음 ${M.ambHushed} 위로 안 올라옴`);
+    // 잠금 풀림: 소등 환경음 위로 또렷하게(+20), 문 뒤 숨보다 크고, 노크보다는 작게(정점을 가져가지 않게)
+    if (!(M.unlock >= M.ambHushed + 20 && M.unlock >= M.amb + 3 && M.unlock > M.knock5Door && M.unlockUnderKnockDb >= 3)) fail(`믹스: 잠금 풀림 ${M.unlock} — 소등 환경음 +20, 환경음 +3, 문 뒤 숨(${M.knock5Door}) 위, 노크 −3 이하`);
     for (const k of ['stepOther5m', 'decide3m', 'senior2m', 'drunk3m']) {
       M[k + 'OverAmb'] = r2(M[k] - M.amb, 1);
       if (!(M[k] >= M.amb + 3)) fail(`믹스: ${k} ${M[k]}이 환경음 ${M.amb}보다 3dB 넘게 안 올라옴`);
@@ -442,7 +479,7 @@ async function check1() {
     }
     if (!(M.stairsTop > -56 && M.stairsTop < -44)) fail(`믹스: 계단 아래 목소리 ${M.stairsTop} (−56~−44)`);
     if (!(M.stairsIldEast > 3)) fail('믹스: 계단 아래 목소리 방향이 안 들림 ' + M.stairsIldEast);
-    const others = Object.entries(M).filter(([k]) => !/violation|OverAmb|Ild/.test(k));
+    const others = Object.entries(M).filter(([k]) => !/violation|OverAmb|Ild|Db$/.test(k));
     for (const [k, v] of others) if (!(v < M.violation - 2)) fail(`믹스: ${k} ${v} ≥ 위반 신호 ${M.violation}`);
     if (M.violationPeak >= 0.95) fail('믹스: 위반 신호 클리핑');
   }
@@ -516,6 +553,24 @@ async function check1() {
     if (!(fake.late < fake.close * 0.5 && fake.after < 0.002)) fail('가짜 무전: 쉬익이 0.8초에 걸쳐 사라지지 않음');
   }
   step('fakeRadio');
+  // 13d) 문 잠금 풀림(unlock): 귀에 '철컥' 한 번(가장 큰 봉우리에서 10dB 안의 봉우리가 하나)이고, 그 뒤 쇳소리 울림(1.8~6kHz)이 남음.
+  //      lock(잠긴 문에서 걸리는 가벼운 딸-깍)은 마른 소리라 울림이 없음 → 둘이 헷갈리지 않아야 함
+  {
+    const U = {};
+    for (const [k, o] of [['lock', { lock: true }], ['unlock', { unlock: true }]]) {
+      const u = U[k] = { n: [], ringDb: [] };
+      for (let i = 0; i < 3; i++) {
+        const b = await off(1.1, (e) => { e.revIn.gain.value = 0; e.play('door', { ...o, pos: null, delay: 0.3 }); }); // 0.3초 뒤: 위 M.unlock 참고
+        const on = onsets(b), main = on.t[on.t.length - 1] ?? 0, band = bandpassBuf(b, 1800, 6000);
+        const bE = (a, z) => { let q = 0, m = 0; for (let j = Math.floor(a * b.sampleRate); j < Math.floor(z * b.sampleRate); j++) { q += band[j] * band[j]; m++; } return q / Math.max(1, m); };
+        u.n.push(on.n); u.ringDb.push(r2(10 * Math.log10(bE(main + 0.03, main + 0.1) / bE(main, main + 0.006) + 1e-12), 1));
+      }
+    }
+    R.tests.unlock = U;
+    if (!U.unlock.n.every((x) => x === 1)) fail(`잠금 풀림: '철컥' 한 번이 아님 (큰 봉우리 ${U.unlock.n})`);
+    if (!(Math.min(...U.unlock.ringDb) > -30 && Math.min(...U.unlock.ringDb) > Math.max(...U.lock.ringDb) + 15)) fail(`잠금 풀림: 쇳소리 울림이 없음 (${U.unlock.ringDb} vs lock ${U.lock.ringDb}dB)`);
+  }
+  step('unlock');
   // 14) 크기 순서 (마스터 체인 포함, 기본 자리)
   const fieldK = Object.entries(R.voices).filter(([k]) => /\/field/.test(k)).map(([, v]) => v.lufsM);
   const commK = Object.entries(R.voices).filter(([k]) => /\/(radio|phone)/.test(k)).map(([, v]) => v.lufsM);
@@ -529,8 +584,8 @@ async function check1() {
   step('order');
   // 15) 실제 AudioContext (init 뒤): 상태, AnalyserNode로 신호 확인, voice Promise 길이, suspend/resume
   try {
-    const before = window.__AC_COUNT; audio.init(); audio.setListener(LP, LF);
-    R.rt.acCreated = window.__AC_COUNT - before; R.rt.state0 = audio.ctx.state;
+    const before = window.__AC_COUNT, wasReady = audio.ready; audio.init(); audio.setListener(LP, LF); // 같은 페이지에서 두 번째 check()면 이미 init 됨
+    R.rt.wasReady = wasReady; R.rt.acCreated = window.__AC_COUNT - before; R.rt.state0 = audio.ctx.state;
     for (let i = 0; i < 20 && audio.ctx.state !== 'running'; i++) await sleep(50);
     R.rt.state = audio.ctx.state; R.rt.sampleRate = audio.ctx.sampleRate;
     const an = audio.engine.analyser, buf = new Float32Array(an.fftSize);
@@ -547,14 +602,16 @@ async function check1() {
     audio.init(); await sleep(60); R.rt.stateAfterInitWhilePaused = audio.ctx.state;
     R.rt.resumeOk = await audio.resume(); R.rt.stateResumed = audio.ctx.state;
     // 게임오버(실시간): 타이머로 리버브/에코를 새로 만들고, 그 뒤 beep이 다시 들려야 함. init 두 번째는 컨텍스트를 새로 안 만듦
-    audio.init(); R.rt.acAfterSecondInit = window.__AC_COUNT - before;
+    audio.init(); R.rt.acAfterSecondInit = window.__AC_COUNT - before; R.rt.acTotal = window.__AC_COUNT;
     audio.ambience(true); const fx0 = audio.engine.fx; audio.play('gameover', { volume: 0.3 }); await sleep(2300);
     R.rt.fxRebuilt = audio.engine.fx !== fx0; R.rt.ambAfterGameover = !!audio.engine.layers;
     audio.play('beep', { volume: 0.5 }); let pk2 = 0;
     for (let i = 0; i < 8; i++) { await sleep(25); an.getFloatTimeDomainData(buf); for (const v of buf) pk2 = Math.max(pk2, Math.abs(v)); }
     R.rt.beepAfterGameover = r2(pk2, 3);
     audio.setListener([LP.x, LP.y, LP.z], [1, 0, 0]); R.rt.listenerArray = audio.engine.L.x === LP.x && audio.engine.L.fx === 1;
-    if (R.rt.acAfterSecondInit !== 1) fail('init 두 번째에 AudioContext가 또 만들어짐');
+    if (R.rt.acCreated !== (wasReady ? 0 : 1) || R.rt.acAfterSecondInit !== R.rt.acCreated || R.rt.acTotal !== 1) fail(`init이 AudioContext를 한 번만 만들지 않음 (이번 ${R.rt.acAfterSecondInit}, 모두 ${R.rt.acTotal})`);
+    R.rt.has = PLAY_NAMES.concat(EXTRA_NAMES).every((n) => audio.has(n) === (typeof audio.engine['s_' + n] === 'function')) && !audio.has('nope') && audio.play('nope') === null;
+    if (!R.rt.has) fail('init 뒤 has()가 실제 엔진과 다르게 답함');
     if (!R.rt.fxRebuilt || R.rt.ambAfterGameover) fail('실시간 게임오버 정리(리버브 재생성/환경음 끔)가 안 됨');
     if (!R.rt.listenerArray) fail('setListener 배열 입력이 안 먹음');
     if (!R.rt.hushed || !R.rt.boost) fail('실제 컨텍스트: hush/setBoost 상태가 안 바뀜');
@@ -605,7 +662,7 @@ async function wav(kind, a, b, o = {}, dur = 3) {
   let s = ''; const u = new Uint8Array(ab); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
   return btoa(s);
 }
-window.T = { check, stats, off, goertzel, wav, periodicity, bursts, ild };
+window.T = { check, stats, off, goertzel, wav, periodicity, bursts, ild, onsets };
 </script>
 </body>
 </html>
