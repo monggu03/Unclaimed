@@ -25,7 +25,7 @@ const mods = { buildWorld: M.buildWorld, Renderer: M.Renderer, audio: M.audio, u
 if (real.has('render')) mods.Renderer = (await import('../js/render.js')).Renderer;
 if (real.has('audio')) mods.audio = (await import('../js/audio.js')).audio;
 if (real.has('world')) mods.buildWorld = (await import('../js/world.js')).buildWorld;
-if (real.has('props')) mods.makeFigure = (await import('../js/props.js')).makeFigure;
+if (real.has('props')) { const P = await import('../js/props.js'); await P.loadFigureAssets(); mods.makeFigure = P.makeFigure; }
 if (real.has('ui')) {
   const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '../css/ui.css'; document.head.appendChild(l);
   mods.ui = (await import('../js/ui.js')).ui;

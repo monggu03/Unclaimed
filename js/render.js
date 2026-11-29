@@ -54,15 +54,12 @@ void main(){
   // collapse: 160×90 → 80×45 → 40×22
   float blk = collapse < .4 ? LB : (collapse < .7 ? LB * 2.0 : LB * 4.0);
   vec2 cell = floor(px / blk);
-  // 손전등 원: low 픽셀 중심으로 판정(계단 경계, 섞지 않음)
-  vec2 lc = (floor(px / LB) + .5) * LB / OUT;
-  float ld = length((lc - center) * vec2(ASPECT, 1.0));
-  float inside = step(ld, radius);
-  // 원 바로 바깥 low 픽셀 한 겹: 살짝 어둡게 → 계단 테두리가 또렷이 남음
-  float rim = (1.0 - inside) * step(ld, radius + LB / OUT.y * 1.05) * step(.02, radius);
+  // 손전등: 원 테두리 없이, 빛이 약해지는 만큼 화질도 서서히 내려간다(경계가 보이지 않게)
+  float ld = length((px / OUT - center) * vec2(ASPECT, 1.0));
+  float inside = 1.0 - smoothstep(radius * .55, radius * 1.15, ld);
+  inside *= step(.02, radius);
   inside = max(inside, 1.0 - lowAmt);
-  if (mode > .5 || blk > LB + .5) { inside = 0.0; rim = 0.0; }
-  if (lowAmt < .5) rim = 0.0;
+  if (mode > .5 || blk > LB + .5) inside = 0.0;
 
   vec2 uv = vUv;
   if (mode > .5) { // CCTV: 가끔 가로줄이 밀림, 채널 바꿀 때 크게
@@ -71,15 +68,16 @@ void main(){
     uv.x += (j * (hash(vec2(row, time)) - .5) * 6.0 + staticAmt * (hash(vec2(row * 1.7, time)) - .5) * 24.0) / OUT.x;
   }
   vec3 col;
-  if (inside > .5) col = texture2D(tHigh, uv).rgb;
-  else if (blk < LB + .5) col = texture2D(tLow, uv).rgb;
-  else {
+  if (blk < LB + .5) {
+    vec3 lo = texture2D(tLow, uv).rgb;
+    col = inside > .001 ? mix(lo, texture2D(tHigh, uv).rgb, inside) : lo;
+  } else {
     vec2 bc = (cell + .5) * blk; float o = blk * .25;
     col = .25 * (texture2D(tLow, (bc + vec2(-o, -o)) / OUT).rgb + texture2D(tLow, (bc + vec2(o, -o)) / OUT).rgb
                + texture2D(tLow, (bc + vec2(-o, o)) / OUT).rgb + texture2D(tLow, (bc + vec2(o, o)) / OUT).rgb);
   }
   vec2 dcell = inside > .5 ? floor(px) : cell;   // 디더·잡음도 그 영역의 픽셀 크기로
-  col = toSRGB(shoulder(col)) * (1.0 - rim * rimDark);
+  col = toSRGB(shoulder(col));
 
   if (mode > .5) { // CCTV 톤: 회색 + 살짝 녹색, 감도 올림, 주사선, 위로 흐르는 밝은 띠
     float g = dot(col, vec3(.299, .587, .114));
@@ -226,7 +224,7 @@ export class Renderer {
     this._static = 0;
     this.cctvFogScale = 0.3;   // CCTV 패스에서 안개 밀도 배율(먼 승강장까지 보이게)
     this.cctvGain = 2.1;       // CCTV 감도(밝기 배율). 00:40부터 역이 '야간 절전'으로 어두워서 저조도 카메라처럼 높게
-    this.rimDark = 0.25;       // 원 바깥 한 겹 계단 테두리 어둡기(0이면 없음)
+    this.rimDark = 0;          // (사용 안 함) 예전 계단 테두리
     this.monitorTexture = null;
 
     this._tweens = [];

@@ -4,8 +4,11 @@ import { buildWorld } from './world.js';
 import { Renderer } from './render.js';
 import { audio } from './audio.js';
 import { ui } from './ui.js';
-import { makeFigure } from './props.js';
+import { makeFigure, loadFigureAssets } from './props.js';
 import { bootGame } from './game.js';
+
+// 인물 모델(figures.glb)을 먼저 불러옴. 실패하면 props가 절차적 모델로 대체하므로 멈추지 않음
+await loadFigureAssets();
 
 const canvas = document.getElementById('game');
 const { game } = bootGame({ THREE, buildWorld, Renderer, audio, ui, makeFigure, canvas });

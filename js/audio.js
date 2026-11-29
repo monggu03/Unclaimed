@@ -195,8 +195,14 @@ export function planVoice(speaker, text) {
   return { sp, toks, total, syl: sy.length, chars: [...String(text ?? '')].length };
 }
 // 대사 길이(초). radio면 앞뒤 '칙' 포함. Promise도 이만큼 뒤에 resolve.
+// 웅얼거리는 합성 말소리는 뺐다(플레이테스트: "목소리가 너무 이상함"). 대사는 자막으로 읽고,
+// 소리는 전화·무전 잡음과 아주 작은 숨소리만. 길이는 자막을 읽을 시간(한 글자 약 0.1초).
+export function readTime(text) {
+  const n = [...String(text ?? '')].filter((ch) => ch.trim() && ch !== '…' && ch !== '.').length;
+  return n ? Math.max(1.3, 0.6 + n * 0.1) : 1.2;
+}
 export function voiceDuration(speaker, text, o = {}) {
-  const T = planVoice(speaker, text).total;
+  const T = readTime(text);
   return o.radio ? 0.13 + T + 0.29 : T + 0.05;
 }
 
@@ -649,11 +655,11 @@ export class Engine {
     let into = out, vt = t0;
     if (radio) { into = this._radioChain(out); this._squelch(into, t0, false); vt = t0 + 0.13; }
     else if (phone) into = this._phoneChain(out);
-    const T = plan.total, end = radio ? vt + T + 0.29 : vt + T + 0.05;
+    const T = readTime(text), end = radio ? vt + T + 0.29 : vt + T + 0.05;
     if (radio) { this._squelch(into, vt + T + 0.03, true); this._hiss(into, t0, end - t0); }
     if (phone) this._hiss(into, vt, T + 0.05, 0.006);
-    if (!plan.syl) this._breathOut(into, vt + T * 0.3, Math.max(0.2, Math.min(0.8, T * 0.6)), 0.12 * sp.vol); // '……' = 아주 작은 숨
-    else this._speak(into, plan, vt);
+    // 말소리 합성 대신: 사람 앞에서 하는 말이면 말 시작 전 아주 작은 숨 하나(손님은 숨도 안 쉰다)
+    if (!radio && !phone && speaker !== 'guest') this._breathOut(into, vt + 0.02, Math.max(0.25, Math.min(0.6, T * 0.25)), 0.07 * sp.vol);
     return this._handle('voice', t0, end);
   }
   _speak(into, plan, t0) {
