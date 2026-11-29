@@ -5,17 +5,24 @@
 //   yield g.say(line)    → 대사(소리 + 자막)가 끝날 때까지
 //   yield                → 다음 스텝
 //   yield* g.walk(...)   → 인물을 경로대로 걷게 함
-import { EYE, PLAYER, ANCHORS, CCTV, RULEBOOK, BEATS as ORDER, CLOCK, SCRIPT, AREAS, OFFICE } from './const.js';
+import { EYE, PLAYER, ANCHORS, CCTV, RULEBOOK, BEATS as ORDER, CLOCK, SCRIPT, AREAS, OFFICE, ENDCARD } from './const.js';
 import { createInput } from './input.js';
 import { BEAT_DEFS, beforeEnter, JOURNAL_VIEW, overInfo, zoneLevels } from './beats.js';
 
 export const STEP = 1 / 60;
 const LIT_ON = 0.5, LIT_WARN = 0.6, LIT_VIOLATE = 1.2, DECIDE_AT = 0.05, SEEN_AT = 0.3;
 const STARE_MAX = 2.0, STARE_BLINK = 0.5; // 손님을 정면으로 2초 넘게 보면 그 구역이 0.5초 꺼짐(그 사이 자세가 바뀌거나 사라짐)
-const CCTV_STARE = 2.5;                   // CCTV로 손님을 2.5초 넘게 보면 잡음과 함께 그 카메라를 보는 자세로
+export const STARE_CAP = 2;               // 응시 깜빡임(맨눈·CCTV 합쳐서)은 비트당 최대 2번 — 책상에서 2초마다 깜빡이지 않게
+export const GUEST_RETURN = 15;           // 사라진 손님은 그 자리를 15초 동안 안 볼 때 돌아옴
+const CCTV_STARE = 2.5;                   // CCTV로 손님을 2.5초 넘게 보면 잡음 한 번 → 손님이 그 카메라를 봄(승강장이면 비어 있음)
+export const CH3_CUT_POS = [31, -6, 29.3]; // 02:40 CH3 컷: 손님이 카메라를 정면으로 보고 서는 자리(카메라에서 약 9.5m — 앞뒤가 보이게)
 const COLLAPSE_DARK = 0.7;                // 게임오버: 뭉개짐이 이만큼 진행되면 소등
 const SKIP_HOLD = 1.0;                    // intro: E를 1초 길게 누르면 건너뜀(실제 시간)
-const DECIDE_FLICK = 0.12;                // '정해지는' 순간 손전등 떨림(내가 비춰서 바뀌었다)
+const SKIP_HINT_AT = 3.0;                 // 첫 판에도 intro 3초 뒤부터 건너뛰기 안내
+const DECIDE_DIP = [0.3, 0.15];           // '정해지는' 순간 손전등이 반드시 한 번 어두워짐(내가 비춰서 바뀌었다) — renderer.flashlight.dip
+const DECIDE_FLICK = 0.12;                // (dip이 없는 렌더러) 대신 짧은 떨림
+const AIM_CONE = 0.045;                   // E 조준 허용치: 화면 가운데에서 약 2.6° 안에 들어온 가장 가까운 대상
+const AIM_FAR = 2.0;
 const HINT_AFTER = 90;
 const BODY_GAP = 0.5; // 사람 형체와 플레이어 중심 사이 최소 거리 (서로 뚫고 지나가지 않게)
 const BODY_KINDS = new Set(['senior', 'drunk', 'faceless', 'guest']);
@@ -66,7 +73,11 @@ export function bootGame({ THREE, buildWorld, Renderer, audio, ui, makeFigure, c
 
 // ─────────────────────────────────────────────
 export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui: uiRaw, figures, canvas }) {
-  const audio = guard(audioRaw, 'audio'), ui = guard(uiRaw, 'ui');
+  const audio = guard(audioRaw, 'audio'), uiG = guard(uiRaw, 'ui');
+  // 검은 화면이 화면을 다 덮는 동안은 렌더를 건너뛴다(마지막 프레임 유지) → fadeBlack을 지켜봄
+  const black = { on: false, at: 0 };   // at = 다 덮이는 frameT
+  const fadeBlack = (on, ms = 700) => { black.on = !!on; black.at = frameT + Math.max(0, +ms || 0) / 1000 + 0.05; return uiG.fadeBlack(on, ms); };
+  const ui = new Proxy({}, { get: (_, k) => (k === 'fadeBlack' ? fadeBlack : uiG[k]) });
   // 다른 모듈의 새 함수(라운드 1 약속)는 아직 없을 수 있음 → 있을 때만 부름(없다고 경고하지 않음)
   const fnOf = (o, k) => !!o && typeof o[k] === 'function';
   const uiOpt = (k, ...a) => (fnOf(uiRaw, k) ? ui[k](...a) : undefined);
@@ -107,6 +118,9 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
   const zoneOff = {}; // 구역별 강제 소등 끝 시각
   let endDark = false, dyingDark = false, titleView = false;
   let flashKill = 0, stareCool = 0; // flashKill>0이면 손전등이 잠깐 죽음(손님 응시 깜빡임)
+  let breathBeat = null;            // 경고 숨소리는 비트당 한 번(그림자를 스칠 때마다 나지 않게)
+  const BASE_FOV = cam.fov;         // 수칙 3 얼굴 확인의 짧은 당겨 보기(fov)가 끝나면 여기로
+  let zoomTask = null;
   let overFlash = 0;                // 게임오버: 돌아보는 순간 형광등이 잠깐 켜짐(state.t 기준 끝 시각)
   let subHiUntil = 0;               // 무전·전화 자막이 화면에 남아 있는 끝 시각(state.t) — 낮은 대사가 덮지 않게
   let peek = null;                  // 00:40 첫 CCTV: CH3를 0.2초 먼저 보여 주는 중 { want }
@@ -173,7 +187,7 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
   }
 
   // ── 손님 ──
-  const guest = { obj: makeFig('guest'), stage: -1, stare: 0, stares: 0, hidden: false, away: 0 };
+  const guest = { obj: makeFig('guest'), stage: -1, stare: 0, stares: 0, hidden: false, away: 0, blinks: 0 }; // blinks = 이 비트의 응시 깜빡임 수
   scene.add(guest.obj);
   function guestPlace(stage, nearPlayer) {
     const st = GUEST_STAGES[clamp(stage, 0, 3)];
@@ -187,7 +201,7 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
     guest.obj.visible = true;
     guest.obj.updateMatrixWorld(true);
     guest.stage = stage;
-    guest.stare = 0; guest.stares = 0; guest.hidden = false; guest.away = 0; guest.ccStare = 0; guest.ccFaced = null;
+    guest.stare = 0; guest.stares = 0; guest.hidden = false; guest.away = 0; guest.ccStare = 0; guest.ccFaced = null; guest.held = false;
   }
   // 손님이 p(카메라·플레이어)를 정면으로 봄. 바꾸는 순간은 깜빡임·잡음에 가려서만 부를 것
   function guestFace(p, pose = 'facing') {
@@ -217,24 +231,28 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
     if (ok) guestPlace(want);
   }
   // 정면으로 오래 보여 주지 않기: 손님 머리를 2초 넘게 보면 그 구역 조명과 손전등이 0.5초 죽고,
-  // 그 사이 손님이 자세를 바꾸거나(첫 번째) 사라진다(두 번째). 사라진 손님은 그 자리를 안 볼 때 돌아옴.
+  // 그 사이 손님이 자세를 바꾸거나(첫 번째) 사라진다(두 번째). 사라진 손님은 그 자리를 15초 동안 안 볼 때 돌아옴.
+  // 깜빡임은 비트당 STARE_CAP번까지(무한 반복하면 '연출'이 아니라 고장처럼 보임). 그 뒤엔 그냥 서 있다.
+  function guestHide() { guest.hidden = true; guest.away = 0; guest.obj.visible = false; }
   function updateStare(dt) {
-    if (state.cctv != null) { guest.stare = 0; updateCctvStare(dt); return; }
-    guest.ccStare = 0;
-    if (guest.stage < 1 || guest.stage > 2) { guest.stare = 0; return; }
     const h = headOf(guest.obj);
-    if (guest.hidden) {
-      if (!seen(h)) { guest.away += dt; if (guest.away > 1.5) { guest.hidden = false; guest.obj.visible = true; setPose(guest.obj, GUEST_STAGES[guest.stage].pose); } }
+    if (guest.hidden) {   // 돌아오는 순간도 절대 안 보여 줌(CCTV 화면·책상 모니터 포함)
+      if (guest.held) return;          // 연출이 잡아 둔 동안(02:40 문 앞)엔 안 돌아옴
+      if (!seen(h)) { guest.away += dt; if (guest.away > GUEST_RETURN) { guest.hidden = false; guest.obj.visible = true; setPose(guest.obj, GUEST_STAGES[guest.stage].pose); guest.ccFaced = null; log('guest back', guest.stage); } }
       else guest.away = 0;
       return;
     }
-    if (state.t < stareCool) return;
+    if (state.cctv != null) { guest.stare = 0; updateCctvStare(dt); return; }
+    guest.ccStare = 0;
+    if (guest.stage < 1 || guest.stage > 2) { guest.stare = 0; return; }
+    if (state.t < stareCool || guest.blinks >= STARE_CAP) { guest.stare = 0; return; }
     const v = R('onScreen', h);                  // 정면 가까이(화면 가운데 쪽)로 보고 있을 때만
     if (typeof v === 'number' && v > 0.55 && dist2(h) < 18) guest.stare += dt; else guest.stare = Math.max(0, guest.stare - dt * 0.5);
     if (guest.stare < STARE_MAX) return;
     guest.stare = 0;
     const stage = guest.stage, zs = stage === 2 ? ['concourse', 'office'] : ['gates', 'concourse', 'paid'];
     stareCool = state.t + STARE_BLINK + 0.3;
+    guest.blinks++;
     blink(zs, STARE_BLINK);
     killFlash(STARE_BLINK);
     log('stare', stage, guest.stares + 1);
@@ -243,20 +261,21 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
       if (guest.stage !== stage || state.mode !== 'play') return;
       guest.stares++;
       if (guest.stares % 2 === 1) guestFace(player.pos);   // 첫 깜빡임 뒤: 플레이어를 정면으로 보고 서 있다
-      else { guest.hidden = true; guest.away = 0; guest.obj.visible = false; }
+      else guestHide();
     }, 'persist');
   }
-  // CCTV로 손님을 오래 보고 있으면(2.5초) 잡음이 한 번 지나가고, 그 뒤엔 손님이 그 카메라를 보고 있다
+  // CCTV로 손님을 오래 보고 있으면(2.5초) 잡음이 한 번 지나가고, 그 뒤엔 손님이 그 카메라를 보고 있다.
+  // 승강장(0단계)은 CCTV에서 너무 작아 돌아보는 게 안 보이므로: 잡음이 지나간 뒤 승강장이 비어 있다.
   function updateCctvStare(dt) {
-    if (guest.hidden || !guest.obj.visible || peek) { guest.ccStare = 0; return; }
+    if (guest.hidden || !guest.obj.visible || peek || guest.held) { guest.ccStare = 0; return; }
     const ch = state.cctv;
-    if (guest.ccFaced === ch) return;
+    if (guest.ccFaced === ch || guest.blinks >= STARE_CAP) { guest.ccStare = 0; return; }
     if (onCh(headOf(guest.obj), ch)) guest.ccStare += dt; else guest.ccStare = Math.max(0, guest.ccStare - dt);
     if (guest.ccStare < CCTV_STARE) return;
-    guest.ccStare = 0; guest.ccFaced = ch;
+    guest.ccStare = 0; guest.ccFaced = ch; guest.blinks++;
     cctvStatic(0.55);
-    guestFace(camPos(ch));
-    log('stare cctv', ch, guest.stage);
+    if (guest.stage === 0) guestHide(); else guestFace(camPos(ch));
+    log('stare cctv', ch, guest.stage, guest.stage === 0 ? 'empty' : 'facing');
   }
   function killFlash(sec) { flashKill = Math.max(flashKill, sec); if (renderer.flashlight) renderer.flashlight.on = false; }
 
@@ -328,7 +347,7 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
   // 경고: 뒤에서 숨소리 + 그림자가 부풂 + 화면이 살짝 붉어짐 (위반보다 반드시 먼저)
   function warnSignal() {
     const f = fwd(), back = new THREE.Vector3(player.pos.x - f.x * 1.2, player.pos.y + 1.5, player.pos.z - f.z * 1.2);
-    audio.play('breath', { pos: back, volume: 0.8 });
+    if (breathBeat !== state.beat) { breathBeat = state.beat; audio.play('breath', { pos: back, volume: 0.8 }); } // 숨소리는 비트당 한 번(나머지 신호는 매번)
     audio.play('warn', { dur: 1.0 });                            // 경고 저음
     fx.red = Math.max(fx.red || 0, 0.15);
     if (renderer.flashlight && renderer.flashlight.flicker) renderer.flashlight.flicker(0.35); // 손전등이 잠깐 떨림
@@ -346,9 +365,12 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
     ns.decided = true;
     const hp = headOf(name);
     audio.play('decide', { pos: hp });
-    // '내가 비춰서 바뀌었다'가 느껴지게: 바뀌는 그 순간 손전등이 짧게 떨림
+    // '내가 비춰서 바뀌었다'가 느껴지게: 바뀌는 그 순간 손전등이 반드시 한 번 어두워졌다 돌아옴(확률 떨림이 아니라 dip)
     const fl = renderer.flashlight;
-    if (fl && typeof fl.flicker === 'function') { try { fl.flicker(DECIDE_FLICK); } catch (e) { /* */ } }
+    try {
+      if (fl && typeof fl.dip === 'function') fl.dip(DECIDE_DIP[0], DECIDE_DIP[1]);
+      else if (fl && typeof fl.flicker === 'function') fl.flicker(DECIDE_FLICK);
+    } catch (e) { /* */ }
     log('decide', name, kind);
     cb && cb(kind);
   }
@@ -425,6 +447,19 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
     return true;
   }
   function violateOnce(key, n) { if (once.has(key)) return false; once.add(key); return violate(n); }
+  // 그 자리에서 끝나는 위반(02:40 문을 열어 줌): 남은 위반 수와 상관없이 게임오버. 이유 줄은 그 수칙
+  function fatal(n) {
+    if (state.mode !== 'play') return false;
+    state.violations = Math.max(3, state.violations + 1);
+    state.struck.add(n); state.lastRule = n;
+    if (clipOpen) refreshClip();
+    uiOpt('ruleBroken', n);
+    audio.play('beep'); audio.play('stinger');
+    fx.red = 0.75; fx.shake = Math.max(fx.shake || 0, 0.5 * opt.shake);
+    log('violate', n, 'fatal');
+    startGameOver();
+    return true;
+  }
 
   // ── 코루틴 ──
   const tasks = [];
@@ -471,7 +506,7 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
     if (!line) return wait(0);
     const text = line.t || '', src = line.src || 'voice';
     let vd = null;
-    try { if (audioRaw && typeof audioRaw.voiceDuration === 'function') vd = audioRaw.voiceDuration(line.s, text, { radio: src === 'radio' }); } catch (e) { vd = null; }
+    try { if (audioRaw && typeof audioRaw.voiceDuration === 'function') vd = audioRaw.voiceDuration(line.s, text, { radio: src === 'radio', fake: !!o.fake }); } catch (e) { vd = null; }
     const dur0 = typeof vd === 'number' && isFinite(vd) ? Math.max(1.0, vd + 0.35) : Math.max(1.3, text.length * 0.07 + 0.8);
     const ty = typeSec(line.s, src, text);
     const dur = Math.max(dur0, ty + 0.3);                       // 다 찍히기 전에 다음 줄로 넘어가지 않게
@@ -480,9 +515,12 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
     ui.subtitle(text, where ? { speaker: line.s, src, ms, where } : { speaker: line.s, src, ms });
     if (src === 'radio' || src === 'phone') subHiUntil = Math.max(subHiUntil, state.t + ms / 1000 * Math.max(1, g.timeScale));
     const pos = o.pos ? vec(o.pos) : undefined;
-    try { const p = audioRaw && audioRaw.voice && audioRaw.voice(line.s, text, { pos, radio: src === 'radio', phone: src === 'phone' }); if (p && p.catch) p.catch(() => {}); }
+    const vo = { pos, radio: src === 'radio', phone: src === 'phone' };
+    if (o.fake) vo.fake = true;              // 가짜 무전: 닫히는 '칙'이 없고 쉬익만 남음(소리 모듈)
+    if (o.volume != null) vo.volume = o.volume;
+    try { const p = audioRaw && audioRaw.voice && audioRaw.voice(line.s, text, vo); if (p && p.catch) p.catch(() => {}); }
     catch (e) { console.error('[game] audio.voice', e); }
-    log('say', line.s, text, ms);
+    log('say', line.s, text, ms, where || null);
     return wait(dur);
   }
   // 무전·전화 자막이 이제 화면에 없음 (낮은 대사·다음 사건이 반전 대사를 덮지 않게 기다릴 때)
@@ -610,7 +648,11 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
     if (clipOpen) closeClip(); if (journalOpen) closeJournal();
     if (state.cctv != null) exitCctv();
     if (R('cctvMode', ch) === false) { state.control = ctl; return; }
-    if (guest.stage === 0 && ch === 3) guestFace(camPos(3));
+    if (guest.stage === 0 && ch === 3) {   // 승강장 끝(16m)이면 앞뒤가 안 보임 → 카메라 앞 9.5m에 정면으로 (바뀌는 순간은 화면 전환에 가려짐)
+      const p = vec(CH3_CUT_POS);
+      guest.obj.position.copy(p); guest.hidden = false; guest.obj.visible = true;
+      guestFace(camPos(3));
+    }
     state.cctv = ch; ui.cctv(cctvInfo(ch));
     audio.play('static', { volume: 0.6 });
     log('cut', ch, guest.obj.userData.pose || null);
@@ -620,6 +662,22 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
     audio.play('static', { volume: 0.4 });
     state.control = ctl;
   }
+
+  // 짧게 당겨 보기: 화면 fov를 sec초 동안 좁혔다가 되돌림 (수칙 3 얼굴 확인 — 답을 글로 알려 주지 않고 눈으로 보게)
+  function zoom(toFov = BASE_FOV * 0.62, sec = 1.2) {
+    if (zoomTask) zoomTask.dead = true;
+    const setFov = f => { cam.fov = f; cam.updateProjectionMatrix(); };
+    const ease = x => x * x * (3 - 2 * x);
+    zoomTask = run(function* () {
+      const tin = Math.min(0.28, sec * 0.25), tout = Math.min(0.4, sec * 0.35), hold = Math.max(0, sec - tin - tout);
+      for (let t = 0; t < tin; t += STEP) { setFov(BASE_FOV + (toFov - BASE_FOV) * ease(t / tin)); yield; }
+      setFov(toFov); yield hold;
+      for (let t = 0; t < tout; t += STEP) { setFov(toFov + (BASE_FOV - toFov) * ease(t / tout)); yield; }
+      setFov(BASE_FOV); zoomTask = null;
+    }, 'persist');
+    log('zoom', +toFov.toFixed(1), sec);
+  }
+  function resetZoom() { if (zoomTask) { zoomTask.dead = true; zoomTask = null; } if (cam.fov !== BASE_FOV) { cam.fov = BASE_FOV; cam.updateProjectionMatrix(); } }
 
   // ── 무전 ──
   function* radioLine(line, mode = 'rx') {
@@ -673,28 +731,63 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
     for (const o of world.occluders || []) set.add(o);
     rayList = [...set]; rayListN = world.interactables ? world.interactables.size : 0;
   }
+  // 상자 위에서 시선(반직선)에 가장 가까운 점 (두 번 투영해 근사)
+  const tmpQ = new THREE.Vector3(), tmpP = new THREE.Vector3(), boxCache = new Map();
+  function nearestOnBox(box, o, d, out) {
+    let t = Math.max(0, tmpP.copy(box.getCenter(tmpC)).sub(o).dot(d));
+    box.clampPoint(tmpP.copy(d).multiplyScalar(t).add(o), out);
+    for (let i = 0; i < 2; i++) { t = Math.max(0, tmpP.copy(out).sub(o).dot(d)); box.clampPoint(tmpP.copy(d).multiplyScalar(t).add(o), out); }
+    return out;
+  }
+  // 대상의 월드 상자 (매 프레임 다시 재지 않게 0.25초 캐시 — 문·게이트는 움직이므로 오래 두지 않음)
+  function boxOf(id, r) {
+    let c = boxCache.get(id);
+    if (!c) { c = { box: new THREE.Box3(), t: -9 }; boxCache.set(id, c); }
+    if (frameT - c.t > 0.25 || frameT < c.t) { c.box.setFromObject(r); c.t = frameT; }
+    return c.box;
+  }
+  function blockedTo(p, d) {
+    if (!(world.occluders || []).length) return false;
+    tmpP.copy(p).sub(tmpV).normalize();
+    ray.set(tmpV, tmpP); ray.far = Math.max(0, d - 0.06); ray.near = 0;
+    let hs = [];
+    try { hs = ray.intersectObjects(world.occluders, true); } catch (e) { hs = []; }
+    return hs.some(h => h.object.visible && !interactInfo(h.object));
+  }
   function findTarget() {
     const roots = world.interactables; if (!roots || !roots.size) return null;
     cam.getWorldPosition(tmpV); cam.getWorldDirection(tmpD);
-    ray.set(tmpV, tmpD); ray.far = 2.0; ray.near = 0;
+    ray.set(tmpV, tmpD); ray.far = AIM_FAR; ray.near = 0;
     if (!rayList || rayListN !== roots.size) buildRayList();
     const list = rayList;
-    let hits = [];
+    let hits = [], wallAt = Infinity;
     try { hits = ray.intersectObjects(list, true); } catch (e) { hits = []; }
     for (const h of hits) {
       if (!h.object.visible) continue;
       const info = interactInfo(h.object);
       if (info) return { id: info.id, label: info.label, dist: h.distance };
-      break; // 벽이 먼저 맞으면 없음
+      wallAt = h.distance; break; // 벽이 먼저 맞음 → 원뿔 판정은 그 벽 앞쪽만
     }
-    // 작은 물건(스위치·버튼)을 위해 시선 근처 원뿔로 한 번 더
-    let best = null, bestA = 0.16;
+    // 원뿔 허용치: 화면 가운데에서 AIM_CONE(≈2.6°) 안에 들어온 가장 가까운 대상 (모니터·비상게이트·스위치를 '정확히' 겨누지 않아도)
+    let best = null;
     for (const [id, r] of roots) {
-      const to = tmpBox.setFromObject(r).getCenter(tmpC).sub(tmpV), d = to.length(); if (d > 1.8 || d < 0.05) continue;
-      const a = tmpD.angleTo(to.normalize()); if (a > bestA) continue;
-      ray.set(tmpV, to); ray.far = d - 0.05;
-      const block = (world.occluders || []).length ? ray.intersectObjects(world.occluders, true).find(h => !interactInfo(h.object) && h.object.visible) : null;
-      if (block) continue;
+      if (!r || r.visible === false) continue;
+      const q = nearestOnBox(boxOf(id, r), tmpV, tmpD, tmpQ);
+      const to = tmpP.copy(q).sub(tmpV), d = to.length();
+      if (d > AIM_FAR || d > wallAt + 0.15) continue;
+      const a = d < 0.05 ? 0 : tmpD.angleTo(to);
+      if (a > AIM_CONE) continue;
+      if (best && d >= best.dist) continue;
+      if (blockedTo(q, d)) continue;
+      best = { id, label: (r.userData.interact || {}).label || id, dist: d };
+    }
+    if (best) return best;
+    // 작은 물건(스위치·버튼)을 위해 시선 근처 넓은 원뿔(물건 중심 기준)로 한 번 더
+    let bestA = 0.16;
+    for (const [id, r] of roots) {
+      const c = boxOf(id, r).getCenter(tmpQ), d = c.distanceTo(tmpV); if (d > 1.8 || d < 0.05) continue;
+      const a = tmpD.angleTo(tmpC.copy(c).sub(tmpV)); if (a > bestA) continue;
+      if (blockedTo(c, d)) continue;
       bestA = a; best = { id, label: (r.userData.interact || {}).label || id, dist: d };
     }
     return best;
@@ -794,6 +887,7 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
   function objective(text, hintPos) {
     state.objective = text || null; objHint = hintPos ? vec(hintPos) : null; objT = 0;
     ui.objective(state.objective);
+    log('objective', state.objective);
   }
   function hintCheck() {
     if (!state.objective || state.cctv != null || clipOpen) return;
@@ -816,6 +910,7 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
     kill(t => t.scope === 'beat');
     for (const [k, w] of watchers) if (!w.persist) watchers.delete(k);
     state.beat = id; beatT = 0; cctvTime = {}; local = {}; g.local = local;
+    guest.blinks = 0; breathBeat = null; guest.held = false;   // 응시 깜빡임·경고 숨소리는 비트마다 새로
     resetRadio();
     ui.clock(CLOCK[id] || '');
     if (CLOCK[id] && typeof world.setClock === 'function') { try { world.setClock(CLOCK[id]); } catch (e) { console.error(e); } } // 역무실 벽시계
@@ -846,6 +941,7 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
     for (const [name] of [...slots]) remove(name);
     exitCctv(); if (clipOpen) closeClip(); if (journalOpen) closeJournal();
     blackout = 0; for (const k in zoneOff) delete zoneOff[k]; endDark = false; dyingDark = false; stareCool = 0; overFlash = 0; subHiUntil = 0; peek = null;
+    resetZoom();
     if (flashKill > 0) { flashKill = 0; if (renderer.flashlight) renderer.flashlight.on = state.flashlight; }
     radio.rx = radio.busy = false; radio.held = false; state.control = true;
     fx.collapse = 0; fx.fade = 1; fx.red = 0; fx.flash = 0; fx.shake = 0;
@@ -901,6 +997,7 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
   // → 정적 3초 → 뒤에서 beep → 돌아보면 손님 → 근무일지
   function startGameOver() {
     state.mode = 'dying'; dyingDark = false; overFlash = 0;
+    endDark = false; resetZoom();               // 02:40 문을 열어 끝난 경우도 같은 연출(조명이 확 켜졌다가 뭉개짐)
     state.deaths++;
     const quick = state.deaths >= 2;            // 두 번째 죽음부터: 정적을 줄이고, UI도 짧은 연출(info.quick)
     exitCctv(); if (clipOpen) closeClip(); if (journalOpen) closeJournal();
@@ -956,12 +1053,13 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
   function retry() { if (state.mode !== 'over') return; auOpt('init'); auOpt('stopAll'); restore(); }
   // 화면 위 것들을 전부 치움 (UI의 추가 API reset이 있으면 그걸, 없으면 아는 것만)
   function uiReset() {
+    black.on = false;                            // UI reset이 검은 화면도 걷음
     if (uiRaw && typeof uiRaw.reset === 'function') { ui.reset(); return; }
     ui.subtitle(null, {}); ui.prompt(null); ui.objective(null); ui.cctv(null); ui.fadeBlack(false, 0); ui.hud(true);
   }
 
   // ── intro 건너뛰기: E를 1초(실제 시간) 길게 누르면 b0030으로 ──
-  // 처음 보는 사람에게는 안내를 바로 띄우지 않음: 한 번 본 적이 있거나, intro 중에 키를 누르면 보임
+  // 안내: 한 번 본 적이 있거나, intro 중에 키를 누르거나, 첫 판이라도 intro 3초가 지나면 보임
   function setSkipHint(v) {
     const k = v == null ? null : Math.round(v * 50) / 50;
     if (k === skip.shown) return;
@@ -976,7 +1074,7 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
       if (skip.t0 == null) skip.t0 = now - skip.p * SKIP_HOLD * 1000;
       skip.p = Math.min(1, (now - skip.t0) / (SKIP_HOLD * 1000)); skip.wake = frameT;
     } else { skip.t0 = null; skip.p = Math.max(0, skip.p - rdt * 2); }
-    const show = skip.p > 0 || introSeen || frameT - skip.wake < 3;
+    const show = skip.p > 0 || introSeen || frameT - skip.wake < 3 || beatT >= SKIP_HINT_AT;   // 첫 판에도 3초 뒤부터
     setSkipHint(show ? skip.p : null);
     if (skip.p >= 1) skipIntro();
   }
@@ -1002,8 +1100,9 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
     exitCctv(); ui.objective(null); ui.prompt(null); ui.hud(false);
     input.unlock();
     const s = Math.floor(state.playT);
-    // time = 역 시계(02:40 — 여기까지). 실제로 걸린 시간은 playTime으로 따로
-    ui.endCard({ violations: state.violations, time: CLOCK.end || '02:40', playTime: `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }, () => restartAll());
+    // time = 역 시계(02:40 — 여기까지). 실제로 걸린 시간은 playTime으로 따로. rows·hook = 근무일지 마지막 줄과 2장 훅(UI가 그림)
+    ui.endCard({ violations: state.violations, time: CLOCK.end || '02:40', playTime: `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`,
+      rows: ENDCARD ? ENDCARD.rows : undefined, hook: ENDCARD ? ENDCARD.hook : undefined }, () => restartAll());
   }
   function restartAll() { auOpt('init'); auOpt('stopAll'); resetRun(); uiReset(); state.mode = 'play'; state.paused = false; input.lock(); enterBeat(ORDER[0]); }
 
@@ -1034,6 +1133,8 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
       if (state.mode === 'over') { if (e.action === 'radio') retry(); continue; }
       if (state.mode !== 'play') continue;
       if (e.action === 'pause') {
+        // 멈춤 중 Esc는 아무것도 안 함: 재개는 '계속하기'나 화면 클릭으로만(포인터 락은 클릭이 있어야 걸림 — Esc로 풀면 시점이 죽은 채 진행됨)
+        if (state.paused) continue;
         if (frameT - lastLockLoss < 0.35) continue;   // 같은 Esc로 포인터 락이 먼저 풀림(아래에서 처리됨)
         if (state.cctv != null) exitCctv();
         else if (journalOpen) closeJournal();
@@ -1067,9 +1168,16 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
     }
     setPaused(true);
   });
-  // 화면 클릭: 진행 중인데 포인터 락이 풀려 있으면 다시 잡음 (멈춤 해제는 UI의 '계속하기'나 Esc)
-  input.onCanvasClick(() => {
-    if (state.mode === 'play' && !state.paused && !input.isLocked()) input.lock();
+  // 화면 클릭: 진행 중인데 포인터 락이 풀려 있으면 다시 잡음. 멈춤 중이면 이어 하기(멈춤 패널 안을 누른 건 빼고)
+  input.onCanvasClick(e => {
+    if (state.mode !== 'play') return;
+    if (state.paused) {
+      const t = e && e.target;
+      if (t && t.closest && t.closest('.p-in, .u-set')) return;
+      pauseHandlers.resume();
+      return;
+    }
+    if (!input.isLocked()) input.lock();
   });
   if (typeof input.onLockError === 'function') input.onLockError(() => { if (state.mode === 'play' && !state.paused) ui.toast('화면을 클릭하면 계속합니다', 2600); });
   if (uiRaw && typeof uiRaw.onSettings === 'function') uiRaw.onSettings(s => {
@@ -1144,7 +1252,10 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
     try { world.update && world.update(rdt, frameT); } catch (e) { console.error('[game] world.update', e); }
     cam.getWorldPosition(listenerPos); cam.getWorldDirection(listenerFwd);
     audio.setListener(listenerPos, listenerFwd);
-    R('render', rdt, frameT);
+    // 멈춤 중이거나 검은 화면이 다 덮었으면 그리지 않음(마지막 프레임이 그대로 남음) — 멈춤 뒤에 매 프레임 수백 draw call을 버리지 않게
+    const covered = state.paused || (black.on && frameT >= black.at);
+    if (!covered) R('render', rdt, frameT);
+    g.rendered = !covered;
   }
 
   // ── 디버그 ──
@@ -1155,8 +1266,12 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
   const g = {
     THREE, scene, world, renderer, audio, ui, input, state, player, guest, ev, radio,
     flags, local, dt: STEP, timeScale: 1, verbose: false, logs,
-    A, vec, wait, until, say, caption, captionAt, subQuiet, sfx, run, walk, next, objective, violate, violateOnce, place, remove, setLayer,
-    hush: on => auOpt('hush', !!on), monitorCut, doorPos, markIntroSeen, skipIntro, log,
+    A, vec, wait, until, say, caption, captionAt, subQuiet, sfx, run, walk, next, objective, violate, violateOnce, fatal, place, remove, setLayer,
+    // 환경음 바닥: hush(on, fade=0.6, floor=0.12) — 소리 모듈이 floor를 모르면 그냥 끔
+    hush: (on, fade, floor) => (fade == null && floor == null ? auOpt('hush', !!on) : floor == null ? auOpt('hush', !!on, fade) : auOpt('hush', !!on, fade == null ? 0.6 : fade, floor)),
+    monitorCut, doorPos, markIntroSeen, skipIntro, log, zoom,
+    // 손님을 연출이 잡아 둠(on): 안 보이게 하고, 비트가 끝날 때까지 돌아오지 않음 (02:40 — 이제 문 앞에 있다)
+    guestHold: on => { if (on) { guestHide(); guest.held = true; } else { guest.held = false; } },
     checkpoint: () => { state.checkpoint = snapshot(); log('checkpoint', state.beat); },
     slot: n => slots.get(n) || null, slots, head: headOf, seen, looking, lit, watchLit, unwatch: k => watchers.delete(k), watchers,
     isDecided: n => { const s = slots.get(n); return !!(s && s.decided); }, decideNow: decideSlot,
@@ -1224,6 +1339,7 @@ export function createGame({ THREE, scene, world, renderer, audio: audioRaw, ui:
     get local() { return g.local; },
     get timeScale() { return g.timeScale; }, set timeScale(v) { g.timeScale = v; },
     get target() { return target; },
+    get skipP() { return skip.p; },   // intro 건너뛰기 진행(0..1) — 테스트가 실제 시간 대신 게임 상태로 판정
     key(code, down = true) { input.inject(code, down); },
     press(code) { input.inject(code, true); input.inject(code, false); },
     slots: () => [...slots.values()].map(s => ({ name: s.name, kind: s.kind, pos: s.obj.position.toArray().map(v => +v.toFixed(2)), decided: !!s.decided })),

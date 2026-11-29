@@ -469,24 +469,26 @@ export const OFFICE_ATLAS = {
   board: [0, 0, 64, 40], calendar: [64, 0, 28, 40], poster: [92, 0, 36, 56], routeMap: [0, 40, 64, 32], keyBox: [64, 40, 24, 32],
   uniform: [0, 72, 32, 48], fan: [32, 72, 24, 24], thermos: [56, 72, 12, 24], mug: [68, 72, 8, 10],
   alu: [80, 72, 4, 4], darkPlastic: [84, 72, 4, 4], cream: [88, 72, 4, 4], wood: [92, 72, 4, 4], boxGreen: [96, 72, 4, 4], fanGray: [100, 72, 4, 4], hook: [104, 72, 4, 4], coffee: [108, 72, 4, 4], capRed: [112, 72, 4, 4], tray: [116, 72, 4, 4],
+  // 조명 스위치(3구, 1985년 베이클라이트 판) + 나무 받침 + 벽 배선 몰딩
+  switch3: [80, 80, 14, 18], swBlock: [96, 80, 18, 24], conduit: [120, 72, 4, 4],
 };
 def('officeProps', 128, 128, { alpha: true, text: true }, (x) => {
   const A = OFFICE_ATLAS;
   // 단색 칸
-  for (const [k, c] of [['alu', '#9a9d99'], ['darkPlastic', '#2a2b2d'], ['cream', '#c9c2aa'], ['wood', '#4a3828'], ['boxGreen', '#5c6a5a'], ['fanGray', '#7d8a90'], ['hook', '#3a3b3d'], ['coffee', '#2a1a12'], ['capRed', '#7a2a24'], ['tray', '#8a8c88']]) { const [X, Y, W, H] = A[k]; F(x, X, Y, W, H, c); }
-  // 근무 교대표(화이트보드): 지워진 글씨 자국 위에 새로 쓴 '김지우'
-  { const [X, Y, W, H] = A.board;
+  // 빨강은 수칙·비상등·이름 전용: 소품의 붉은 기는 갈색 쪽으로 눌러 둠(보온병 뚜껑 등)
+  for (const [k, c] of [['alu', '#9a9d99'], ['darkPlastic', '#2a2b2d'], ['cream', '#c9c2aa'], ['wood', '#4a3828'], ['boxGreen', '#5c6a5a'], ['fanGray', '#7d8a90'], ['hook', '#3a3b3d'], ['coffee', '#2a1a12'], ['capRed', '#4a3a32'], ['tray', '#8a8c88'], ['conduit', '#7f7c72']]) { const [X, Y, W, H] = A[k]; F(x, X, Y, W, H, c); }
+  // 근무 교대표(화이트보드): 지워진 글씨 자국 위에 새로 쓴 '김지우'. 다른 글씨는 읽히지 않는 마커 막대(3텍셀)로만:
+  // 작은 글씨·점은 160×90에서 잡음 덩어리가 되고, 읽히는 이름은 '김지우' 하나여야 눈이 그리로 감
+  { const [X, Y, W, H] = A.board, mk = '#5d6f97';
     F(x, X, Y, W, H, '#9a9d99'); F(x, X + 1, Y + 1, W - 2, H - 2, '#cdcfc6');
-    for (let i = 0; i < 70; i++) P(x, X + R(2, W - 2), Y + R(2, H - 2), 'rgba(150,154,150,0.35)');
-    blot(x, X + 40, Y + 31, 11, 3, 'rgba(120,130,150,0.35)', 0.55);        // 지운 이름 자국(읽을 수 없음)
-    // 마커는 바랜 파랑·회색(160×90에서 검은 잡음 덩어리로 보이지 않게 대비를 낮춤), 새로 쓴 '김지우'만 조금 진함
-    text(x, '근무 교대표', X + 3, Y + 2, 10, '#4a5f8e', { font: 'Galmuri9' });
-    F(x, X + 2, Y + 13, W - 4, 1, '#8a8e96'); F(x, X + 2, Y + 26, W - 4, 1, '#9a9ea4'); F(x, X + 24, Y + 13, 1, H - 15, '#9a9ea4');
-    text(x, '주간', X + 3, Y + 15, 10, '#55565c', { font: 'Galmuri9' });
-    text(x, '야간', X + 3, Y + 28, 10, '#55565c', { font: 'Galmuri9' });
-    for (const [lx, ly, n] of [[27, 17, 9], [38, 19, 7], [49, 16, 10], [28, 22, 12], [45, 22, 8]]) for (let i = 0; i < n; i++) P(x, X + lx + i, Y + ly + (i % 3 === 1 ? 1 : 0), '#6a7ca6');
-    text(x, '김지우', X + 27, Y + 28, 10, '#2c4f9a', { font: 'Galmuri9' });
-    F(x, X + 4, Y + H - 3, 6, 1, '#a8362c'); F(x, X + 12, Y + H - 3, 5, 1, '#26375f');   // 받침대의 마커
+    for (let i = 0; i < 40; i++) P(x, X + R(2, W - 2), Y + R(2, H - 2), 'rgba(150,154,150,0.25)');
+    blot(x, X + 40, Y + 31, 11, 3, 'rgba(120,130,150,0.22)', 0.5);         // 지운 이름 자국(읽을 수 없음)
+    F(x, X + 3, Y + 4, 26, 3, mk);                                            // 제목줄
+    F(x, X + 2, Y + 12, W - 4, 1, '#9a9ea4'); F(x, X + 2, Y + 25, W - 4, 1, '#9a9ea4'); F(x, X + 21, Y + 12, 1, H - 14, '#9a9ea4');
+    F(x, X + 4, Y + 17, 12, 3, mk); F(x, X + 4, Y + 30, 12, 3, mk);           // 주간 / 야간
+    F(x, X + 25, Y + 16, 14, 3, mk); F(x, X + 44, Y + 16, 15, 3, mk);         // 주간 근무자들
+    text(x, '김지우', X + 25, Y + 27, 10, '#2c4f9a', { font: 'Galmuri9' });
+    F(x, X + 4, Y + H - 3, 6, 1, '#6a4a3c'); F(x, X + 12, Y + H - 3, 5, 1, '#26375f');   // 받침대의 마커
   }
   // 2026년 달력(약국 판촉 달력): 바랜 산 그림, 숫자는 점 격자, 일요일은 빨강, 하루에 빨간 동그라미
   { const [X, Y, W, H] = A.calendar;
@@ -549,12 +551,30 @@ def('officeProps', 128, 128, { alpha: true, text: true }, (x) => {
     for (let k = 0; k < 12; k++) { const a = k / 12 * 6.283; line(x, c + Math.cos(a) * 3, cy + Math.sin(a) * 3, c + Math.cos(a) * 10, cy + Math.sin(a) * 10, '#7c807e'); }
     disc(x, c, cy, 2.4, '#5c6a72'); P(x, c, cy, '#c9c2aa');
   }
-  // 보온병(꽃무늬 바랜 주황, 은색 띠), 머그컵(흰 도자기 + 파란 줄)
+  // 보온병(바랜 국방색 몸통, 꽃무늬는 거의 지워짐, 탁한 은색 띠), 머그컵(흰 도자기 + 파란 줄)
   { const [X, Y, W, H] = A.thermos;
-    F(x, X, Y, W, H, '#8a4a34'); F(x, X, Y, W, 4, '#9a9d99'); F(x, X, Y + H - 3, W, 3, '#9a9d99'); F(x, X, Y + 4, W, 1, '#5a5c58');
-    for (let i = 0; i < 9; i++) { const fx0 = X + RI(1, W - 3), fy = Y + RI(6, H - 6); P(x, fx0, fy, '#d8c8a0'); P(x, fx0 + 1, fy, '#c8b088'); P(x, fx0, fy + 1, '#c8b088'); }
+    F(x, X, Y, W, H, '#5a584c'); speck(x, X, Y + 5, W, H - 8, '#5a584c', 14, 0.08);
+    F(x, X, Y, W, 4, '#7d807c'); F(x, X, Y + H - 3, W, 3, '#7d807c'); F(x, X, Y + 4, W, 1, '#45463f');
+    for (let i = 0; i < 3; i++) { const fx0 = X + RI(1, W - 3), fy = Y + RI(7, H - 7); P(x, fx0, fy, '#8a8670'); P(x, fx0 + 1, fy, '#7a7662'); }
   }
   { const [X, Y, W, H] = A.mug; F(x, X, Y, W, H, '#c9c5b8'); F(x, X, Y + 3, W, 2, '#3e5a7a'); F(x, X, Y, W, 1, '#e0ddd2'); }
+  // 조명 스위치 판(3구): 누렇게 바랜 아이보리 베이클라이트, 검은 테, 큰 시소 스위치 셋, 위에 주황 표시등 창(빛은 world의 번짐 판이 냄)
+  { const [X, Y, W, H] = A.switch3;
+    F(x, X, Y, W, H, '#2a2622'); F(x, X + 1, Y + 1, W - 2, H - 2, '#d6ccaf'); F(x, X + 1, Y + H - 2, W - 2, 1, '#a89d80');
+    speck(x, X + 1, Y + 1, W - 2, H - 2, '#d6ccaf', 10, 0.05);
+    F(x, X + 5, Y + 2, 4, 2, '#1c120c'); F(x, X + 6, Y + 2, 2, 1, '#6a3414');                  // 표시등 창
+    for (let k = 0; k < 3; k++) {                                                                // 시소 스위치: 위는 빛 받는 면, 아래는 그늘
+      const sx = X + 2 + k * 4;
+      F(x, sx - 1, Y + 5, 4, 10, '#4a4236'); F(x, sx, Y + 6, 2, 4, '#f1ead6'); F(x, sx, Y + 10, 2, 4, '#9c927a');
+    }
+    F(x, X + 1, Y + H - 3, W - 2, 1, '#bdb294');
+  }
+  // 스위치 나무 받침(노출 배선 시절 벽에 덧댄 짙은 나무 토막): 크림 벽에서 멀리서도 짙은 사각으로 읽힘
+  { const [X, Y, W, H] = A.swBlock;
+    F(x, X, Y, W, H, '#3e2e22'); for (let j = 0; j < H; j += 3) F(x, X, Y + j, W, 1, '#35271c');
+    F(x, X, Y, W, 1, '#56412f'); F(x, X, Y + H - 1, W, 1, '#271d15'); speck(x, X, Y, W, H, '#3e2e22', 20, 0.12);
+    P(x, X + 2, Y + 2, '#8a8478'); P(x, X + W - 3, Y + H - 3, '#8a8478');                       // 나사
+  }
 });
 
 // ─────────────────────────────────────────────
@@ -620,7 +640,7 @@ export function faceTex(kind) {
 // 얼굴은 생김새를 그리지 않고 그늘만: 눈두덩·코 밑·입·턱 밑이 조금 어두울 뿐. 귀엽거나 만화 같은 기호 금지.
 const FIG = {
   // 조끼는 형광 라임이 아니라 오래 빨아 바랜 올리브 회색, 피부는 손전등(따뜻한 빛)에 주황으로 뜨지 않게 채도를 낮춤
-  senior: { top: '#2a303d', bottom: '#24262b', shoe: '#141414', skin: '#665649', hair: '#4a4844', vest: '#4b4e3d', band: '#5a5c55', collar: '#2a303d' },
+  senior: { top: '#2a303d', bottom: '#24262b', shoe: '#141414', skin: '#665649', hair: '#4a4844', vest: '#3c3f37', band: '#5a5c55', collar: '#2a303d' },
   drunk: { top: '#3a3b41', bottom: '#2b2c32', shoe: '#1d1814', skin: '#826c60', hair: '#181615', shirt: '#7c776a', tie: '#3d2426' },
   passenger: { top: '#3c3f47', bottom: '#2a2e38', shoe: '#55565a', skin: '#836f64', hair: '#191716', quilt: true },
   seated: { top: '#2e3336', bottom: '#25262b', shoe: '#18191b', skin: '#78665b', hair: '#171514', hood: true },

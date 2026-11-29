@@ -28,7 +28,22 @@ python3 -m http.server 8100
 # 브라우저에서 http://localhost:8100
 ```
 
-헤드폰 권장. 키보드와 마우스가 있는 컴퓨터용.
+헤드폰 권장. 키보드와 마우스가 있는 컴퓨터용. 런타임에 외부 네트워크를 쓰지 않는다(글꼴·라이브러리 전부 `vendor/`).
+
+### 웹 호스트용 빌드
+
+```bash
+python3 tools/build_web.py      # dist/에 실행 파일만 모음 (.glb를 못 올리는 호스트용으로 인물 모델을 glTF JSON으로 바꿈)
+```
+
+### 글꼴 다시 만들기
+
+한글 글꼴은 쓰는 글자만 남긴 서브셋이다(KS X 1001 한글 2,350자 + 코드에 쓰인 글자). 새 문구에 그 밖의 글자를 쓰면 다시 만든다.
+
+```bash
+npm install                                   # Galmuri 원본
+python3 tools/subset_fonts.py /path/to/ttf    # Google Fonts 저장소의 SongMyung·NotoSansKR·NanumPenScript·NanumGothicCoding TTF가 있는 폴더
+```
 
 ## 조작
 
@@ -57,7 +72,7 @@ python3 -m http.server 8100
 | `js/world.js`, `js/textures.js` | 역 전체 지오메트리, 형광등 구역, 충돌, 캔버스 픽셀 텍스처 |
 | `js/props.js` | 인물과 괴물(선임, 취객, 손님, 어둑시니, 덩어리 등) 저폴리 모델 |
 | `js/render.js` | 저해상도 + 손전등 합성 셰이더, CCTV, 화면 연출 |
-| `js/audio.js` | Web Audio로 전부 합성한 소리와 말소리 |
+| `js/audio.js` | Web Audio로 전부 합성한 소리(대사는 자막 + 무전·전화 잡음 리듬, 사람 목소리 합성 없음) |
 | `js/ui.js`, `css/ui.css` | 수칙지, 근무일지, 자막, 무전기, CCTV 표시, 시작·게임오버 화면 |
 | `js/game.js`, `js/beats.js`, `js/input.js`, `js/main.js` | 게임 루프, 비트 진행, 수칙 판정, 손님, 체크포인트 |
 | `SPEC.md` | 모듈 간 API 계약과 설계 규칙 |
@@ -69,8 +84,8 @@ Playwright로 헤드리스 브라우저에서 실제 페이지를 처음부터 �
 ```bash
 pip install playwright && playwright install chromium
 python3 -m http.server 8100 &
-python3 tests/playthrough.py                                                    # 실제 index.html, 117개 검사
-python3 tests/game_run.py "http://localhost:8100/tests/game.html?real=render,world,props"   # 로직 69개 검사
+python3 tests/playthrough.py                                                    # 실제 index.html, 처음부터 끝까지
+python3 tests/game_run.py "http://localhost:8100/tests/game.html?real=render,world,props"   # 로직 검사
 python3 tests/shot.py http://localhost:8100/index.html out.png 1500             # 스크린샷 + 콘솔 에러
 ```
 

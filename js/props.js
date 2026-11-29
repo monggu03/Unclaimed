@@ -158,7 +158,7 @@ function senior() {
       const v = limb(J.pel.clone().add(V(0, 0.08, 0)), J.chest.clone().add(V(0, -0.02, 0)), d.waistR + 0.018, d.chestR + 0.012, 8, d.depth + 0.04);
       // 근무복 깃(목을 덮음: 가까이서 손전등에 목이 하얗게 뜨지 않게)
       const collar = limb(J.chest.clone().add(V(0, -0.01, 0)), J.neckTop.clone().add(V(0, -0.025, 0)), 0.068, 0.058, 8, 0.95);
-      parts.more = [[cloth('#4b4e3d', 'vest'), [v]], [cloth('#262c3a', 'plain'), [collar]]];
+      parts.more = [[cloth('#3c3f37', 'vest'), [v]], [cloth('#262c3a', 'plain'), [collar]]];
     },
     onHead(h, d) { // 근무모(천 모자): 머리를 감싸는 낮은 둥근 정수리 + 크고 깊게 내려온 챙. 머리 숙임과 합쳐 눈까지 가림
       const crown = new THREE.SphereGeometry(d.headR * 1.05, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.84, 1.08).translate(0, d.headR * 0.27, 0.004);
@@ -285,7 +285,7 @@ function guest() {
 
 // 어둑시니: 사람 모양 그림자. 손님(부피 있는 완전 검정 사람, 테두리가 칼같음)과 달리 '벽면에 번진 사람 모양 어둠':
 // 사람 체형(figures.glb의 man, 팔만 조금 김)을 앞뒤로 종이 한 장(z 0.08)만큼 납작하게 눌러, 낮은 빛에 던져진 그림자처럼 위로 갈수록 넓게(사다리꼴).
-// 테두리는 같은 자리(어긋남 없이)에서 법선으로 부풀린 껍질 두 겹을 화면 공간 디더(4×4 Bayer)로 듬성듬성 찍어 반그림자처럼 번지게 한다.
+// 테두리는 같은 자리(어긋남 없이)에서 법선으로 부풀린 껍질 두 겹을 저해상도 격자 블록 디더(초당 8번 끓음)로 듬성듬성 찍어 반그림자처럼 번지게 한다.
 // 그림자라서 손전등 그림자를 드리우지 않는다. setGrowth(0..1)로 길게 늘어나며 위가 앞(-z, 보는 사람 쪽)으로 숙어 천장을 타고 넘어온다.
 const SHADOW_LEAN = 0.65, SHADOW_TALL = 0.8;
 // 법선 방향으로 부풀린 껍질. 같은 자리 정점(UV 이음매로 쪼개진 것)은 법선을 합쳐서 밀어 틈이 안 생기게
@@ -300,18 +300,38 @@ function inflate(geo, off) {
   g.computeBoundingSphere();
   return g;
 }
-// 화면 공간 디더 알파: 불투명 패스에서 op 비율만큼만 픽셀을 남김(정렬·이중 패스 없음, 160×90에서 점묘처럼 번짐)
+// 화면 공간 디더 알파: 불투명 패스에서 op 비율만큼만 남김(정렬·이중 패스 없음).
+// 라운드 2: 고정 4×4 Bayer는 손전등 원 안(480×270 패스)에서 1픽셀 격자 = 신문 인쇄 망점처럼 보였음 →
+//   저해상도 픽셀 격자에 맞춘 블록(160×90 한 칸 = 480×270 패스에서 3×3)으로 판정하고,
+//   문턱값은 블록마다 hash + 느린 값 잡음으로 초당 8번 새로 뽑아 가장자리가 연기처럼 끓게 한다.
+// uPx(이 패스에서 저해상도 한 칸의 픽셀 수)와 uTick(8fps 칸)은 메시 onBeforeRender에서 렌더 타깃 너비로 정함.
+const DITHER_U = { uPx: { value: 1 }, uTick: { value: 0 } };
+const DITHER_FPS = 8, LOW_W = 160;
+function ditherBeforeRender(renderer) {
+  const rt = renderer.getRenderTarget();
+  const w = rt ? rt.width : renderer.domElement.width;
+  DITHER_U.uPx.value = Math.max(1, Math.round(w / LOW_W));   // 160×90 → 1, 480×270 → 3, CCTV 80×45 → 1
+  DITHER_U.uTick.value = Math.floor(performance.now() / 1000 * DITHER_FPS) % 4096;
+}
 const DITHER = op => phong('dither:' + op, () => {
   const m = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide });
   m.onBeforeCompile = sh => {
+    sh.uniforms.uPx = DITHER_U.uPx; sh.uniforms.uTick = DITHER_U.uTick;
     sh.fragmentShader = sh.fragmentShader.replace('void main() {', `
-const float BAYER4[16] = float[16](0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.);
+uniform float uPx, uTick;
+float dHash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float dNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(dHash(i), dHash(i + vec2(1, 0)), f.x), mix(dHash(i + vec2(0, 1)), dHash(i + vec2(1, 1)), f.x), f.y); }
 void main() {
-  { ivec2 q = ivec2(mod(gl_FragCoord.xy, 4.0)); if ((BAYER4[q.x + q.y * 4] + .5) / 16.0 > ${op.toFixed(3)}) discard; }`);
+  { vec2 b = floor(gl_FragCoord.xy / uPx);
+    float n = dNoise(b * .22 + vec2(uTick * .07, -uTick * .11));            // 느리게 흐르는 짙고 옅은 덩어리(연기)
+    if (dHash(b + vec2(uTick * 7.13, uTick * 3.71)) > ${op.toFixed(3)} + .6 * (n - .5)) discard; }`);
   };
-  m.customProgramCacheKey = () => 'unclaimed-dither-' + op;
+  m.customProgramCacheKey = () => 'unclaimed-dither2-' + op;
   return m;
 });
+// 디더 재질 메시: 패스마다 블록 크기·시각을 맞춤
+function ditherMesh(geo, op) { const m = new THREE.Mesh(geo, DITHER(op)); m.onBeforeRender = ditherBeforeRender; return m; }
 const keystone = ge => { const p = ge.attributes.position; for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) * (1 + 0.35 * Math.min(1.45, Math.max(0, p.getY(i))) / 1.45)); ge.computeBoundingSphere(); return ge; };
 // 사람 체형을 한 번 굽기(공용: 모든 어둑시니가 같이 씀 → dispose에서 안 지움)
 let SHADOW_BAKED = null;
@@ -352,15 +372,15 @@ function shadow() {
   const body = new THREE.Group(); body.name = 'shadowBody';
   const core = new THREE.Mesh(G.core, VOID()); core.name = 'face';
   // 테두리 번짐(반그림자): 안쪽 껍질 55% + 바깥 껍질 25% 디더, 위치 어긋남 없음(동심 껍질이라 글리치처럼 읽히지 않음)
-  const rim = new THREE.Mesh(G.rim, DITHER(0.55)); rim.name = 'rim';
-  const rim2 = new THREE.Mesh(G.rim2, DITHER(0.25)); rim2.name = 'rim2';
+  const rim = ditherMesh(G.rim, 0.55); rim.name = 'rim';
+  const rim2 = ditherMesh(G.rim2, 0.25); rim2.name = 'rim2';
   body.add(core, rim, rim2);
   body.scale.z = 0.08;
   g.add(body);
   // 발밑 웅덩이: 바닥에 번진 어둠(몸과 따로, 숙지 않음). 자랄수록 넓어짐
   const pool = new THREE.Group(); pool.name = 'shadowPool';
   for (const [rx, rz, op, y] of [[0.36, 0.24, 0.7, 0.006], [0.62, 0.42, 0.4, 0.005], [0.95, 0.66, 0.18, 0.004]]) {
-    const m = new THREE.Mesh(new THREE.CircleGeometry(1, 12).rotateX(-Math.PI / 2).scale(rx, 1, rz).translate(0, y, 0.02), DITHER(op));
+    const m = ditherMesh(new THREE.CircleGeometry(1, 12).rotateX(-Math.PI / 2).scale(rx, 1, rz).translate(0, y, 0.02), op);
     pool.add(m);
   }
   g.add(pool);
@@ -433,16 +453,20 @@ function extinguisher() {
 const RIG_PARENT = { hips: null, spine: 'hips', chest: 'spine', neck: 'chest', head: 'neck' };
 for (const s of ['L', 'R']) Object.assign(RIG_PARENT, { ['shoulder.' + s]: 'chest', ['upperarm.' + s]: 'shoulder.' + s, ['forearm.' + s]: 'upperarm.' + s, ['hand.' + s]: 'forearm.' + s, ['fingers.' + s]: 'hand.' + s, ['thigh.' + s]: 'hips', ['shin.' + s]: 'thigh.' + s, ['foot.' + s]: 'shin.' + s });
 const KIND_VARIANT = { senior: 'senior', drunk: 'man', passenger: 'man', seated: 'man', faceless: 'woman', guest: 'guest' };
-let ASSETS = null, loading = null;
+let ASSETS = null, loading = null, lateLock = false;
 export const figureAssets = () => ASSETS;
+// 시간 초과로 대체 모델로 정해졌나(그러면 이 페이지에서는 끝까지 절차적 모델: 판 중간에 인물이 섞이지 않게)
+export const figureFallbackLocked = () => lateLock;
 // 게임 시작 전에 한 번 await. 실패해도 throw하지 않음(false → 절차적 모델).
-export function loadFigureAssets(url) {
+// opts.timeoutMs: 그 시간 안에 못 오면 false로 resolve하고 대체 모델로 정함. 늦게 도착한 모델은 버린다(이번 판에 안 씀).
+export function loadFigureAssets(url, opts = {}) {
   if (ASSETS) return Promise.resolve(true);
-  if (loading) return loading;
-  loading = (async () => {
+  if (lateLock) return Promise.resolve(false);
+  if (!loading) loading = (async () => {
     try {
       const { GLTFLoader } = await import('../vendor/jsm/loaders/GLTFLoader.js');
       const gltf = await new GLTFLoader().loadAsync(url || new URL('../vendor/makehuman/figures.glb', import.meta.url).href);
+      if (lateLock) { console.info('[props] 인물 모델이 시간 초과 뒤에 도착 — 이번 판에는 쓰지 않음'); return false; }
       const out = {};
       gltf.scene.traverse(o => { if (o.isSkinnedMesh && o.userData && o.userData.bones) out[o.name] = prepVariant(o); });
       for (const k of new Set(Object.values(KIND_VARIANT))) if (!out[k]) throw new Error('figures.glb에 체형 ' + k + ' 없음');
@@ -454,7 +478,18 @@ export function loadFigureAssets(url) {
       return false;
     }
   })();
-  return loading;
+  const ms = Number(opts && opts.timeoutMs);
+  if (!(ms > 0)) return loading;
+  const job = loading;
+  return new Promise(res => {
+    const timer = setTimeout(() => {
+      if (ASSETS) return res(true);
+      lateLock = true;
+      console.warn('[props] 인물 모델 ' + ms + 'ms 안에 안 옴 — 절차적 모델로 시작(늦게 와도 안 씀)');
+      res(false);
+    }, ms);
+    job.then(ok => { clearTimeout(timer); res(!!ok && !!ASSETS); }, () => { clearTimeout(timer); res(false); });
+  });
 }
 function prepVariant(o) {
   const meta = o.userData, geo = o.geometry, P = meta.pivots, hd = meta.head;

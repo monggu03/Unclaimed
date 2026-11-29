@@ -139,6 +139,7 @@ window.T = {
   look(yaw, pitch = 0) { cam.rotation.set(pitch * D, yaw * D, 0, 'YXZ'); return 'look'; },  // 손전등은 늦게 따라옴
   light(on) { r.flashlight.on = !!on; r.snap(); return 'light ' + !!on; },
   flicker(s) { r.flashlight.flicker(s); return 'flicker'; },
+  dip(d = 0.3, s = 0.15) { r.flashlight.dip(d, s); return 'dip'; },   // 반드시 한 번 어두워졌다 돌아옴
   fx(o) { Object.assign(r.fx, o); return JSON.stringify(r.fx); },
   cctv(ch) { return r.cctvMode(ch); },
   probe() {

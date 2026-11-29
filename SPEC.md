@@ -153,6 +153,15 @@ ui.toast(text)                             // 조작 안내 짧게
 - **props**: 인물 `userData.dispose()` — 그 인물만의 자원만 해제하고 공용 GLB 지오메트리는 지우지 않음.
 - **game**: onSettings로 위 설정을 각 모듈에 연결. shake < 0.3이면 점프스케어 회전 대신 컷. intro에서 E를 길게 누르면 건너뜀. 멈춤·탭 숨김·창 포커스 잃음·WebGL 컨텍스트 손실 때 멈춤.
 
+### 라운드 2 추가 API (polish-r2)
+- **ui**: `loading(text|null)`, `endCard({ violations, time?, playTime?, self?, hook? }, onRestart)`(const.js ENDCARD의 rows·hook을 그림. 빨간 펜은 1.2초 뒤에 나옴), `prompt(label)`(가운데 점이 고리로 바뀜). 패널은 role=dialog·aria-modal 속성을 달고, 포커스를 안에 가두고, 나머지 화면은 inert로 함. 멈춤을 풀면 키 캡처도 끝냄. input `clampMove(x, y, max=200)`.
+- **audio**: play `'trainFar'`(약 11.5초, 타임라인은 `TRAIN` export), `voice(…, { fake:true })`(가짜 무전: 닫히는 '칙' 없이 쉬익 꼬리 0.8초), `hush(on, fade, floor=0.12)`, `voiceDuration(…, { radio, fake })`.
+- **render**: `flashlight.dip(depth=0.3, dur=0.15)`. 확률이 아니라 반드시 한 번 어두워짐.
+- **world**: `chain.shake(strength=1)`. 상호작용 프록시(스위치·모니터·비상게이트)는 visible=false 재질이라 레이캐스트에만 잡힘.
+- **props**: `loadFigureAssets(url, { timeoutMs })`. 시간을 넘기면 대체 모델로 정하고, 늦게 온 결과는 버림.
+- **game**: 상호작용 판정은 2.6° 원뿔. 멈춤 중 Esc는 무시하고, 멈춤 중이거나 검은 화면일 때는 렌더를 건너뜀.
+- **02:40 엔딩**: 수칙지를 닫음 → CH3 컷 → 소등 → '김지우 씨.' ×2 → 문 바로 뒤에서 '…지우야.' → 10초 동안 선택. 문을 열면 수칙 6 게임오버, 버티면 trainFar → 끝 카드(03:15 회송 ← 타지 마).
+
 ## 공포 연출 원칙
 - 손님은 움직이는 순간 0초, 정면으로 오래 보여 주지 않기. 얼굴은 손전등 안에서도 흐림.
 - 큰 사건 직전 0.7초 무음.
