@@ -12,6 +12,12 @@ const SPLIT_X = [18.5], SPLIT_Z = [6.5, 9.5];
 const WALK_ZMAX = CHAIN_Z - 0.1;          // 계단참: 체인 10cm 앞까지
 const STAIR = { x0: 14, x1: 18 };
 const FLUORO = new THREE.Color(PALETTE.fluoro), EMER = new THREE.Color(PALETTE.emergency);
+// 대합실 비상등: 위치·거리·세기 배율(1.2 × 0.9)·붉은 채움
+export const EM = { pos: [9.4, 2.45, 0.8], dist: 5.5, k: 1.08, fill: 0.6 };
+// 바닥 유도등 번짐 판(벽·바닥): 크기(m)와 세기
+const GUIDE_HALO = { w: 0.9, h: 0.5, kWall: 0.3, kFloor: 0.22 };
+export const KEYBOX = { x0: 0.62, x1: 0.94, y0: 1.32, y1: 1.74 };   // 역무실 열쇠함(남쪽 벽 z 0, 남서쪽 구석)
+const PILOT = 0xff7a1a;                                             // 스위치 표시등(주황 네온)
 
 // 면 중심 → (구역, 반쪽). 대합실은 x 18.5 기준 서쪽(0)/동쪽+화장실(1)
 export function zoneOf(x, y, z) {
@@ -56,13 +62,13 @@ export function buildWorld(scene) {
   for (const n of ZONE_NAMES) Z[n] = makeZone(n);
   function makeZone(name) {
     const z = { name, mats: [[], []], light: null, baseI: 0, fill: 0.2, on: true, em: false, half: false, level: 1, k: 1, flickT: 0, flickNext: 0, tubes: [], sickT: 0 };
-    // 비상등(em): 붉은 채움 .8, 라이트 1.2배. 라이트는 emPos(대합실 쪽, 역무실 창 밖 손님 '뒤')로 옮겨 역무실 안에서 보면 손님이 붉은 바탕 위 검은 실루엣이 되게
+    // 비상등(em): 붉은 채움 EM.fill, 라이트 EM.k배. 라이트는 emPos(대합실 쪽, 역무실 창 밖 손님 '뒤')로 옮겨 역무실 안에서 보면 손님이 붉은 바탕 위 검은 실루엣이 되게
     z.apply = () => {
       const pb = [0, 1].map(p => z.on ? z.level * z.k * (z.half && p === 1 ? 0 : 1) : 0);
-      const fc = z.em ? EMER : FLUORO, fm = z.em ? 0.8 : 1;
+      const fc = z.em ? EMER : FLUORO, fm = z.em ? EM.fill : 1;
       for (let p = 0; p < 2; p++) for (const m of z.mats[p]) m.emissive.copy(fc).multiplyScalar(z.fill * pb[p] * fm * (m.userData.fillK || 1));
       if (z.light) {
-        z.light.intensity = z.baseI * (z.on ? z.level * z.k : 0) * (z.half ? 0.55 : 1) * (z.em ? 1.2 : 1);
+        z.light.intensity = z.baseI * (z.on ? z.level * z.k : 0) * (z.half ? 0.55 : 1) * (z.em ? EM.k : 1);
         z.light.color.copy(fc);
         if (z.em && z.emPos) z.light.position.copy(z.emPos);
         else if (z.half && z.halfPos) z.light.position.copy(z.halfPos); else if (z.fullPos) z.light.position.copy(z.fullPos);
@@ -349,8 +355,8 @@ export function buildWorld(scene) {
   box(6.33, DK.h + 0.06, 2.96, 6.42, DK.h + 0.1, 3.19, 'phone', { occl: false });
   // 역무실 소품(한 아틀라스 = 한 draw call): 근무 교대표, 2026 달력, 1985 안전 포스터, 노선도 액자, 열쇠함, 걸어 둔 근무복, 탁상 선풍기, 보온병·컵.
   // 문·창·스위치·책상 위 상호작용 물건·북서쪽 구석(어둑시니 자리)은 비워 둠. 전부 벽에 붙거나 가구 위라 걷는 길을 막지 않음(열쇠함만 충돌 상자)
-  { const AW = 128, e = 0.06;
-    const OP = k => { const [x, y, w, h] = OFFICE_ATLAS[k]; return { t: 'officeProps', r: [(x + e) / AW, 1 - (y + h - e) / AW, (x + w - e) / AW, 1 - (y + e) / AW] }; };
+  const OP = k => { const AW = 128, e = 0.06, [x, y, w, h] = OFFICE_ATLAS[k]; return { t: 'officeProps', r: [(x + e) / AW, 1 - (y + h - e) / AW, (x + w - e) / AW, 1 - (y + e) / AW] }; };
+  {
     const solid = k => OP(k);
     // 근무 교대표(남쪽 벽, 책상 뒤) + 마커 받침
     box(4.8, 1.12, 0.0, 6.0, 1.87, 0.025, { pz: OP('board'), side: solid('alu'), top: solid('alu'), bot: solid('alu') }, { occl: false });
@@ -359,12 +365,13 @@ export function buildWorld(scene) {
     plate('px', 0.006, 1.5, 2.38, 0.34, 0.49, OP('calendar'));
     // 노선도 액자(서쪽 벽, 소파 위)
     box(0.0, 1.22, 3.62, 0.03, 1.77, 4.68, { px: OP('routeMap'), side: solid('wood'), top: solid('wood'), bot: solid('wood') }, { occl: false });
-    // 북쪽 벽: 근무복(옷걸이 못), 안전 포스터, 열쇠함(문 옆)
+    // 북쪽 벽: 근무복(옷걸이 못), 안전 포스터
     box(4.13, 1.83, 5.95, 4.17, 1.87, 6.0, solid('hook'), { occl: false });
     plate('nz', 4.15, 1.47, 5.955, 0.52, 0.78, OP('uniform'));
     plate('nz', 5.02, 1.6, 5.995, 0.45, 0.7, OP('poster'));
-    box(5.88, 1.32, 5.93, 6.2, 1.74, 6.0, { nz: OP('keyBox'), side: solid('boxGreen'), top: solid('boxGreen'), bot: solid('boxGreen') }, { occl: false });
-    colliders.push({ x0: 5.88, z0: 5.93, x1: 6.2, z1: 6.0 });
+    // 열쇠함: 남서쪽 구석(남쪽 벽, 서류함 옆). 문·조명 스위치와 방 반대편 — 처음 하는 사람이 문 옆 초록 함을 스위치로 착각했음(라운드 2)
+    box(KEYBOX.x0, KEYBOX.y0, 0.0, KEYBOX.x1, KEYBOX.y1, 0.07, { pz: OP('keyBox'), side: solid('boxGreen'), top: solid('boxGreen'), bot: solid('boxGreen') }, { occl: false });
+    colliders.push({ x0: KEYBOX.x0, z0: 0, x1: KEYBOX.x1, z1: 0.07 });
     // 탁상 선풍기(서류함 위, 방 쪽을 봄)
     box(0.12, 1.7, 1.12, 0.32, 1.73, 1.32, solid('darkPlastic'), { occl: false });
     box(0.2, 1.73, 1.205, 0.235, 1.9, 1.235, solid('cream'), { occl: false });
@@ -392,6 +399,9 @@ export function buildWorld(scene) {
   monitorMesh.name = 'monitorScreen';
   root.add(monitorMesh);
   interact(monitorMesh, IDS.monitor, 'CCTV 보기');
+  // 모니터 판정 상자(보이지 않음): 화면 판(0.44×0.25)만이 아니라 브라운관 몸통 전체. interactables(Map)는 화면 판 그대로
+  { const [mx, my, mz] = MON, mh = hitBox(IDS.monitor, 'CCTV 보기', mx + 0.06, my + 0.26, mz, 0.56, 0.54, 0.62);
+    mh.name = 'hit:monitorBody'; mh.userData.interact = monitorMesh.userData.interact; }
   // 의자 (서쪽에 등받이, 동쪽=창을 봄)
   const CHA = ANCHORS.officeChair;
   const chair = solo('chair', () => {
@@ -420,7 +430,20 @@ export function buildWorld(scene) {
     box(GB[0] - 0.09, GB[1] - 0.01, GB[2] - 0.08, GB[0] + 0.09, GB[1] + 0.07, GB[2] + 0.08, { top: { t: 'gateBtn', rot: 1 }, side: 'deskSide', bot: null });
     box(GB[0] - 0.03, GB[1] + 0.07, GB[2] - 0.035, GB[0] + 0.03, GB[1] + 0.1, GB[2] + 0.025, { all: 'signal' });
   });
-  deskThing(IDS.lightSwitch, '조명 스위치', () => box(SW[0] - 0.035, SW[1] - 0.06, SW[2] - 0.04, SW[0] - 0.02, SW[1] + 0.06, SW[2] + 0.04, { nx: 'switchPlate', side: 'switchPlate' }), [SW[0] - 0.08, SW[1], SW[2], 0.12, 0.3, 0.26]);
+  // 조명 스위치(동쪽 벽 안쪽, 문 바로 왼쪽): 1985년식 3구 베이클라이트 판을 짙은 나무 받침에 올리고, 노출 배선 몰딩이 천장까지 올라감.
+  // 크림 벽 위 짙은 사각 + 세로 줄이라 방 어디서든 '스위치'로 읽힘. 주황 표시등은 발광 번짐 판(라이트 아님)이라 불을 꺼도 보임.
+  // 잡기 상자는 0.38×0.42(문 판정 z 4.8과 안 겹치게 z 4.31..4.69)
+  const WX = 6.9;   // 동쪽 벽 안쪽 면
+  deskThing(IDS.lightSwitch, '조명 스위치', () => {
+    box(WX - 0.025, SW[1] - 0.14, SW[2] - 0.1, WX, SW[1] + 0.14, SW[2] + 0.1, { nx: OP('swBlock'), side: OP('wood'), top: OP('wood'), bot: OP('wood') });
+    box(WX - 0.038, SW[1] - 0.09, SW[2] - 0.07, WX - 0.025, SW[1] + 0.09, SW[2] + 0.07, { nx: OP('switch3'), side: OP('darkPlastic'), top: OP('darkPlastic'), bot: OP('darkPlastic') });
+  }, [WX - 0.11, SW[1], SW[2], 0.22, 0.42, 0.38]);
+  // 배선 몰딩은 고정 소품(역무실 아틀라스 메시)에: 스위치 상호작용 상자(aim·원뿔 판정 중심)가 천장까지 늘어나지 않게
+  box(WX - 0.016, SW[1] + 0.14, SW[2] - 0.018, WX, CH, SW[2] + 0.018, { nx: OP('conduit'), side: OP('conduit'), top: null, bot: null }, { occl: false });
+  { const lampY = SW[1] + 0.09 - 0.18 * 2.5 / 18;   // 판 텍스처 위에서 2.5px = 표시등 창
+    halo('nx', WX - 0.038, lampY, SW[2], 0.04, 0.03, PILOT, 1.6);    // 표시등 알(가까이서 점)
+    halo('nx', WX - 0.038, lampY, SW[2], 0.15, 0.12, PILOT, 0.2);    // 번짐(160×90 어둠 속에서도 2~3칸 주황 점)
+  }
   // 벽시계 + 바늘
   const clock = new THREE.Group(); clock.name = 'wallClock';
   { const face = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.035, 16), [zmat('office', 0, 'darkMetal'), zmat('office', 0, 'clock'), zmat('office', 0, 'darkMetal')]);
@@ -517,8 +540,9 @@ export function buildWorld(scene) {
   plate('pz', 21.6, 0.45, 0.012, 0.5, 0.19, { t: 'exitGuide', basic: true });
   plate('px', 7.112, 0.45, 14.2, 0.5, 0.19, { t: 'exitGuide', basic: true });
   // 바닥 유도등: 벽과 바닥에 초록 빛 웅덩이
-  halo('pz', 21.6, 0.45, 0.012, 1.3, 0.8, PALETTE.sign, 0.5); halo('py', 21.6, 0.0, 0.2, 1.4, 0.75, PALETTE.sign, 0.42);
-  halo('px', 7.112, 0.45, 14.2, 1.3, 0.8, PALETTE.sign, 0.5); halo('py', 7.3, 0.0, 14.2, 0.75, 1.4, PALETTE.sign, 0.42);
+  // (라운드 2: 초록 번짐이 표지보다 커서 '색 포인트'가 과했음 → 판 0.9×0.5, 세기 .3/.22)
+  halo('pz', 21.6, 0.45, 0.012, GUIDE_HALO.w, GUIDE_HALO.h, PALETTE.sign, GUIDE_HALO.kWall); halo('py', 21.6, 0.0, 0.2, GUIDE_HALO.w, GUIDE_HALO.h, PALETTE.sign, GUIDE_HALO.kFloor);
+  halo('px', 7.112, 0.45, 14.2, GUIDE_HALO.w, GUIDE_HALO.h, PALETTE.sign, GUIDE_HALO.kWall); halo('py', 7.3, 0.0, 14.2, GUIDE_HALO.h, GUIDE_HALO.w, PALETTE.sign, GUIDE_HALO.kFloor);
   // 가짜 광고: 바랜 치과 (라이트박스)
   box(9.5, 0.98, 0, 10.5, 2.4, 0.08, { pz: null, side: 'lightbox', top: 'lightbox', bot: 'lightbox' }, { occl: false });
   plate('pz', 10.0, 1.69, 0.082, 0.92, 1.29, { t: 'adDentist', glow: 0.2 });   // 바랜 라이트박스: 불이 아직 약하게 들어옴
@@ -538,7 +562,8 @@ export function buildWorld(scene) {
   // 음료 자판기(남쪽 벽, 휴지통 옆): 진열창만 켜져 있어 어둠 속에서 차갑게 빛남
   box(27.2, 0, 0.0, 28.25, 1.82, 0.78, { pz: { t: 'vendFront', glow: 0.6 }, side: 'vendSide', top: 'vendSide', bot: null }, { col: true });
   box(27.17, 1.82, 0.0, 28.28, 1.9, 0.8, 'vendSide');
-  halo('py', 27.72, 0.0, 1.3, 1.8, 1.3, 0xd8e2dc, 0.3); halo('pz', 27.72, 1.1, 0.0, 2.4, 2.6, 0xd8e2dc, 0.14);
+  // 바닥 웅덩이는 약하게(.3은 바닥에 흰 판처럼 떴음, 라운드 2 → .14), 벽 번짐은 그대로
+  halo('py', 27.72, 0.0, 1.3, 1.8, 1.3, 0xd8e2dc, 0.14); halo('pz', 27.72, 1.1, 0.0, 2.4, 2.6, 0xd8e2dc, 0.14);
   // 개찰구: 함(10대: x 9.4 + 1.2k), 통로 9곳(units), 날개, 비상게이트, 난간
   const GZ0 = GATES.z - 0.65, GZ1 = GATES.z + 0.65;
   for (let k = 0; k <= GATES.units.length; k++) {
@@ -568,11 +593,17 @@ export function buildWorld(scene) {
     box(0, 0.08, -0.03, 0.05, 1.0, 0.03, 'metal');
   }, { zone: ['gates', 0] });
   gatePivot.add(gateLeaf); root.add(gatePivot);
-  const gateHit = hitBox(IDS.emergencyGate, '비상게이트', (EG.x0 + EG.x1) / 2, 0.6, GATES.z, EG.x1 - EG.x0, 1.1, 0.25);
+  // 판정 상자(보이지 않음): 날개 전체 + '비상' 글씨를 넉넉히(위에서 내려다봐도, 비스듬히 봐도 E가 뜨게)
+  const gateHit = hitBox(IDS.emergencyGate, '비상게이트', (EG.x0 + EG.x1) / 2, 0.62, GATES.z, gateLeafLen + 0.16, 1.24, 0.5);
   interact(gateLeaf, IDS.emergencyGate, '비상게이트'); interact(gateHit, IDS.emergencyGate, '비상게이트');
   interactables.set(IDS.emergencyGate, gateLeaf);
   gateLeaf.add(gateHit); // 판정 상자는 날개와 함께 (열려도 문짝을 보면 닫을 수 있게) — 위치는 아래에서 보정
-  gateHit.position.set(gateLeafLen / 2, 0.6, 0);
+  gateHit.position.set(gateLeafLen / 2, 0.62, 0);
+  // 게이트 자리 전체(기둥~첫 함): 열려 있을 때 빈 통로를 봐도 '닫기'가 뜨게. 날개 상자와 같은 id
+  { const gx0 = EG.x0 - 0.14, gx1 = EG.x1 + 0.04;
+    const gf = hitBox(IDS.emergencyGate, '비상게이트', (gx0 + gx1) / 2, 0.65, GATES.z, gx1 - gx0, 1.3, 0.56); gf.name = 'hit:emergencyGateFrame';
+    gf.userData.interact = gateLeaf.userData.interact;   // interactables(Map)는 날개 그대로
+  }
   const egate = { ang: 0, target: 0 };
   const emergencyGate = {
     open() { egate.target = -Math.PI / 2; return true; },
@@ -650,6 +681,42 @@ export function buildWorld(scene) {
     chain.add(sg, wire);
   }
   root.add(chain);
+  // chain.shake(strength=1): 누가 잡아당긴 듯 체인이 흔들리다 1.5초에 걸쳐 멈춤(가운데가 가장 크게, 양 끝 고리는 고정, 판은 따라 흔들림).
+  // world.update(게임이 매 프레임 부름)가 진행. update가 안 불리는 곳(테스트 페이지 등)에서 부르면 자체 타이머(rAF)로.
+  const CHAIN_SHAKE = { dur: 1.5, amp: 0.1, hz: 1.7 };
+  const chainParts = chain.children.map(m => {
+    const b = m.position.clone(), t = (b.x - SX0) / (SX1 - SX0);
+    const w = m === chain.children[chain.children.length - 1] || m.geometry.type === 'PlaneGeometry' ? 1 : Math.max(0, 1 - (2 * t - 1) ** 2);
+    return { m, base: b, rx: m.rotation.x, w };
+  });
+  const cshake = { t: 0, on: false, s: 1, self: false, last: 0 };
+  let lastWorldUpd = -1e9;
+  function chainTick(dt) {
+    if (!cshake.on) return;
+    cshake.t += dt;
+    const done = cshake.t >= CHAIN_SHAKE.dur, k = done ? 0 : 1 - cshake.t / CHAIN_SHAKE.dur, env = k * k;
+    const ph = cshake.t * Math.PI * 2 * CHAIN_SHAKE.hz, sw = CHAIN_SHAKE.amp * cshake.s * env * Math.sin(ph);
+    const jit = 0.012 * cshake.s * env * Math.sin(ph * 2.7 + 1.3);
+    const bob = 0.022 * cshake.s * env * Math.sin(ph * 2 + 0.4), roll = 0.16 * cshake.s * env * Math.sin(ph * 1.3 + 0.7);
+    for (const p of chainParts) {
+      p.m.position.z = p.base.z + (sw + jit * (1 - p.w)) * p.w;
+      p.m.position.y = p.base.y + (Math.abs(sw) * 0.18 + bob) * p.w;   // 흔들리면 가운데가 들썩임(정면에서 봐도 읽히게)
+      if (p.m.geometry.type === 'PlaneGeometry') { p.m.rotation.x = -sw * 2.2; p.m.rotation.z = roll; }   // 판이 앞뒤로 젖혀지고 좌우로 기우뚱
+    }
+    if (done) cshake.on = false;
+  }
+  chain.shake = (strength = 1) => {
+    cshake.s = Math.max(0, Math.min(2, +strength || 0)); cshake.t = 0; cshake.on = cshake.s > 0;
+    // 최근 0.25초 안에 world.update가 불렸으면 그쪽이 진행, 아니면 자체 타이머
+    cshake.self = performance.now() - lastWorldUpd > 250;
+    if (cshake.on && cshake.self && typeof requestAnimationFrame === 'function') {
+      let prev = performance.now();
+      const loop = now => { if (!cshake.on || !cshake.self) return; chainTick(Math.min(0.1, (now - prev) / 1000)); prev = now; if (cshake.on) requestAnimationFrame(loop); };
+      requestAnimationFrame(loop);
+    }
+    return true;
+  };
+  chain.isShaking = () => cshake.on;
 
   // ════════════════════════════════════════════
   // 4. 승강장 · 선로 · 터널
@@ -696,7 +763,7 @@ export function buildWorld(scene) {
   plate('nz', 26.0, -4.58, 35.898, 0.92, 1.29, 'adAcademy');
   plate('pz', 16, -2.6, 26.005, 2.0, 0.4, 'guideYellow');
   plate('pz', 12.6, -5.55, 26.012, 0.5, 0.19, { t: 'exitGuide', basic: true });
-  halo('pz', 12.6, -5.55, 26.012, 1.3, 0.8, PALETTE.sign, 0.5); halo('py', 12.6, -6.0, 26.2, 1.4, 0.75, PALETTE.sign, 0.42);
+  halo('pz', 12.6, -5.55, 26.012, GUIDE_HALO.w, GUIDE_HALO.h, PALETTE.sign, GUIDE_HALO.kWall); halo('py', 12.6, -6.0, 26.2, GUIDE_HALO.w, GUIDE_HALO.h, PALETTE.sign, GUIDE_HALO.kFloor);
   // 승강장 끝 난간
   for (const x of [0.7, 39.3]) {
     face('px', [x, PY, 26.2], [x, PY + 1.05, 31.5], 'railing', { occl: false });
@@ -783,7 +850,8 @@ export function buildWorld(scene) {
   }
   Z.concourse.halfPos = new THREE.Vector3(13.0, LY, 3.8);
   // 비상등: 역무실 창 밖 손님(7.45, 2.6) 바로 뒤 대합실 쪽에서 → 역광 실루엣. 거리는 짧게(7.5m): 라이트는 벽을 못 막으니 역무실 안까지 붉게 새지 않게
-  Z.concourse.emPos = new THREE.Vector3(12.0, 2.0, 1.2); Z.concourse.emDist = 7.5;
+  // (라운드 2) 기둥(11,4)이 화면에서 가장 밝은 빨강이 되던 것: 라이트를 창 쪽 남쪽 벽 가까이(9.4, 2.45, 0.8: 0.5면 벽 광고 위에 붉은 얼룩), 거리 5.5m, 세기 ×0.9, 채움 .6
+  Z.concourse.emPos = new THREE.Vector3(...EM.pos); Z.concourse.emDist = EM.dist;
 
   // ════════════════════════════════════════════
   finish(target, root);
@@ -910,6 +978,8 @@ export function buildWorld(scene) {
   function update(dt = 1 / 60) {
     dt = Math.min(Math.max(dt || 0, 0), 0.1);
     ticks += dt;
+    lastWorldUpd = performance.now();
+    if (cshake.on) { cshake.self = false; chainTick(dt); }
     for (const zn of ZONE_NAMES) Z[zn].update(dt, ticks);
     const step = (cur, tgt, sp) => { const d = tgt - cur; return Math.abs(d) < 1e-3 ? tgt : cur + d * Math.min(1, dt * sp); };
     door.ang = step(door.ang, door.target, 7); doorPivot.rotation.y = door.ang;

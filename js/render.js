@@ -15,7 +15,7 @@ const CIRCLE_ANGLE = Math.atan(2 * CIRCLE * TAN_HALF); // 원 가장자리까지
 // 손전등 (r187 물리 단위). 2~3m 벽이 또렷하고 8m 넘으면 희미해지도록 맞춘 값.
 // angle은 원보다 조금 넓게, penumbra는 넓게: 무대 조명 같은 칼같은 원판이 아니라 가운데서 서서히 풀리는 빛.
 export const FLASH = { color: 0xffecd2, intensity: 33, distance: 16, angle: CIRCLE_ANGLE * 1.24, penumbra: 0.7, decay: 2 };
-const NEAR_REF = 2.2;       // 이 거리보다 가까운 면은 (d/NEAR_REF)² 로 빛을 줄여 2.2m 벽과 같은 밝기로(가까운 기둥이 흰 원판이 되지 않게)
+const NEAR_REF = 3.0;       // 이 거리보다 가까운 면은 (d/NEAR_REF)² 로 빛을 줄여 3m 벽과 같은 밝기로(가까운 기둥·2~3m 벽이 흰 판이 되지 않게. 라운드 2: 2.2 → 3.0)
 export const LIT_FAR = 9;   // inFlashlight 거리 감쇠 시작(m), +3m에서 0
 
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -34,8 +34,8 @@ const COMMON_GLSL = /* glsl */`
 float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
 vec3 toSRGB(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - .055, step(.0031308, c)); }
-// 가까운 벽이 손전등에 하얗게 타 버리지 않게 하이라이트 어깨(선형 값): .5부터 눌러 .92에서 멈춤(종이 흰색이 형광 흰색이 되지 않게)
-vec3 shoulder(vec3 c){ vec3 k = .5 + .42 * (1.0 - exp(-(c - .5) / .42)); return mix(c, k, step(.5, c)); }
+// 가까운 벽이 손전등에 하얗게 타 버리지 않게 하이라이트 어깨(선형 값): .4부터 눌러 .92에서 멈춤(종이 흰색이 형광 흰색이 되지 않게. 라운드 2: 무릎 .5 → .4)
+vec3 shoulder(vec3 c){ vec3 k = .4 + .52 * (1.0 - exp(-(c - .4) / .52)); return mix(c, k, step(.4, c)); }
 vec3 toLin(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(c / 12.92, pow((c + .055) / 1.055, vec3(2.4)), step(.04045, c)); }
 `;
 const QUAD_VERT = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
@@ -97,8 +97,11 @@ void main(){
   float lum = dot(col, vec3(.333));
   float gn = (mode > .5 ? .07 : .006 + .036 * smoothstep(.0, .35, lum)) + collapse * .012;
   col += (hash(dcell + fract(time * 7.13) * 117.0) - .5) * gn;     // 필름 잡음(어두운 곳은 약하게: 저해상도 형태가 묻히지 않게)
-  float L = mode > .5 ? 14.0 : 26.0;
-  col = floor(col * L + ign(dcell)) / L;                           // 색 단계 + 디더(IGN)
+  // 색 단계 + 디더. 원 밖(160×90)은 IGN, 원 안(480×270)은 고정 무작위 디더 + 단계 더 촘촘히:
+  // IGN은 고운 픽셀에서 규칙적인 망점으로 보였음(라운드 2)
+  float L = mode > .5 ? 14.0 : mix(26.0, 40.0, inside);
+  float dth = inside > .5 ? hash(dcell * .73 + 11.0) : ign(dcell);
+  col = floor(col * L + dth) / L;
   col = mix(col, vec3(hash(floor(px / 2.0) + fract(time * 13.0) * 71.0)) * .75, staticAmt);
   col = mix(col, vec3(.55, .02, .02) + col * .4, red);
   col += flash;
@@ -197,12 +200,19 @@ export class Renderer {
       radius: 1,    // 원 반경 배율
       light: s,
       flicker(sec = 0.6) { self._flickT = Math.max(self._flickT, sec); },
+      // 반드시 한 번 어두워졌다가 돌아옴(확률 아님): depth만큼 빛이 떨어졌다가 dur초에 걸쳐 복귀. 깜빡임 줄이기면 depth 절반
+      dip(depth = 0.3, dur = 0.15) {
+        depth = Math.max(0, Math.min(1, +depth || 0)) * (self.reduceFlicker ? 0.5 : 1);
+        if (depth > 0) self._dips.push({ depth, dur: Math.max(0.03, +dur || 0.15), t: 0, shown: false });
+        return true;
+      },
       aim: null,    // { x, y } 화면 NDC(-1..1)로 원 중심을 옮김(시작 화면 구도용). null = 화면 가운데
     };
     this._aim = new THREE.Vector3(0, 0, -1);
     this._radius = 0;
     this._flick = 1;
     this._flickT = 0;
+    this._dips = []; this._dip = 1;   // flashlight.dip 진행 중인 것들, 이번 프레임 배율
     this.circle = { center: new THREE.Vector2(0.5, 0.5), radius: 0 }; // 읽기용(화면 높이 단위)
 
     const ext = r.extensions;
@@ -271,7 +281,7 @@ export class Renderer {
   // ───────── 손전등 ─────────
   _radiusTarget() {
     const fl = this.flashlight;
-    return fl.on ? CIRCLE * fl.radius * (0.82 + 0.18 * this._flick) : 0;
+    return fl.on ? CIRCLE * fl.radius * (0.82 + 0.18 * this._flick) * (0.9 + 0.1 * this._dip) : 0;
   }
   _placeSpot() {
     const cam = this.camera, s = this.spot;
@@ -292,9 +302,18 @@ export class Renderer {
       if (Math.random() < dt * (calm ? 4 : 16)) this._flick = Math.random() < 0.6 ? (calm ? 0.5 + Math.random() * 0.3 : 0.05 + Math.random() * 0.35) : 1;
       else this._flick += (1 - this._flick) * Math.min(1, dt * (calm ? 3 : 5));
     } else this._flick += (1 - this._flick) * Math.min(1, dt * 7);
+    // dip: sin 반 주기로 내려갔다 올라옴. 프레임이 dur보다 길어도 첫 프레임엔 꼭 바닥 근처를 한 번 보여 줌
+    this._dip = 1;
+    for (const d of this._dips) {
+      d.t += dt;
+      let x = d.t / d.dur;
+      if (!d.shown) { x = Math.min(x, 0.5); d.shown = true; }
+      if (x < 1) this._dip *= 1 - d.depth * Math.sin(Math.PI * x);
+    }
+    this._dips = this._dips.filter(d => !d.shown || d.t < d.dur);
     if (fl.on && this.scene && (this._nearT = (this._nearT || 0) + 1) % 4 === 0) this._nearProbe();
     this._near = (this._near ?? 1) + ((this._nearGoal ?? 1) - (this._near ?? 1)) * (1 - Math.exp(-dt * 6));
-    this.spot.intensity = fl.on ? FLASH.intensity * fl.power * this._flick * this._near : 0;
+    this.spot.intensity = fl.on ? FLASH.intensity * fl.power * this._flick * this._near * this._dip : 0;
     this._radius += (this._radiusTarget() - this._radius) * (1 - Math.exp(-dt * 16));
     if (!fl.on && this._radius < 0.004) this._radius = 0;
     this._placeSpot();

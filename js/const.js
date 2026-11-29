@@ -119,7 +119,10 @@ export const SCRIPT = {
   controlIdle: { s: 'control', src: 'radio', t: '솔고개 관제입니다. 특이 사항 없으면 정시 보고 바랍니다.' },
   knock1: { s: 'guest', src: 'voice', t: '계세요? 불 켜진 거 다 보여요.' },
   knock2: { s: 'guest', src: 'voice', t: '…손님, 문 좀 열어 주시겠습니까?' },
-  knock3: { s: 'guest', src: 'voice', t: '김지우 씨.' },   // 02:40 소등 뒤 — 손님이 처음으로 이름을 부름
+  // 02:40 소등 뒤: 가짜 여덟째 줄("성함을 세 번 부르시면… 열어 주세요")대로 이름을 세 번 부른다. 셋째는 선임의 목소리(=김정수).
+  knock3: { s: 'guest', src: 'voice', t: '김지우 씨.' },
+  knock4: { s: 'guest', src: 'voice', t: '…김지우 씨.' },
+  knock5: { s: 'senior', src: 'voice', t: '…지우야.' },
 };
 
 // 근무일지. 앞장에 빨간 글씨로 적힌 이름 = 수칙을 세 번 어긴 전임자들. 김정수는 검은 글씨(석 달 전까지 근무).
@@ -139,6 +142,12 @@ export const JOURNAL = {
     { time: '03:00', text: '이상없음 됬다. 김정수' },
   ],
   self: '김지우',
+};
+
+// 끝 카드 근무일지: 마지막 줄 아래에 아직 오지 않은 시각과 빨간 펜(2장 훅 — 수칙 7, 막차 이후 열차)
+export const ENDCARD = {
+  rows: [{ time: '02:40', text: '이상 없음.' }],
+  hook: { time: '03:15', text: '회송', pen: '타지 마' },
 };
 
 // 비트 순서 (수직 슬라이스). game.js가 실제 진행을 맡음.

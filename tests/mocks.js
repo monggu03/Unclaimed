@@ -45,6 +45,8 @@ export function buildWorld(scene) {
   box(17.6, 18.4, 0, 1.6, 0, .7, 0x3f5a70, false);
   box(23, 25, 0, .45, .3, .9, 0x5c4a3a, false);
   const chain = box(14, 18, .8, .85, CHAIN_Z - .02, CHAIN_Z + .02, 0xc0a020, false);
+  chain.userData.shakes = [];
+  chain.shake = (s = 1) => { chain.userData.shakes.push([s, performance.now()]); };   // 라운드 2 약속: 흔들리다 1.5초에 멈춤(가짜는 기록만)
 
   // 문·비상게이트
   const doorPivot = new THREE.Group(); doorPivot.position.set(OFFICE.door.x, 0, OFFICE.door.z0); scene.add(doorPivot);
@@ -168,8 +170,9 @@ export class Renderer {
     spot.position.set(0, 0, 0); spot.target.position.set(0, 0, -1);
     this.camera.add(spot); this.camera.add(spot.target);
     let on = false; spot.intensity = 0; // 실제 Renderer처럼 기본은 꺼짐
-    const flick = this.flickLog = []; // 손전등 떨림 기록 (decide 순간 0.12 등)
-    this.flashlight = { light: spot, power: 1, radius: 1, flicker(s) { flick.push(s); }, get on() { return on; }, set on(v) { on = !!v; spot.intensity = on ? 40 : 0; } };
+    const flick = this.flickLog = []; // 손전등 떨림 기록 (경고 0.35 등)
+    const dips = this.dipLog = [];    // 라운드 2 약속: dip(depth, dur) — 반드시 한 번 어두워졌다 돌아옴 (decide 순간 [0.3, 0.15])
+    this.flashlight = { light: spot, power: 1, radius: 1, flicker(s) { flick.push(s); }, dip(d = 0.3, s = 0.15) { dips.push([d, s]); }, get on() { return on; }, set on(v) { on = !!v; spot.intensity = on ? 40 : 0; } };
     this.fx = { flash: 0, red: 0, fade: 1, collapse: 0, shake: 0, lowres: true };
     this.occ = []; this.cctv = null; this.cams = {};
     this.ray = new THREE.Raycaster();
@@ -233,11 +236,11 @@ const alog = [];
 export const audio = {
   log: alog,
   init() { alog.push(['init']); }, setListener() {}, ambience(on) { alog.push(['ambience', on]); },
-  play(name, o) { alog.push(['play', name, o && o.pos ? 'pos' : '', performance.now(), o && o.pos ? +(+o.pos.y).toFixed(2) : null]); }, // [.., 시각, pos.y]
-  voice(speaker, text, o = {}) { alog.push(['voice', speaker, text, o.radio ? 'radio' : '']); return new Promise(r => setTimeout(r, text.length * 70)); },
+  play(name, o) { alog.push(['play', name, o && o.pos ? 'pos' : '', performance.now(), o && o.pos ? +(+o.pos.y).toFixed(2) : null, o && o.volume != null ? o.volume : null, o && o.pos ? [+(+o.pos.x).toFixed(2), +(+o.pos.z).toFixed(2)] : null]); }, // [.., 시각, pos.y, volume, [x,z]]
+  voice(speaker, text, o = {}) { alog.push(['voice', speaker, text, o.radio ? 'radio' : '', o.fake ? 'fake' : '', o.volume ?? null, performance.now()]); return new Promise(r => setTimeout(r, text.length * 70)); },
   silence(s) { alog.push(['silence', s]); }, setViolation(n) { alog.push(['setViolation', n]); }, setVolume() {},
   // 라운드 1 약속(소리): 호출 기록만
-  stopAll() { alog.push(['stopAll']); }, hush(on) { alog.push(['hush', !!on]); }, setBoost(on) { alog.push(['setBoost', !!on]); },
+  stopAll() { alog.push(['stopAll']); }, hush(on, fade, floor) { alog.push(['hush', !!on, fade ?? null, floor ?? null, performance.now()]); }, setBoost(on) { alog.push(['setBoost', !!on]); },
   suspend() { alog.push(['suspend']); }, resume() { alog.push(['resume']); },
 };
 
@@ -270,7 +273,7 @@ export const ui = {
   radio(s) { if (ui.state.radio !== s) say('radio', s); ui.state.radio = s; },
   cctv(info) { if (!!info !== !!ui.state.cctv || (info && info.ch !== ui.state.cctv.ch)) say('cctv', info ? info.ch : null); ui.state.cctv = info; },
   timeCard(text, ms) { say('timeCard', text, ms); },
-  fadeBlack(on, ms) { say('fadeBlack', on, ms); },
+  fadeBlack(on, ms) { ui.state.black = !!on; say('fadeBlack', on, ms); },
   gameOver(info, onRetry) {
     if (info == null) { ui.state.gameOver = false; const b = document.getElementById('retry'); b && b.remove(); say('gameOver.close'); return; }
     ui.state.gameOver = true; ui.state.gameOverInfo = info; say('gameOver', info.names.join(','), info.rule ?? null, !!info.quick); btn('retry', '다시 하기', () => { ui.state.gameOver = false; onRetry(); });
@@ -279,7 +282,7 @@ export const ui = {
   ruleBroken(n) { say('ruleBroken', n); },
   skipHint(p) { if (ui.state.skipHint !== p) say('skipHint', p); ui.state.skipHint = p; },
   endCard(info, onRestart) { ui.state.endCard = info; say('endCard', info); btn('restart', '처음부터', () => { ui.state.endCard = null; onRestart(); }); },
-  pause(on) { ui.state.paused = on; say('pause', on); },
+  pause(on, h) { ui.state.paused = on; if (h) ui._pauseH = h; say('pause', on); },   // '계속하기' = MOCK.ui._pauseH.resume()
   // 설정: 실제 UI처럼 등록 즉시 한 번 알리고, setSettings로 바꾸면 다시 알림
   settings: { sens: 1, volume: 0.8, subs: true, lowres: true, reduceFlicker: false, shake: 1, boost: false, invertY: false },
   _setFns: [],

@@ -58,7 +58,16 @@ export function keyLabel(code) {
 }
 
 export const LOOK = { mouse: 0.0022, keyYaw: 2.2, keyPitch: 1.6, pitchMax: 1.35 };
-const SPIKE = 200; // 한 사건에 이보다 크게 움직이면 버림(포인터 락 직후·창 전환 때 튀는 값)
+// 한 사건의 마우스 이동 상한(px). 넘으면 버리지 않고 방향은 그대로 크기만 이만큼으로 자른다.
+// (크롬은 mousemove를 프레임마다 모아 보내서, fps가 낮을 때 빨리 돌리면 한 사건이 200px을 넘는다 — 버리면 시점이 끊김)
+// 포인터 락을 막 잡은 뒤·창에 돌아온 뒤 첫 사건만은 튀는 값일 수 있어 상한을 넘으면 버린다.
+const SPIKE = 200;
+export function clampMove(x, y, max = SPIKE) {
+  const m = Math.max(Math.abs(x), Math.abs(y));
+  if (!(m > max)) return [x, y];
+  const k = max / m;
+  return [x * k, y * k];
+}
 
 // canvas: 포인터 락을 거는 요소
 export function createInput(canvas, opts = {}) {
@@ -73,7 +82,9 @@ export function createInput(canvas, opts = {}) {
 
   // 입력칸·슬라이더·라디오에서 쓰는 키는 게임으로 보내지 않음. 키 바꾸기 중이면 전부 무시
   const typing = e => {
-    if (document.querySelector('[data-keycap]')) return true;
+    // 설정에서 새 키를 받는 중. 단, 그 버튼이 닫힌(inert·hidden) 패널에 남아 있으면 무시하지 않는다(입력이 영영 막히지 않게)
+    const cap = document.querySelector('[data-keycap]');
+    if (cap && !cap.closest('[inert], [hidden]')) return true;
     const t = e.target;
     if (!t || !t.tagName) return false;
     const tag = t.tagName, type = (t.type || '').toLowerCase();
@@ -108,17 +119,22 @@ export function createInput(canvas, opts = {}) {
       queue.push({ action: ACTION[e.code] || '', down: false, repeat: false, code: e.code });
     }
   }, { capture: true });
-  window.addEventListener('blur', releaseAll);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
+  let fresh = true;            // 락을 막 잡았거나 창에 막 돌아옴: 다음 첫 사건이 튀면 버림
+  window.addEventListener('blur', () => { releaseAll(); fresh = true; });
+  window.addEventListener('focus', () => { fresh = true; });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { releaseAll(); fresh = true; } });
 
   document.addEventListener('mousemove', e => {
     if (!locked()) return;
     const x = e.movementX || 0, y = e.movementY || 0;
-    if (Math.abs(x) > SPIKE || Math.abs(y) > SPIKE) return;
-    mdx += x; mdy += y;
+    const first = fresh; fresh = false;
+    if (first && (Math.abs(x) > SPIKE || Math.abs(y) > SPIKE)) return;
+    const [cx, cy] = clampMove(x, y);
+    mdx += cx; mdy += cy;
   });
   document.addEventListener('pointerlockchange', () => {
     const on = locked();
+    fresh = true;
     for (const f of lockFns) f(on);
   });
   const lockError = err => {

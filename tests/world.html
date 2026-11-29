@@ -104,6 +104,7 @@ window.T = {
     return list.length;
   },
   door(open) { open ? world.officeDoor.open() : world.officeDoor.close(); return world.officeDoor.isOpen(); },
+  shake(s = 1) { return world.chain.shake(s); },   // 계단참 체인 흔들기(1.5초에 걸쳐 멈춤)
   gate(open) { open ? world.emergencyGate.open() : world.emergencyGate.close(); return world.emergencyGate.isOpen(); },
   floor: (x, z) => world.floorAt(x, z),
   // 걷기: (x,z)에서 (dx,dz)로 n번 → 최종 위치
@@ -126,6 +127,14 @@ window.T = {
     const dr = makeFigure('drunk'), fl = makeFigure('faceless'); if (!dr.userData.face || dr.userData.hasEyes !== true) miss.push('drunk eyes'); if (!fl.userData.face || fl.userData.hasEyes !== false) miss.push('faceless');
     const g = makeFigure('guest'); for (const p of ['back', 'facing', 'glass']) g.userData.setPose(p);
     if (world.occluders.some(m => m.name === 'officeGlass')) miss.push('glass in occluders');
+    // 라운드 2: 체인 흔들기, 보이지 않는 판정 상자(렌더 안 됨, 레이캐스트는 됨, 스위치 ≥0.35m)
+    if (typeof world.chain.shake !== 'function') miss.push('chain.shake');
+    for (const n of ['hit:lightSwitch', 'hit:monitorBody', 'hit:emergencyGateFrame', 'hit:emergencyGate']) {
+      const h = scene.getObjectByName(n);
+      if (!h) { miss.push(n); continue; }
+      if (!h.userData.interact || h.material.visible !== false || !h.visible || h.castShadow) miss.push(n + ' 설정');
+      if (n === 'hit:lightSwitch') { const sz = new THREE.Box3().setFromObject(h).getSize(new THREE.Vector3()); if (Math.min(sz.y, sz.z) < 0.35) miss.push('스위치 판정 ' + sz.y.toFixed(2) + '×' + sz.z.toFixed(2)); }
+    }
     return miss.length ? 'MISSING ' + miss.join(', ') : 'API OK';
   },
   gallery(page = 0) {
