@@ -18,7 +18,7 @@
 |---|---|
 | js/world.js, js/textures.js, js/props.js | World |
 | js/render.js | Render |
-| js/audio.js (+ vendor/zzfx.js 사용 가능) | Audio |
+| js/audio.js | Audio |
 | index.html, css/ui.css, js/ui.js | UI |
 | js/main.js, js/game.js, js/beats.js, js/input.js | Game |
 | js/const.js, SPEC.md | 메인 세션 (읽기 전용) |
@@ -89,7 +89,7 @@ audio.setViolation(n)              // 0~2: 위반이 늘수록 환경음 층이 
 audio.setVolume(v)
 ```
 play 이름: `knock`(역무실 문 노크, 세 번), `beep`(교통카드 단말기 "삑", 위반 신호), `chime`(직접 작곡한 4음 안내 차임), `switch`, `door`, `gate`(비상게이트), `radioIn`(무전 수신 칙), `radioOut`, `static`, `footstep`(플레이어), `stepOther`(다른 사람 발소리, pos), `paper`(수칙지 넘김), `flicker`(형광등 틱틱), `phoneRing`, `phoneHang`, `stinger`(위반 순간 짧은 저음 충격), `gameover`, `decide`(무언가가 정해지는 순간 아주 작은 '틱'), `breath`(뒤에서 숨소리).
-- 실제 서울 지하철 환승음악·안내방송 금지. ZzFX(vendor/zzfx.js, MIT) 사용 가능.
+- 실제 서울 지하철 환승음악·안내방송 금지.
 
 ### ui.js (+ index.html, css/ui.css)
 ```js
@@ -120,20 +120,21 @@ ui.toast(text)                             // 조작 안내 짧게
 
 ### main.js / game.js / beats.js / input.js (Game)
 - 조작: WASD 이동, 마우스 시점(포인터 락, 방향키 대체), Shift 빠른 걸음, C 웅크리기, F 손전등, Q 수칙지(누르면 열고 다시 누르면 닫기), E 상호작용(대상 이름이 prompt에 뜸), R 무전(누르고 있으면 송신), Esc 일시정지. CCTV 모드(의자에서 E): 1·2·3·5 채널, E/Esc로 나옴.
-- 상호작용 대상 찾기: 카메라 정면 레이캐스트 2m 안 `userData.interact`.
+- 상호작용 대상 찾기: 카메라 정면 2.6° 원뿔 안에서 시선에 가장 가까운 `userData.interact`(가림 판정 포함, 2m 안). world가 보이지 않는 판정 프록시를 둠.
 - 상태: `{ beat, violations, officeLight, flashlight, struck:Set, checkpoint }`. 체크포인트 = 각 비트 시작 시점 스냅샷.
-- 수칙 판정 함수 하나로 통일: `lit(obj)` = renderer.inFlashlight(머리/중심) > 0.5 가 누적 1.2초(1.5초 경고: 그림자가 부풀고 저음) → 위반.
+- 수칙 판정 함수 하나로 통일: `lit(obj)` = renderer.inFlashlight(머리/중심) > 0.5. 벤치·그림자는 6m 안에서만, 0.4초 경고(그림자가 부풀고 저음) → 2.0초 위반.
 - 위반(`violate(ruleN)`): 수칙지의 그 줄에 빨간 줄, `audio.play('beep')` + `stinger`, 모든 구역 형광등이 0.25초 꺼졌다 켜짐(그 사이 손님이 다음 단계 자리로 순간이동), 위반 1회에 대합실 조명 절반 끄기, 2회에 유료 구역 끄기, `audio.setViolation(n)`. 3회째 = 게임오버 연출(조명 전부 꺼짐 → r.fx.collapse 0→1 → 정적 3초 → 뒤에서 beep → ui.gameOver) → 체크포인트에서 다시.
 - 손님 자리: 위반 0 → guestStage0(승강장 끝, CCTV 3번에서만 보임, 등 돌림), 1 → guestStage1(개찰구 안쪽, 역무실 쪽을 봄), 2 → guestStage2(역무실 유리창 밖, 'glass' 자세).
-- '비추면 정해진다': `blob`이 손전등 원보다 조금 넓은 범위(inFlashlight > 0.05)에 처음 들어오는 프레임에 후보 하나로 교체(`audio.play('decide')`). 위반 0 → extinguisher, 1 → seated/faceless 사람 형체, 2 → guest. 바뀐 뒤엔 그대로.
+- '비추면 정해진다': `blob`을 빛 중심(가운데 점 근처)에 0.3초 넘게 비추면 후보 하나로 교체(`audio.play('decide')` + `renderer.flashlight.dip` + 짧은 소리 자막). 위반 0 → extinguisher, 1 → seated/faceless 사람 형체, 2 → guest. 바뀐 뒤엔 그대로.
 - 비트 (수직 슬라이스):
-  1. **intro**: 검은 화면, 전화벨 → SCRIPT.intro를 전화 자막으로 → '석 달 뒤' → '솔고개역, 00:30'.
+  1. **intro**: 검은 화면, 전화벨 → 수화기 → SCRIPT.intro를 전화 자막으로 → '석 달 뒤' → '솔고개역, 00:30'. 3초 뒤부터 'E 길게 눌러 건너뛰기'.
   2. **b0030**: 역무실. 선임(senior)이 서 있다. 다가가면(2m) SCRIPT.senior. 수칙지를 책상에 두고 문으로 나가 셔터 쪽으로 걸어가서, 안 볼 때 사라진다. 할 일: "수칙지 확인(Q)". 수칙지를 한 번 열었다 닫으면 다음.
   3. **b0040**: 할 일 "CCTV 2번 확인". CCTV 2번에 발권기 옆에 '사람'(seated가 아니라 서 있는 사람 형체)이 보인다. 가서 보면 그 자리에 blob → 비추면 정해짐(위반 0이면 소화기). 역무실로 돌아와 CCTV 2번을 보면 비어 있음(사람이 아니라 소화기가 찍힘). 벤치에는 따로 benchBlob이 있고, 그걸 비추면 수칙 1 위반.
-  4. **b0105**: CCTV 1번(개찰구)에 취객. 할 일 "개찰구 승객 확인". 가서 얼굴을 비춰(lit, 1초) 눈을 확인 → 역무실 비상게이트 버튼(또는 비상게이트에서 E)으로 내보냄 → SCRIPT.drunkLeave → 셔터 쪽으로 사라짐. 얼굴을 안 비추고 열어 주면 수칙 3 위반.
-  5. **b0140**: 무전 수신(호출부호 없음) SCRIPT.fakeRadio → 잠시 뒤 계단 아래에서 SCRIPT.stairsVoice(pos: stairsVoice). R로 대답하면(송신) 수칙 4 위반, FOLLOW_Z를 넘어 내려가면 수칙 4 위반. 올바른 대응: 무전이 끝난 뒤 R로 관제 호출 → SCRIPT.controlCall → SCRIPT.controlReply. 또는 응답 없이 60초 버팀.
-  6. **b0230**: 플레이어가 역무실 안에 있을 때 시작(아니면 "역무실로 돌아가기" 할 일). 문 잠김. knock + SCRIPT.knock1. 5초 안에 조명 스위치로 불을 끄지 않으면 수칙 6 위반. 어둠 속 officeCorner에 shadow가 생기고 점점 자람: 그림자를 비추면 수칙 1 위반. 약 20초 뒤 knock2, 노크가 멈춤 → 멈춘 뒤 10초 안에 불을 다시 켜지 않으면 수칙 2 위반.
-  7. **b0240**: 불을 켜면 수칙지 맨 아래 여덟째 줄(RULEBOOK.fake8, laser)이 생겨 있다. 할 일 "수칙지 확인". 열면 → 2초 뒤 암전 → ui.endCard.
+  4. **b0105**: CCTV 1번(개찰구)에 취객. 할 일 "개찰구 승객 확인". 3m 안에서 얼굴을 1초 비추면 화면이 당겨져 눈(젖은 반사광)이 보임 → 할 일 '승객 내보낼지 판단 (수칙 3)' → 비상게이트로 내보냄 → SCRIPT.drunkLeave → 사라짐. 얼굴을 안 비추고 열어 주면 수칙 3 위반.
+  5. **b0140**: 가짜 무전(호출부호 없음, 닫히는 '칙' 없음) SCRIPT.fakeRadio → hush(바닥 .3) → 계단 아래에서 SCRIPT.stairsVoice(최대 3번, 9초 간격, 둘째부터 '체인 앞에서') + 올라오는 발소리(ROUTES.stairsUp) → 체인. 발소리가 멈추고 3초 뒤 할 일 '관제에 확인 [R]'. R로 대답하면(송신) 수칙 4 위반, FOLLOW_Z를 넘어 내려가면 수칙 4 위반. 올바른 대응: R로 관제 호출 → SCRIPT.controlCall → SCRIPT.controlReply(덮이지 않게 부름이 기다림).
+  6. **b0230**: 플레이어가 역무실 안에 있을 때 시작(체크포인트도 역무실 안). 문 잠김. knock + SCRIPT.knock1(이미 꺼져 있으면 knock1Dark). 할 일 '문 옆 스위치로 불 끄기' 14초 안에 끄지 않으면 수칙 6 위반(8초에 더 세게 두드림). 소등 → hush(.3), 구석 발소리, 어둠 속 officeCorner에 shadow가 자람(비추면 수칙 1). 노크1 4초 뒤 문손잡이, knock2 뒤 문→창 발소리. 노크가 멈추면 2.5초 정적 뒤 할 일 '불 다시 켜기' → 제한 안에 안 켜면 수칙 2 위반. 켜면 창밖 발소리가 멀어짐.
+  - 수칙 2 상시 감시: 수칙지를 닫은 뒤(00:40부터는 늘) 노크 구간·02:40 소등 밖에서 역무실 불을 꺼 두면 4초 경고 → 8초 위반.
+  7. **b0240**: 불을 켜면 수칙지 맨 아래 여덟째 줄(RULEBOOK.fake8, laser)이 생겨 있다. 할 일 "수칙지 확인". 닫을 때까지 기다림(5~25초) → 엔딩(아래 '라운드 2 추가 API'의 02:40 엔딩과 라운드 3 변경).
 - 시각: ui.clock(CLOCK[beat]) + 역무실 벽시계.
 - 디버그 훅: `window.UNCLAIMED = { state, jump(beat), violate(n), world, renderer, setPlayer(x,z,yaw,pitch) }` (테스트용).
 
@@ -161,6 +162,15 @@ ui.toast(text)                             // 조작 안내 짧게
 - **props**: `loadFigureAssets(url, { timeoutMs })`. 시간을 넘기면 대체 모델로 정하고, 늦게 온 결과는 버림.
 - **game**: 상호작용 판정은 2.6° 원뿔. 멈춤 중 Esc는 무시하고, 멈춤 중이거나 검은 화면일 때는 렌더를 건너뜀.
 - **02:40 엔딩**: 수칙지를 닫음 → CH3 컷 → 소등 → '김지우 씨.' ×2 → 문 바로 뒤에서 '…지우야.' → 10초 동안 선택. 문을 열면 수칙 6 게임오버, 버티면 trainFar → 끝 카드(03:15 회송 ← 타지 마).
+
+### 라운드 3 변경 (polish-r3)
+- **const.js**: 비트 좌표는 `ANCHORS`(점)와 `ROUTES`(경로)에만 둔다. beats·game에 좌표 리터럴을 쓰지 않는다. `SCRIPT.knock1Dark`, `SEVEN_LINES`.
+- **02:40 엔딩**: 시작 차임 없음. 소등 → '김지우 씨.' → 더 가까이 '…김지우 씨.'(노크는 처음 한 번만) → 정적 → 문 바로 뒤 '…지우야.' → 0.6초 뒤 `door{unlock}` 철컥과 함께 실제로 잠금이 풀림(그 전엔 문이 열리지 않음) → 8초 선택. 문을 열면 문간에 손님(이 게임의 단 한 번의 점프스케어) → 게임오버 카드 `seven`(수칙지 머리말 '일곱 줄'에 빨간 밑줄). 버티면 trainFar(노크보다 2.5dB 작게) → 끝 카드.
+- **ui**: `flashlight(on)`(HUD 손전등 표시), `pauseWait(on)`(멈춤 메뉴에서 Esc → 클릭 대기, Esc는 UI가 처리), `gameOver({ seven })`. 효과음 자막 기본 꺼짐. 끝 카드에 결과 줄 없음(훅과 플레이 시간만).
+- **audio**: `has(name)`, `play('door', { unlock:true })`. hush·silence·손님 duck은 내부 하나(_dip).
+- **game**: R로 다시 하면 그 R을 뗄 때까지 무전 무시. 체크포인트 복원 때 역무실 불을 켬(위반 수 유지). 두 번째 죽음부터 연출 넘기기. NPC는 앞 0.45m에 플레이어가 있으면 기다렸다가 3초 뒤 비켜 감. 할 일 힌트 45초 + 방향 발소리.
+- **world/render**: 열린 문짝은 충돌 없음, 문틀은 미끄러짐. 손전등 빛 중심 = 가운데 점. 어둠 속 디더는 아주 어두운 곳에서 끄고 약하게 끓게.
+- **테스트**: `npm test`(= `tests/run_all.py`)가 서버를 띄우고 UI·소리 페이지 검사, 게임 로직, 스모크, 처음부터 끝까지를 모두 돌림. `npm run test:quick`은 마지막을 뺌.
 
 ## 공포 연출 원칙
 - 손님은 움직이는 순간 0초, 정면으로 오래 보여 주지 않기. 얼굴은 손전등 안에서도 흐림.

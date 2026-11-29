@@ -18,6 +18,57 @@ const plainM = hex => phong('plain:' + hex, () => new THREE.MeshPhongMaterial({ 
 const VOID = () => phong('void', () => new THREE.MeshBasicMaterial({ color: 0x000000 }));          // 빛을 받아도 구멍
 const FUZZDARK = () => phong('fuzzdark', () => new THREE.MeshPhongMaterial({ color: 0x0c0c0e, map: tex('fuzz'), alphaTest: 0.5, side: THREE.DoubleSide, shininess: 0, specular: 0x000000 }));
 
+// ── 젖은 눈 반사광 ──
+// 손전등을 받은 눈에만 맺히는 작은 밝은 점 둘. 렌더 타깃의 1픽셀 고정 크기(Points, 거리와 무관)라 저해상도에서도 사라지지 않고 커지지도 않음.
+// 가까이(near~far m) + 손전등 원뿔 안 + 눈이 카메라 쪽일 때만 켜짐 → 얼굴 확인(수칙 3)에서 '눈이 있다'가 읽힘(라운드 3).
+// 손전등은 장면의 SpotLight 'flashlight'(render.js)를 이름으로 찾고, 없으면(테스트 장면) 첫 SpotLight
+const GLINT = { near: 2.6, far: 4.2, color: 0xfff1de, face: [0.15, 0.55], fullI: 6 };
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const _gw = new THREE.Vector3(), _gc = new THREE.Vector3(), _gs = new THREE.Vector3(), _gd = new THREE.Vector3(), _gf = new THREE.Vector3();
+function findSpot(scene) {
+  let s = scene.getObjectByName('flashlight');
+  if (!s || !s.isSpotLight) { s = null; scene.traverse(o => { if (!s && o.isSpotLight) s = o; }); }
+  return s;
+}
+// head: 눈이 붙은 부모(머리뼈·머리 메시, 앞 = -z), eyes: 눈 메시들, depth: 눈 상자 두께.
+// 반사광(1픽셀, 가산) 밑에 검은 눈동자 점(2픽셀)을 같이 둠: 2~3m에서 눈 상자가 화소 사이에 빠져도 '검은 눈 + 젖은 빛'으로 읽히게
+function addGlints(head, eyes, depth) {
+  const pos = [];
+  for (const e of eyes) pos.push(e.position.x, e.position.y + 0.001, e.position.z - depth / 2 - 0.002);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  const mid = new THREE.Vector3();
+  for (let i = 0; i < pos.length; i += 3) mid.x += pos[i], mid.y += pos[i + 1], mid.z += pos[i + 2];
+  mid.multiplyScalar(3 / pos.length);
+  let spot = null;
+  const level = (scene, camera) => {
+    if (!spot || !spot.parent) spot = findSpot(scene);
+    if (!spot || !(spot.intensity > 0)) return 0;
+    head.localToWorld(_gw.copy(mid)); camera.getWorldPosition(_gc);
+    let k = 1 - smooth(GLINT.near, GLINT.far, _gc.distanceTo(_gw));
+    if (k <= 0) return 0;
+    spot.getWorldPosition(_gs); spot.target.getWorldPosition(_gd);
+    const c = _gf.copy(_gw).sub(_gs).normalize().dot(_gd.sub(_gs).normalize());
+    k *= smooth(Math.cos(spot.angle), Math.cos(spot.angle * (1 - spot.penumbra)), c);                 // 손전등 원뿔 안
+    k *= smooth(GLINT.face[0], GLINT.face[1], _gf.set(0, 0, -1).transformDirection(head.matrixWorld).dot(_gc.sub(_gw).normalize())); // 눈이 이쪽을 봄
+    return k * Math.min(1, spot.intensity / GLINT.fullI);                                            // 손전등 떨림·dip을 따라감
+  };
+  const make = (size, color, blending, order) => {
+    const mat = new THREE.PointsMaterial({ color, size, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, fog: false, blending });
+    mat.userData.own = true;
+    const p = new THREE.Points(geo, mat);
+    p.frustumCulled = false; p.renderOrder = order;
+    p.raycast = () => {};   // 판정 레이에 안 걸리게(Points 기본 문턱 1m)
+    p.onBeforeRender = (renderer, scene, camera) => { mat.opacity = level(scene, camera); };
+    head.add(p);
+    return p;
+  };
+  const pupil = make(2, 0x050505, THREE.NormalBlending, 0); pupil.name = 'eyePupil';
+  const pts = make(1, GLINT.color, THREE.AdditiveBlending, 1); pts.name = 'eyeGlint';
+  pts.userData.pupil = pupil;
+  return pts;
+}
+
 // ── 기하 도구 ──
 function merge(geos) {
   const P = [], N = [], U = [];
@@ -170,23 +221,26 @@ function senior() {
     },
   });
 }
-function drunk() {
+function drunk(opts = {}) {
+  const noEyes = opts.eyes === false;
   const g = person('drunk', {
     dims: { hipY: 0.9 },
     pose: { lean: 0.16, side: 0.05, sag: 0.02, knee: 0.05, headFwd: 0.06, headRx: 0.38, headRz: 0.12, arms: [{ rx: 0.02, rz: 0.12, eb: 0.05 }, { rx: 0.25, rz: 0.1, eb: 0.55 }] },
-    mats: { top: cloth('#45454a', 'plain'), bottom: cloth('#2c2d33', 'plain'), skin: plainM(0x7e6457), shoes: plainM(0x1a1612), head: faceM('drunk') },
+    mats: { top: cloth('#45454a', 'plain'), bottom: cloth('#2c2d33', 'plain'), skin: plainM(0x7e6457), shoes: plainM(0x1a1612), head: faceM(noEyes ? 'drunkNoEyes' : 'drunk') },
     extra(J, d, parts) {
       // 풀어헤친 셔츠 + 넥타이(가슴 앞판), 코트 자락. 셔츠는 하루 입어 누렇게 탁함(빛을 받아도 하얗게 튀지 않게)
       const shirt = boxAt(J.chest.clone().lerp(J.pel, 0.45).add(V(0, 0, -d.chestR * d.depth * 0.93)), 0.13, 0.36, 0.02, 0.16);
       const skirt = limb(J.pel.clone().add(V(0, 0.04, 0)), J.pel.clone().add(V(0.01, -0.3, -0.03)), d.waistR + 0.02, d.waistR + 0.045, 8, 0.66);
       parts.more = [[cloth('#9a9586', 'shirt'), [shirt]], [cloth('#45454a', 'coat'), [skirt]]];
     },
-    hasEyes: true,
-    onHead(h, d) { // 눈: 손전등을 비춰야 보이는 작은 검은 사각 둘
+    hasEyes: !noEyes,
+    onHead(h, d) { // 눈: 손전등을 비춰야 보이는 작은 검은 사각 둘 + 젖은 반사광
+      if (noEyes) { h.userData.eyes = []; return; }
       const eyeM = phong('eye', () => new THREE.MeshBasicMaterial({ color: 0x050505 }));
       const eyes = [];
       for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.013, 0.012), eyeM); e.position.set(s * 0.034, 0.012, -d.headR * 1.02); e.name = 'eye'; h.add(e); eyes.push(e); }
       h.userData.eyes = eyes;
+      h.userData.glint = addGlints(h, eyes, 0.012);
     },
   });
   g.userData.eyes = g.userData.face.userData.eyes;
@@ -453,10 +507,7 @@ function extinguisher() {
 const RIG_PARENT = { hips: null, spine: 'hips', chest: 'spine', neck: 'chest', head: 'neck' };
 for (const s of ['L', 'R']) Object.assign(RIG_PARENT, { ['shoulder.' + s]: 'chest', ['upperarm.' + s]: 'shoulder.' + s, ['forearm.' + s]: 'upperarm.' + s, ['hand.' + s]: 'forearm.' + s, ['fingers.' + s]: 'hand.' + s, ['thigh.' + s]: 'hips', ['shin.' + s]: 'thigh.' + s, ['foot.' + s]: 'shin.' + s });
 const KIND_VARIANT = { senior: 'senior', drunk: 'man', passenger: 'man', seated: 'man', faceless: 'woman', guest: 'guest' };
-let ASSETS = null, loading = null, lateLock = false;
-export const figureAssets = () => ASSETS;
-// 시간 초과로 대체 모델로 정해졌나(그러면 이 페이지에서는 끝까지 절차적 모델: 판 중간에 인물이 섞이지 않게)
-export const figureFallbackLocked = () => lateLock;
+let ASSETS = null, loading = null, lateLock = false;   // lateLock: 시간 초과로 대체 모델로 정함(이 페이지에서는 끝까지 절차적 모델 — 판 중간에 인물이 섞이지 않게)
 // 게임 시작 전에 한 번 await. 실패해도 throw하지 않음(false → 절차적 모델).
 // opts.timeoutMs: 그 시간 안에 못 오면 false로 resolve하고 대체 모델로 정함. 늦게 도착한 모델은 버린다(이번 판에 안 씀).
 export function loadFigureAssets(url, opts = {}) {
@@ -650,7 +701,7 @@ function settle(R, g, kind, pose) {
   g.userData.headY = c.y; g.userData.headFwd = -c.z;
   R.mesh.computeBoundingSphere(); R.mesh.boundingSphere.radius += 0.15;
 }
-function figMat(kind, V) { return phong('fig:' + kind, () => new THREE.MeshPhongMaterial({ map: figureTex(kind, V.meta), shininess: 0, specular: 0x000000 })); }
+function figMat(kind, V, variant = '') { return phong('fig:' + kind + variant, () => new THREE.MeshPhongMaterial({ map: figureTex(kind, V.meta, variant), shininess: 0, specular: 0x000000 })); }
 
 // 근무모: 머리뼈에 붙임(머리 기준 좌표). 낮은 둥근 정수리 + 깊이 내려온 챙, 챙 밑은 빛을 받아도 검게
 function seniorCap(R) {
@@ -664,7 +715,15 @@ function seniorCap(R) {
   const under = new THREE.Mesh(boxAt(V(0, by - 0.008, bz + 0.004), 0.16, 0.004, 0.075, -0.28), phong('brimUnder', () => new THREE.MeshBasicMaterial({ color: 0x0b0a0a })));
   R.bones.head.add(cap, under);
 }
-// 취객 눈: 손전등을 비춰야 읽히는 작은 검은 사각 둘(머리뼈에 붙음)
+// 달걀귀신: 체형 메시의 입 구멍(입술 사이 틈)으로 머리 안쪽 어둠이 비쳐 손전등 아래 검은 줄(입)로 보였음 →
+// 입 바로 뒤 머리 안쪽에 피부색 판을 대어 막음(겉에서는 안 보이고 구멍으로만 보임). 눈자리·입자리가 확실히 비어 보이게(라운드 3)
+function mouthPlug(R) {
+  const M = R.M, pv = M.pivots.head, ey = (M.eyeL[1] + M.eyeR[1]) / 2;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(0.05, 0.03).rotateY(Math.PI), plainM(0xcfc6b8));
+  m.position.set(-pv[0], ey - 0.062 - pv[1], M.head.front + 0.032 - pv[2]); m.name = 'mouthPlug';
+  R.bones.head.add(m);
+}
+// 취객 눈: 손전등을 비춰야 읽히는 작은 검은 사각 둘(머리뼈에 붙음) + 젖은 반사광
 function eyesOn(R) {
   const M = R.M, pv = M.pivots.head, eyeM = phong('eye', () => new THREE.MeshBasicMaterial({ color: 0x050505 }));
   const eyes = [];
@@ -674,6 +733,7 @@ function eyesOn(R) {
     R.bones.head.add(m); eyes.push(m);
   }
   R.bones.head.userData.eyes = eyes;
+  R.bones.head.userData.glint = addGlints(R.bones.head, eyes, 0.01);
   return eyes;
 }
 // 선임·취객이 걸어갈 때만 쓰는 아주 단순한 걸음(위치는 game이 옮김). phase 라디안, null이면 원래 자세
@@ -696,17 +756,19 @@ function walker(R, g, kind) {
     g.userData.walking = true;
   };
 }
-function mhFigure(kind) {
+function mhFigure(kind, opts = {}) {
   const V = ASSETS[KIND_VARIANT[kind]];
   const g = new THREE.Group(); g.name = kind;
-  const R = makeRig(V, kind === 'guest' ? VOID() : figMat(kind, V));
+  const noEyes = kind === 'drunk' && opts.eyes === false;   // 눈 없는 승객(수칙 3: 눈이 있는 이만 내보냄) — 눈자리가 매끈하게 빔
+  const R = makeRig(V, kind === 'guest' ? VOID() : figMat(kind, V, noEyes ? ':noeyes' : ''));
   g.add(R.mesh);
   g.userData.rig = R;
   g.userData.face = R.bones.head;
   g.userData.hasEyes = false;
   g.userData.height = V.meta.height;
   if (kind === 'senior') seniorCap(R);
-  if (kind === 'drunk') { g.userData.eyes = eyesOn(R); g.userData.hasEyes = true; }
+  if (kind === 'faceless') mouthPlug(R);
+  if (kind === 'drunk' && !noEyes) { g.userData.eyes = eyesOn(R); g.userData.hasEyes = true; }
   const apply = pose => {
     resetRig(R);
     (POSES[kind === 'guest' ? 'guest:' + pose : kind] || POSES.faceless)(R);
@@ -732,7 +794,7 @@ export function makeFigure(kind, opts = {}) {
   if (!mk) throw new Error('makeFigure: 모르는 종류 ' + kind);
   let o = null;
   if (ASSETS && KIND_VARIANT[kind] && !opts.procedural) {
-    try { o = mhFigure(kind); } catch (e) { console.error('[props] ' + kind + ' (MakeHuman) 실패, 절차적 모델로', e); o = null; }
+    try { o = mhFigure(kind, opts); } catch (e) { console.error('[props] ' + kind + ' (MakeHuman) 실패, 절차적 모델로', e); o = null; }
   }
   if (!o) o = mk(opts);
   o.userData.kind = kind;

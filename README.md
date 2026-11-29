@@ -83,13 +83,19 @@ Playwright로 헤드리스 브라우저에서 실제 페이지를 처음부터 �
 
 ```bash
 pip install playwright && playwright install chromium
-python3 -m http.server 8100 &
-python3 tests/playthrough.py                                                    # 실제 index.html, 처음부터 끝까지
-python3 tests/game_run.py "http://localhost:8100/tests/game.html?real=render,world,props"   # 로직 검사
-python3 tests/shot.py http://localhost:8100/index.html out.png 1500             # 스크린샷 + 콘솔 에러
+npm test              # = python3 tests/run_all.py — 서버를 띄우고 아래 다섯 가지를 모두 돌림(약 12분)
+npm run test:quick    # 처음부터 끝까지(가장 오래 걸림)만 빼고
 ```
 
-모듈별 테스트 페이지: `tests/world.html`, `tests/render.html`, `tests/audio.html`, `tests/ui.html`, `tests/game.html`(가짜 모듈 `tests/mocks.js`).
+| 검사 | 파일 | 내용 |
+|---|---|---|
+| UI 페이지 | `tests/ui.html` `T.checks()` | 자막 우선순위, 설정, 접근성(dialog·포커스), 끝 카드 훅 등 |
+| 소리 페이지 | `tests/audio.html` `T.check()` | 소리별 크기(LUFS)·믹스·음높이 없는 무전 잡음·열차 |
+| 게임 로직 | `tests/game_run.py …?real=render,world,props` | 비트·수칙 판정·엔딩 분기·체크포인트 |
+| 스모크 | `tests/game_run.py … --real render,ui,audio,world,props` | 실제 모듈 전부로 게임오버까지(에러 있으면 실패) |
+| 처음부터 끝까지 | `tests/playthrough.py` | 실제 `index.html`을 키 입력으로 클리어 |
+
+스크린샷: `python3 tests/shot.py http://localhost:8100/index.html out.png 1500` (콘솔 에러도 출력). 캡처 모드(HUD 없음, 1920×1080): `index.html?capture`.
 
 ## 오픈소스
 

@@ -1,16 +1,17 @@
 // 인수인계 / Unclaimed — 비트(수직 슬라이스 00:30 ~ 02:40)
 // 각 비트: { id, clock, objective, chime, enter(g), *script(g), update(g, dt), exit(g), onRadio(g), jumpPos }
 // script는 제너레이터 코루틴: yield 초 / yield g.until(fn, 제한) / yield g.say(대사) / yield* g.walk(...)
-import { SCRIPT, CLOCK, FOLLOW_Z, JOURNAL, CCTV, BEATS as ORDER } from './const.js';
+import { SCRIPT, CLOCK, FOLLOW_Z, JOURNAL, CCTV, GATES, BEATS as ORDER, ANCHORS as AN, ROUTES } from './const.js';
 
-const yawTo = (dx, dz) => Math.atan2(-dx, -dz);
 const EAST = -Math.PI / 2; // +x(창·모니터 쪽)를 보는 yaw
+// 환경음 바닥(hush floor): 01:40·02:30은 0.3까지만 — 거의 무음(0.12)은 02:40 끝맺음에만 아껴 씀
+const HUSH_LOW = 0.3, HUSH_END = 0.12;
 
 // ── 조명 밝기(구역별 setLevel 0..1). 역무실만 늘 정상 밝기(안전한 척하는 곳), 그 밖은 '야간 절전'.
 // 00:30엔 조금 어둡고, 00:40 차임과 함께 틱틱 하더니 손전등 원 안만 선명할 만큼 내려감. 01:40엔 계단이 검은 구멍.
-export const NIGHT = 0.12, EVE = 0.4;
+const NIGHT = 0.12, EVE = 0.4;
 const OUT = l => ({ concourse: l, gates: l, paid: l, stairs: l, platform: Math.min(1, 0.2 + l * 2) }); // 승강장은 CCTV로만 봄(감도 높음)
-export const LEVELS = {
+const LEVELS = {
   b0030: OUT(EVE),
   b0040: OUT(NIGHT), b0105: OUT(NIGHT),
   b0140: { ...OUT(NIGHT), stairs: 0.03 },
@@ -32,7 +33,7 @@ export const overInfo = () => ({ names: JOURNAL.redNames.map(n => ({ name: n.nam
 // ── 비트 공통: 00:40부터는 벤치에 '앉은 것'이 있고, 비추면 수칙 1 위반 ──
 const BENCH_CANDS = ['seated', 'seated', 'guest'];
 // 수칙 1(벤치·그림자) 판정: 경고 0.4초 → 위반 2.0초, 최대 6m
-export const RULE1_LIT = { warnAt: 0.4, violateAt: 2.0, maxDist: 6 };
+const RULE1_LIT = { warnAt: 0.4, violateAt: 2.0, maxDist: 6 };
 const DECIDE_MAX = 9;
 const TICKET_CANDS = ['extinguisher', 'faceless', 'guest'];
 export function beforeEnter(g, id) {
@@ -49,13 +50,30 @@ export function beforeEnter(g, id) {
   }
 }
 
+// ── 수칙 2(역무실 조명은 첫차 시각까지 끄지 마시오): 비트와 무관하게 매 스텝(game.step) ──
+// 수칙지를 읽은 뒤부터(00:30에 수칙지를 닫은 뒤, 00:40부터는 늘) 노크 구간(02:30 첫 노크 ~ 다시 켤 때)과 02:40 소등 밖에서
+// 불을 꺼 두면 DARK_WARN초에 경고(다른 수칙과 같은 신호: 뒤에서 숨소리·저음·붉은 기·손전등 떨림), DARK_GRACE초에 위반.
+// 다시 켜면 처음부터 셈. 비트가 바뀌면(g.local이 새로) 다시 유예 — 꺼 둔 채 버티면 비트마다 한 번씩.
+const DARK_WARN = 4, DARK_GRACE = 8;
+const I0030 = ORDER.indexOf('b0030');
+export function ruleStep(g, dt) {
+  const b = g.state.beat, L = g.local;
+  const armed = b !== 'end' && (ORDER.indexOf(b) > I0030 || !!g.flags.rulesRead);
+  const exempt = (b === 'b0230' && L.knockZone) || (b === 'b0240' && L.dark);
+  if (g.state.officeLight || !armed || exempt) { L.darkT = 0; L.darkWarned = false; if (g.state.officeLight) L.darkFired = false; return; }
+  if (L.darkFired) return;
+  L.darkT = (L.darkT || 0) + dt;
+  if (!L.darkWarned && L.darkT >= DARK_WARN) { L.darkWarned = true; g.warn(); g.log('dark warn'); }
+  if (L.darkT >= DARK_GRACE) { L.darkFired = true; g.log('dark violate'); g.violate(2); }
+}
+
 // ── 00:30 선임이 나가는 길 (비트가 넘어가도 계속 걸음) ──
 function* seniorLeaves(g, L = {}) {
   yield 0.5;
-  yield* g.walk('senior', [[3.0, 0, 4.7], [6.2, 0, 5.3]], 1.0);
+  yield* g.walk('senior', ROUTES.seniorInOffice, 1.0);
   // 나가면서 습관처럼 스위치를 한 번: 딸깍 — 0.4초 어둠 — 딸깍. 02:30에 쓸 스위치 자리를 소리와 빛으로 미리 보여 줌
   const sw = g.A('officeSwitch'), sn = g.slot('senior');
-  if (sn) sn.obj.rotation.y = yawTo(sw.x - sn.obj.position.x, sw.z - sn.obj.position.z);
+  if (sn) sn.obj.rotation.y = g.yawTo(sw.x - sn.obj.position.x, sw.z - sn.obj.position.z);
   // 수칙지·일지를 보는 중이면 다 볼 때까지 스위치 앞에서 기다림 — 시범이 종이에 가리지 않게
   const reading = () => g.clipOpen() || g.journalOpen();
   for (let k = 0; k < 6; k++) {               // 닫았다가 곧바로 다시 열면 또 기다림
@@ -69,31 +87,33 @@ function* seniorLeaves(g, L = {}) {
   L.demoDone = true;
   yield 0.45;
   if (!g.doorOpen()) { g.openDoor(); yield 0.6; }
-  yield* g.walk('senior', [g.A('officeDoorOut'), [9.6, 0, 5.0]], 1.0);
+  yield* g.walk('senior', [g.A('officeDoorOut'), AN.seniorOutDoor], 1.0);
   yield g.until(() => !g.nearDoor(1.1), 8);
   if (!g.nearDoor(1.1)) g.closeDoor();
-  yield* g.walk('senior', [[20, 0, 4.4], g.A('seniorExit')], 1.15);
+  yield* g.walk('senior', [AN.concourseMid, g.A('seniorExit')], 1.15);
   // 안 볼 때 사라진다
   yield g.until(() => !g.seen(g.head('senior')));
   g.remove('senior');
 }
 
-export const CCTV_DONE = '확인 완료 — 나가기 [E]';   // 토스트는 [E] 꼴이 키 모양(키 재설정 반영)
+const CCTV_DONE = '확인 완료 — 나가기 [E]';   // 토스트는 [E] 꼴이 키 모양(키 재설정 반영)
 // ── 00:40 발권기 옆: CCTV(책상 모니터 포함)로는 사람, 맨눈으로는(역무실 창 너머로도) 덩어리, 비추면 정해짐 ──
 // 렌더 레이어로 둘을 같은 자리에 겹쳐 둔다: 'ticket'(사람) = CCTV에만, 'ticketEye'(덩어리) = 맨눈에만.
 // CCTV 2번을 한 번 확인한 뒤 14m 안에서 (모니터로도) 안 볼 때 진짜 덩어리로 바뀜 → 그때부턴 CCTV에도 덩어리.
+// 손전등이 닿으면(9m 안) 진짜 덩어리가 되고, 빛 중심(가운데 점 근처)에 TICKET_HOLD초 넘게 비춰야 정해짐 — 정해지는 순간을 보게(dip·틱·자막)
 const EYE_CHECK = 14;                      // 맨눈 확인 거리(예전 8m): 역무실 의자(12.5m)에서도
-export const TICKET_STAY = 20;             // CCTV로 본 '사람'은 최소 20초(또는 비출 때까지) 그대로 — 가서 비출 기회도 없이 사라지지 않게
-const CCTV2 = (CCTV.find(c => c.ch === 2) || { pos: [8.2, 2.7, 7.4] }).pos;
+const TICKET_STAY = 20;                    // CCTV로 본 '사람'은 최소 20초(또는 비출 때까지) 그대로 — 가서 비출 기회도 없이 사라지지 않게
+const TICKET_HOLD = 0.3;
+const CCTV2 = CCTV.find(c => c.ch === 2).pos;
 // CCTV 2번 카메라를 올려다보는 '사람' (얼굴이 매끈한 쪽이 카메라를 향함)
 function ticketPerson(g) {
   const s = g.slot('ticket');
   if (!s || s.kind !== 'faceless' || s.decided) { g.remove('ticketEye'); return false; }
   const p = s.obj.position;
-  s.obj.rotation.y = yawTo(CCTV2[0] - p.x, CCTV2[2] - p.z);
+  s.obj.rotation.y = g.yawTo(CCTV2[0] - p.x, CCTV2[2] - p.z);
   const h = s.obj.userData.face; if (h && h.rotation) h.rotation.x = 0.38;   // +x = 고개를 듦
   s.obj.updateMatrixWorld(true);
-  if (!g.setLayer(s.obj, 'cctv')) return false;
+  g.setLayer(s.obj, 'cctv');
   const e = g.slot('ticketEye') || g.place('ticketEye', 'blob', g.A('ticketBlob'), { face: g.A('ticketMachine') });
   g.setLayer(e.obj, 'eye');
   return true;
@@ -101,25 +121,18 @@ function ticketPerson(g) {
 function* ticketWatch(g, L) {
   const pos = g.A('ticketBlob'), face = g.A('ticketMachine');
   const s0 = g.slot('ticket'); if (!s0 || s0.kind !== 'faceless' || s0.decided) return;
-  const layered = !!g.slot('ticketEye');
-  let seenT = 0;
-  const toBlob = () => { g.remove('ticketEye'); g.place('ticket', 'blob', pos, { face, persist: true, decide: TICKET_CANDS, decideMax: DECIDE_MAX }); };
+  const toBlob = () => { g.remove('ticketEye'); g.place('ticket', 'blob', pos, { face, persist: true, decide: TICKET_CANDS, decideMax: DECIDE_MAX, decideHold: TICKET_HOLD }); };
   for (;;) {
     if (!g.inCctv() && g.distTo(pos) < EYE_CHECK) {
-      const h = g.head(layered ? 'ticketEye' : 'ticket');
-      if (g.distTo(pos) < 9 && g.lit(h, 0.45) > 0.05) { toBlob(); g.decideNow('ticket'); return; } // 손전등이 제대로 닿으면(9m 안) 그 순간 정해짐
+      if (g.distTo(pos) < 9 && g.lit(g.head('ticketEye'), 0.45) > 0.05) { toBlob(); return; } // 손전등이 닿으면(9m 안) 진짜 덩어리 → 빛 중심에 0.3초면 정해짐(game)
       if (L.cctvSeen && g.state.t - (L.cctvSeenT || 0) >= TICKET_STAY && !g.seen(g.head('ticket'))) { toBlob(); return; } // CCTV로 본 지 20초 뒤, 안 볼 때(모니터로도) 덩어리로
-      if (!layered && g.seenDirect(h) && g.distTo(pos) < 6.5) {               // (레이어 없는 렌더러) 맨눈으로 계속 보면 깜빡임으로 가림
-        seenT += g.dt;
-        if (seenT > 1.2) { g.blink(['concourse', 'gates'], 0.3); yield 0.12; toBlob(); return; }
-      } else seenT = 0;
-    } else seenT = 0;
+    }
     yield;
   }
 }
 
 // 00:40 돌아오는 길: 개찰구 너머 유료 구역 형광등이 1.5초 꺼졌다 켜짐 (위반과 무관, 한 번만 — '여기는 내 편이 아니다')
-const PAID_LAMP = [15.5, 2.8, 12];
+const PAID_LAMP = AN.paidLamp;
 function* paidBlink(g, L) {
   yield g.until(() => { const p = g.player.pos; return p.z < 8 && p.x > 7.3 && p.x < 13; }, 60);
   if (L.paidBlinked || g.inCctv() || g.player.pos.z >= 8) return;
@@ -133,16 +146,23 @@ function* paidBlink(g, L) {
 }
 
 // ── 01:05 수칙 3: 얼굴 확인 ──
-export const FACE_DIST = 3.0, FACE_ZOOM = 1.2;
-export const OBJ_JUDGE = '승객 내보낼지 판단 (수칙 3)';   // 중립 문구 — '열어 주기'라고 답을 먼저 말하지 않음
+// 3m 안에서 얼굴을 FACE_HOLD초 비추면 확인. 비추는 동안 화면이 조금씩 당겨지고 손전등 원이 모이다가(g.lean, UI 막대 없음)
+// 다 차면 FACE_ZOOM초 크게 당겨 보고(fov 약 29°, 시선을 얼굴 쪽으로 살짝 보정) — 눈이 있는지는 플레이어가 직접 봄
+const FACE_DIST = 3.0, FACE_HOLD = 1.0, FACE_ZOOM = 1.8;
+const OBJ_JUDGE = '승객 내보낼지 판단 (수칙 3)';   // 중립 문구 — '열어 주기'라고 답을 먼저 말하지 않음
 
 // ── 01:05 취객이 나감 ──
+// 개찰구 줄을 넘는 순간 L.out(한마디 하고 곧 01:40으로 — 끝난 할 일이 남아 있지 않게). 걷는 건 비트가 바뀌어도 계속.
 function* drunkLeaves(g, L) {
   yield 0.8;
-  yield* g.walk('drunk', [[11.0, 0, 9.4], [8.6, 0, 9.3], [8.6, 0, 7.2]], 0.9);
-  L.out = true;
-  g.say(SCRIPT.drunkLeave, { pos: g.head('drunk') });
-  yield* g.walk('drunk', [[10.5, 0, 5.6], [20, 0, 4.4], g.A('seniorExit')], 0.95);
+  g.run(function* () {
+    yield g.until(() => { const s = g.slot('drunk'); return !s || s.obj.position.z < GATES.z - 0.3; });
+    L.out = true;
+    if (g.slot('drunk')) yield g.say(SCRIPT.drunkLeave, { pos: g.head('drunk') });
+    L.said = true;
+  }, 'persist');
+  yield* g.walk('drunk', ROUTES.drunkOut, 0.9);
+  yield* g.walk('drunk', [AN.gateFront, AN.concourseMid, g.A('seniorExit')], 0.95);
   yield g.until(() => !g.seen(g.head('drunk')));
   g.remove('drunk');
 }
@@ -151,13 +171,13 @@ function* drunkLeaves(g, L) {
 // 첫 부름 → (계단 아래에서 발소리가 체인 앞까지 올라오다 멈춤 → 체인 덜컥) → 3초 뒤 할 일 '관제에 확인 (R)' → 둘째·셋째 부름(이제 체인 앞에서).
 // 부름은 최대 3번(그 뒤엔 조용함 — 대답하지 않으면 60초 뒤 넘어감).
 // 무전을 주고받는 중이거나 무전 자막이 아직 화면에 있으면 부르지 않고 기다린다(관제의 반전 대사를 덮지 않게).
-export const CALL_GAP = 9;                                         // 부름 간격(초, 앞 부름 시작부터)
-export const CALL_MAX = 3;
-export const OBJ_AFTER_STEPS = 3;                                  // 발소리가 체인 앞에서 멈추고 이만큼 뒤에 할 일
-export const OBJ_CALL = '관제에 확인 (R)';
-export const STEPS_UP = [[16, -5.5, 25.5], [16, -4, 23.8], [16, -3, 22.4]];
-export const WHERE_NEAR = '체인 앞에서';
-const STEP_GAP = 0.7, CHAIN_POS = [16, -2.2, 22.5], VOICE_NEAR = [16, -1.5, 22.3];
+const CALL_GAP = 9;                                         // 부름 간격(초, 앞 부름 시작부터)
+const CALL_MAX = 3;
+const OBJ_AFTER_STEPS = 3;                                  // 발소리가 체인 앞에서 멈추고 이만큼 뒤에 할 일
+const OBJ_CALL = '관제에 확인 (R)';
+const STEPS_UP = ROUTES.stairsUp;
+const WHERE_NEAR = '체인 앞에서';
+const STEP_GAP = 0.7, CHAIN_POS = AN.chainMid, VOICE_NEAR = AN.stairsVoiceNear;
 function* stairsCalls(g, L) {
   const stop = () => L.done || L.followed;
   const free = () => stop() || (!g.radio.busy && !g.radio.rx && !g.radio.held && !L.calling && g.subQuiet());
@@ -197,37 +217,35 @@ function* stairsCalls(g, L) {
 
 // ── 02:40 끝맺음 ──
 // 수칙지를 닫음 → CH3 컷(손님이 카메라 앞 9.5m에서 정면) → 불이 스스로 꺼짐 → 무음 3초(환경음 바닥만)
-// → 노크 → "김지우 씨." → 더 가까운 노크 → "…김지우 씨." → 긴 무음 → 노크 없이 문 바로 뒤에서 아주 조용히 "…지우야."(선임 = 김정수)
-// → 약 10초 동안 고름: 가짜 여덟째 줄("세 번 부르시면… 열어 주세요") ↔ 빨간 펜("세번 불러도 열면 안되")
-//   열면 = 수칙 6 위반으로 게임오버 / 안 열면 = 멀리서 막차 이후 열차(trainFar) → 어둠 2.5초 → 끝 카드
-// 문은 수칙지를 읽는 동안 잠겨 있고(02:30에서 이어짐), 불이 꺼지면 풀림 — 그때부터 '문 열기'는 문을 볼 때만 뜬다(안내 토스트 없음).
-export const READ_MIN = 5, READ_MAX = 25;
-export const NAME_CALL = SCRIPT.knock3;            // 손님이 처음으로 이름을 부름
-export const CUT_SEC = 2.2;
-// 간격은 일부러 조금씩 다르게(규칙적이면 기계 같음). 단위 초
-export const END_T = { hush: 3.0, call1: 2.5, gap1: 3.3, call2: 1.9, gap2: 6.2, choose: 10, train: 11, dark: 2.5 }; // train: trainFar가 정적에 닿는 시각(audio.js TRAIN) 뒤
-const KNOCK_NEAR = [7.12, 1.15, 5.3], BEHIND_DOOR = [7.08, 1.5, 5.3];  // 더 가까운 노크 / 문 바로 뒤(셋째 부름)
-export const WHERE_BEHIND = '문 바로 뒤에서';
-// 문을 열었나 (불이 꺼진 뒤 언제든) → 잠깐의 열린 문틈 → 수칙 6 위반 게임오버
+// → 노크 → "김지우 씨." → (노크 없이) 더 가까이서 "…김지우 씨." → 긴 무음 → 문 바로 뒤에서 아주 조용히 "…지우야."(선임 = 김정수)
+// → 0.6초 뒤 문 잠금이 저절로 풀리는 '철컥' = 고를 차례 → 8초: 가짜 여덟째 줄("세 번 부르시면… 열어 주세요") ↔ 빨간 펜("세번 불러도 열면 안되")
+//   열면 = 문간에 손님(이 게임의 점프스케어) → 게임오버('본 수칙은 일곱 줄로…') / 안 열면 = 아래층에 막차 이후 열차(trainFar) → 어둠 → 끝 카드
+// 차임은 없음(02:30·02:40 — '구간 클리어'처럼 들려 긴장이 풀림). 문은 02:30부터 '철컥'까지 잠긴 채(그 전엔 열 수 없음).
+const READ_MIN = 5, READ_MAX = 25;
+const CUT_SEC = 2.2;
+// 간격은 일부러 조금씩 다르게(규칙적이면 기계 같음). 단위 초. unlock: '…지우야.' 목소리가 끝나고 '철컥'까지
+// train: trainFar가 정적에 닿는 시각(audio.js TRAIN) 뒤 / rumble·trainDoor: 소리 자막을 그 소리가 실제로 들리는 순간에(TRAIN 굉음 −25dB 무렵·출입문 9.0)
+const END_T = { hush: 3.0, call1: 2.5, gap1: 2.2, gap2: 6.2, unlock: 0.6, choose: 8, train: 11, dark: 2.5, rumble: 2.0, trainDoor: 9.0 };
+const NAME_NEAR = AN.doorOutNear, BEHIND_DOOR = AN.doorBehind;  // 둘째 부름(더 가까이) / 문 바로 뒤(셋째 부름)
+const WHERE_BEHIND = '문 바로 뒤에서';
+// '철컥' 뒤에 문을 열면 → 문간의 손님 → 수칙 6 게임오버(카드는 '일곱 줄' — game.fatal(6, { door }))
 function* endDoorWatch(g, L) {
   yield g.until(() => g.doorOpen() || L.closed);
   if (L.closed) return;
   L.opened = true;
-  g.log('end door', L.third ? 'after3' : 'early');
-  g.setControl(false);
-  yield 0.6;                                         // 열린 문틈: 어둠뿐
-  g.fatal(6);
+  g.log('end door');
+  g.fatal(6, { door: true });
 }
 
 // ── 02:30 노크 ──
-export const OBJ_OFF = '문 옆 스위치로 불 끄기', OBJ_ON = '불 다시 켜기';
-export const OFF_LIMIT = 14;                       // 첫 노크: 할 일이 뜬 뒤 불을 끄기까지 제한(초). 처음 하는 사람이 스위치를 찾을 시간
-export const OFF_URGE = 8;                         // 그때까지 켜 두면 한 번 더 세게 두드림(제한 전 압박)
-export const QUIET_GAP = 2.5;                      // 노크가 멈춘 뒤 정적 — "끝났나?" 망설이게. 그다음에 '불 다시 켜기'
-export const AFTER_KNOCK = 20;                     // '불 다시 켜기'가 뜬 뒤 불을 다시 켜야 하는 제한(초)
-const DOOR_TO_WINDOW = [[7.6, 0, 4.6], [7.55, 0, 3.8], [7.5, 0, 3.0]];
-const WINDOW_AWAY = [[8.4, 0, 2.6], [10.3, 0, 2.2], [12.8, 0, 1.8]], AWAY_VOL = [0.9, 0.6, 0.35]; // 불을 켜면: 창밖 발소리가 멀어짐
-const CORNER_STEP = [0.55, 0, 5.15];
+const OBJ_OFF = '문 옆 스위치로 불 끄기', OBJ_ON = '불 다시 켜기';
+const OFF_LIMIT = 14;                       // 첫 노크: 할 일이 뜬 뒤 불을 끄기까지 제한(초). 처음 하는 사람이 스위치를 찾을 시간
+const OFF_URGE = 8;                         // 그때까지 켜 두면 한 번 더 세게 두드림(제한 전 압박)
+const QUIET_GAP = 2.5;                      // 노크가 멈춘 뒤 정적 — "끝났나?" 망설이게. 그다음에 '불 다시 켜기'
+const AFTER_KNOCK = 20;                     // '불 다시 켜기'가 뜬 뒤 불을 다시 켜야 하는 제한(초)
+const DOOR_TO_WINDOW = ROUTES.doorToWindow;
+const WINDOW_AWAY = ROUTES.windowAway, AWAY_VOL = [0.9, 0.6, 0.35]; // 불을 켜면: 창밖 발소리가 멀어짐
+const CORNER_STEP = AN.officeCornerStep;
 
 // ── 02:30 소등 중 어둠 속 구석의 그림자 ──
 function* shadowTask(g, L) {
@@ -262,7 +280,7 @@ export const BEAT_DEFS = {
     id: 'intro', clock: CLOCK.intro, objective: null, noRadio: true, jumpPos: ['playerStart', 0],
     enter(g) {
       g.setControl(false);
-      g.ui.fadeBlack(true, 0);
+      g.fadeBlack(true, 0);
       g.ui.radio('hidden');
       g.ui.hud(false);
       g.audio.ambience(false);
@@ -281,7 +299,7 @@ export const BEAT_DEFS = {
     exit(g) {
       if (g.markIntroSeen) g.markIntroSeen();   // 다음부터는 건너뛰기 안내가 처음부터 보임
       g.setControl(true);
-      g.ui.fadeBlack(false, 1400);
+      g.fadeBlack(false, 1400);
       g.ui.hud(true);
       g.ui.radio('idle');
       g.audio.ambience(true);
@@ -293,7 +311,7 @@ export const BEAT_DEFS = {
     id: 'b0030', clock: CLOCK.b0030, objective: null, chime: false, jumpPos: ['playerStart', 0],
     enter(g) {
       const p = g.A('playerStart'), s = g.A('seniorStart');
-      g.setPlayer(p.x, p.z, yawTo(s.x - p.x, s.z - p.z), -0.05);
+      g.setPlayer(p.x, p.z, g.yawTo(s.x - p.x, s.z - p.z), -0.05);
       g.place('senior', 'senior', s, { face: p });
       g.setOfficeLight(true); g.lockDoor(false); g.closeDoor(true); g.closeGate(true);
     },
@@ -308,6 +326,7 @@ export const BEAT_DEFS = {
       const L = g.local;
       g.run(seniorLeaves, 'persist', L);
       yield g.until(() => g.ev.clipClose > c0);
+      g.flags.rulesRead = true;                                  // 이제부터 수칙 2(조명) 상시 판정(ruleStep)
       yield g.until(() => L.demoDone || !g.slot('senior'), 20);   // 스위치 시범을 본 뒤에 00:40으로
       yield 1.2;
       g.next();
@@ -356,8 +375,12 @@ export const BEAT_DEFS = {
       const L = g.local; L.checked = false;
       const g0 = g.ev.gateOpen;
       g.objective('개찰구 승객 확인', g.A('gatesInside'));
-      // 3m 안에서 얼굴을 1초 비추면 확인 — 그 순간 짧게 당겨 보여 줌(눈이 있는지는 플레이어가 직접 봄. 할 일이 답을 알려 주지 않게)
-      g.watchLit('drunkFace', { target: 'drunk', reachAt: 1.0, maxDist: FACE_DIST, onReach: () => { L.checked = true; L.checkedT = g.state.t; g.zoom(undefined, FACE_ZOOM); } });
+      // 3m 안에서 얼굴을 1초 비추면 확인 — 비추는 동안 조금씩 당겨지다 그 순간 크게 당겨 보여 줌(눈이 있는지는 플레이어가 직접 봄. 할 일이 답을 알려 주지 않게)
+      g.watchLit('drunkFace', {
+        target: 'drunk', reachAt: FACE_HOLD, maxDist: FACE_DIST,
+        onTick: a => g.lean(a / FACE_HOLD),
+        onReach: () => { L.checked = true; L.checkedT = g.state.t; g.lean(0); g.zoom(undefined, FACE_ZOOM, g.head('drunk')); },
+      });
       g.run(function* () {
         yield g.until(() => g.distTo(g.A('gatesInside')) < 5.5 && !g.inCctv());
         yield 0.4;
@@ -374,18 +397,19 @@ export const BEAT_DEFS = {
       g.objective(null);
       g.run(drunkLeaves, 'persist', L);
       yield g.until(() => L.out, 30);
-      yield 3.0;
+      yield g.until(() => L.said, 6);           // 취객의 한마디가 끝나면 곧 01:40
+      yield 0.8;
       g.next();
     },
   },
 
   // 5. 가짜 무전과 계단 아래 목소리
   b0140: {
-    id: 'b0140', clock: CLOCK.b0140, objective: null, chime: true, jumpPos: [[10.5, 0, 6.5], 0],
+    id: 'b0140', clock: CLOCK.b0140, objective: null, chime: true, jumpPos: [AN.gatesFront, 0],
     *script(g) {
       const L = g.local;
       yield 3.0;
-      g.hush(true);                           // 가짜 무전이 오는 순간 환기 팬·웅웅이 빠짐 → 끝날 때까지 바닥 소리 없음
+      g.hush(true, 0.6, HUSH_LOW);            // 가짜 무전이 오는 순간 환기 팬·웅웅이 빠짐 → 끝날 때까지 바닥 소리만
       g.audio.play('radioIn'); g.radio.rx = true; g.ui.radio('rx');
       yield 0.4;
       // 호출부호 없음. 수신 중 R = 대답 = 수칙 4 위반. 가짜 무전은 소리도 다름: 닫히는 '칙'(radioOut)이 없고 쉬익만 사라짐
@@ -430,7 +454,7 @@ export const BEAT_DEFS = {
 
   // 6. 노크
   b0230: {
-    id: 'b0230', clock: CLOCK.b0230, objective: null, chime: true, jumpPos: ['playerStart', EAST],
+    id: 'b0230', clock: CLOCK.b0230, objective: null, chime: false, jumpPos: ['playerStart', EAST],
     enter(g) { g.lockDoor(false); },
     *script(g) {
       const L = g.local;
@@ -448,7 +472,7 @@ export const BEAT_DEFS = {
       const out = g.A('officeDoorOut'), voice = out.clone(); voice.y += 1.5;
       const doorP = g.doorPos();
       g.audio.play('knock', { pos: out }); g.captionAt('똑똑똑 — 역무실 문을 두드린다', out, 1400);
-      L.knocking = true;
+      L.knocking = true; L.knockZone = true;       // 노크 구간: 여기서부터 다시 켤 때까지는 수칙 2 상시 판정(ruleStep)을 쉼
       g.run(shadowTask, 'beat', L);
       g.run(function* () {                          // 노크1 4초 뒤: 문손잡이가 두 번 덜컥
         yield 4.0;
@@ -466,16 +490,27 @@ export const BEAT_DEFS = {
         while (!L.stop) {
           yield g.until(() => !g.state.officeLight || L.stop);
           if (L.stop) break;
-          g.hush(true, 0.25); L.hushed = true;
+          g.hush(true, 0.25, HUSH_LOW); L.hushed = true;
           yield g.until(() => g.state.officeLight || L.stop);
           g.hush(false); L.hushed = false;
         }
       });
       yield 1.4;
-      g.say(SCRIPT.knock1, { pos: voice });
-      g.objective(OBJ_OFF, g.A('officeSwitch'));     // 할 일 = 행동 안내 (스위치 자리는 00:30에 선임이 보여 줌)
+      // 이미 불을 꺼 둔 채(수칙 2를 어긴 뒤)면 다른 첫마디 — 안에 있는 걸 안다
+      g.say(g.state.officeLight ? SCRIPT.knock1 : SCRIPT.knock1Dark, { pos: voice });
       L.offAskT = g.state.t;
-      g.run(function* () { yield g.until(() => !g.state.officeLight || !L.knocking); if (g.state.objective === OBJ_OFF) g.objective(null); });
+      // 할 일 = 행동 안내, 조명 상태를 따라감: 노크 중 불이 켜져 있으면 '불 끄기', 꺼져 있으면 없음(뜨자마자 사라지지 않게)
+      // (스위치 자리는 00:30에 선임이 보여 줌)
+      if (g.state.officeLight) g.objective(OBJ_OFF, g.A('officeSwitch'));
+      g.run(function* () {
+        while (L.knocking) {
+          const want = g.state.officeLight ? OBJ_OFF : null;
+          if (want && g.state.objective !== OBJ_OFF) g.objective(OBJ_OFF, g.A('officeSwitch'));
+          else if (!want && g.state.objective === OBJ_OFF) g.objective(null);
+          yield;
+        }
+        if (g.state.objective === OBJ_OFF) g.objective(null);
+      });
       g.run(function* () {                          // 아직 켜 두면: 한 번 더, 더 세게
         yield g.until(() => !g.state.officeLight || !L.knocking, OFF_URGE);
         if (!g.state.officeLight || !L.knocking) return;
@@ -515,7 +550,8 @@ export const BEAT_DEFS = {
       yield 0.5;
       for (let i = 0; i < WINDOW_AWAY.length; i++) {
         g.audio.play('stepOther', { pos: g.vec(WINDOW_AWAY[i]), volume: AWAY_VOL[i] });
-        if (i === 0) g.captionAt('창밖 발소리가 멀어진다', WINDOW_AWAY[1], 2000);
+        if (i === 0) g.captionAt('창밖에서 발소리', WINDOW_AWAY[0], 1200);         // 소리가 나는 순간의 묘사만
+        if (i === 1) g.captionAt('발소리가 멀어진다', WINDOW_AWAY[1], 1500);
         yield 0.75;
       }
       yield 1.0;
@@ -526,11 +562,11 @@ export const BEAT_DEFS = {
 
   // 7. 여덟째 줄 (READ_MIN/READ_MAX: 수칙지를 닫을 때까지 기다리는 최소·최대)
   b0240: {
-    id: 'b0240', clock: CLOCK.b0240, objective: '수칙지 확인 (Q)', chime: true, jumpPos: ['playerStart', EAST],
+    id: 'b0240', clock: CLOCK.b0240, objective: '수칙지 확인 (Q)', chime: false, jumpPos: ['playerStart', EAST],
     enter(g) {
       g.flags.fake8 = true; g.refreshClipboard();
       if (g.doorOpen() && !g.nearDoor(1.0)) g.closeDoor(true);
-      g.lockDoor(true);                              // 02:30부터 잠긴 채 — 불이 꺼질 때 풀림
+      g.lockDoor(true);                              // 02:30부터 잠긴 채 — 셋째 부름 뒤 '철컥' 풀림
     },
     exit(g) { g.lockDoor(false); g.hush(false); },
     *script(g) {
@@ -552,39 +588,43 @@ export const BEAT_DEFS = {
       g.guestHold(true);
       g.audio.play('switch', { pos: g.A('officeSwitch'), volume: 0.7 });
       g.setOfficeLight(false); g.setEndDark(true); g.setFlashlight(false, true);
-      g.hush(true, 0.3, 0.12);                       // 무음 3초: 환경음 바닥만 남김
+      g.hush(true, 0.3, HUSH_END);                   // 무음 3초: 환경음 바닥만 남김(이 게임에서 가장 낮은 바닥)
       L.dark = true; L.darkT = g.state.t;
       g.log('end dark');
-      g.lockDoor(false);
-      g.setControl(true);                            // 고를 수 있게(문까지 걸어가 E)
+      g.setControl(true);                            // 움직일 수 있음. 문은 셋째 부름 뒤 '철컥'까지 잠긴 채
       g.run(endDoorWatch, 'beat', L);
       const out = g.A('officeDoorOut'), voice = out.clone(); voice.y += 1.5;
-      const near = g.vec(KNOCK_NEAR), behind = g.vec(BEHIND_DOOR);
-      const hold = s => g.until(() => L.opened, s);
-      yield hold(END_T.hush); if (L.opened) return;
+      const near = g.vec(NAME_NEAR), behind = g.vec(BEHIND_DOOR);
+      yield END_T.hush;
       g.audio.play('knock', { pos: out, volume: 0.8 }); g.captionAt('똑똑똑', out, 1400);
-      yield hold(END_T.call1); if (L.opened) return;
+      yield END_T.call1;
       yield g.say(SCRIPT.knock3, { pos: voice });            // 하나
-      yield hold(END_T.gap1); if (L.opened) return;
-      g.audio.play('knock', { pos: near, volume: 1.0 }); g.captionAt('똑똑똑 — 바로 문 앞에서', near, 1600);
-      yield hold(END_T.call2); if (L.opened) return;
-      yield g.say(SCRIPT.knock4, { pos: near });             // 둘
-      yield hold(END_T.gap2); if (L.opened) return;
+      yield END_T.gap1;
+      yield g.say(SCRIPT.knock4, { pos: near });             // 둘: 노크 없이 이름만 더 가까이
+      yield END_T.gap2;
       // 셋: 노크 없이, 문 바로 뒤에서 아주 조용히 — 선임(김정수)의 목소리
-      yield g.say(SCRIPT.knock5, { pos: behind, volume: 0.9, where: WHERE_BEHIND });
-      if (L.opened) return;
+      const k5 = SCRIPT.knock5, t5 = g.state.t, d5 = g.audio.voiceDuration(k5.s, k5.t, {});
+      yield g.say(k5, { pos: behind, volume: 0.9, where: WHERE_BEHIND });
+      yield Math.max(0, t5 + d5 + END_T.unlock - g.state.t);
+      // 문 잠금이 저절로 풀린다 — 고를 차례
+      g.lockDoor(false);
+      g.audio.play('door', { pos: g.doorPos(), unlock: true, volume: 0.7 }); g.captionAt('철컥', g.doorPos(), 1400);
       L.third = true; L.thirdT = g.state.t;
       g.log('end choose');
-      yield hold(END_T.choose); if (L.opened) return;
+      yield g.until(() => L.opened, END_T.choose); if (L.opened) return;
       // 열지 않았다: 아래 승강장으로, 막차 이후의 열차가 들어온다 (2장 훅 — 수칙 7)
       L.closed = true;
       g.setControl(false);
       g.lockDoor(true);
       g.sfx('trainFar');
-      g.captionAt('아래 승강장으로 열차가 들어온다', g.A('stairsVoice'), 4200);
       g.log('end train');
+      g.run(function* () {                           // 소리 자막: 정체(열차)를 먼저 말하지 않고, 들리는 순간의 묘사만
+        const at = g.A('stairsVoice');
+        yield END_T.rumble; g.captionAt('아래층에서 덜컹거리는 소리', at, 3200);
+        yield END_T.trainDoor - END_T.rumble; g.captionAt('아래에서 문 열리는 소리', at, 2400);
+      });
       yield END_T.train;
-      g.ui.fadeBlack(true, 700);
+      g.fadeBlack(true, 700);
       yield 0.7 + END_T.dark;
       g.next();
     },

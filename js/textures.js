@@ -2,7 +2,7 @@
 // 외부 이미지 없음. 전부 작은 캔버스(대개 8~64px)에 손으로 찍고 NearestFilter로 늘린다.
 // tex(name) → THREE.CanvasTexture (캐시). texDef(name) → { w, h, rep:[가로m, 세로m] | undefined, alpha, text }
 // rep가 있는 것은 world UV(미터 단위 반복), 없는 것은 면 하나에 0..1로 붙는다.
-// 글씨는 Galmuri(vendor/fonts)로 찍고 알파를 문턱값으로 잘라 픽셀만 남긴다. 폰트가 늦게 오면 다시 그린다.
+// 글씨는 Galmuri(css/ui.css의 @font-face, vendor/fonts)로 찍고 알파를 문턱값으로 잘라 픽셀만 남긴다. 폰트가 늦게 오면 다시 그린다.
 import * as THREE from 'three';
 
 let seed = 1;
@@ -41,8 +41,8 @@ function blot(x, cx, cy, rx, ry, col, dens = 0.85) {
 }
 
 // ── 글씨 ──
-const FONTS = [['Galmuri11', 'Galmuri11.woff2'], ['Galmuri9', 'Galmuri9.woff2']];
-let fontsOk = false;
+// 페이지 CSS(ui.css)가 이미 선언한 글꼴을 쓴다(한 번만 받음). CSS가 없는 테스트 페이지에서만 직접 FontFace로 넣는다
+const FONTS = [['Galmuri11', 'Galmuri11.woff2', 12], ['Galmuri9', 'Galmuri9.woff2', 10]];
 const _tc = typeof document !== 'undefined' ? document.createElement('canvas') : null;
 // size: Galmuri11은 12의 배수, Galmuri9은 10의 배수일 때 가장 또렷함
 function text(x, s, X, Y, size, color, o = {}) {
@@ -94,10 +94,15 @@ export function tex(name) {
 }
 // 폰트가 들어오면 글씨 있는 텍스처를 다시 그림
 function redrawText() { for (const [name, t] of cache) { const d = DEFS[name]; if (d && d.text) { paint(name, d, t.userData.canvas); t.needsUpdate = true; } } }
-export const fontsReady = (typeof FontFace === 'undefined' || typeof document === 'undefined') ? Promise.resolve(false) :
-  Promise.all(FONTS.map(([fam, file]) => new FontFace(fam, `url(${new URL('../vendor/fonts/' + file, import.meta.url).href})`).load()
-    .then(ff => { document.fonts.add(ff); return true; }).catch(() => false)))
-    .then(r => { fontsOk = r.some(Boolean); redrawText(); return fontsOk; });
+function loadFont([fam, file, px]) {
+  return document.fonts.load(`${px}px ${fam}`).then(got => {
+    if (got.length) return true;
+    if (typeof FontFace === 'undefined') return false;
+    return new FontFace(fam, `url(${new URL('../vendor/fonts/' + file, import.meta.url).href})`).load().then(ff => { document.fonts.add(ff); return true; });
+  }).catch(() => false);
+}
+export const fontsReady = (typeof document === 'undefined' || !document.fonts) ? Promise.resolve(false) :
+  Promise.all(FONTS.map(loadFont)).then(r => { redrawText(); return r.some(Boolean); });
 
 // ─────────────────────────────────────────────
 // 벽·바닥·천장
@@ -595,9 +600,11 @@ export function clothTex(hex, kind = 'plain') {
   });
   return tex(name);
 }
-// 머리 텍스처: 구 UV에서 앞(-z)이 u=0.75. 16×12. 얼굴은 끝까지 흐림.
+// 머리 텍스처: 구 UV에서 앞(-z)이 u=0.75. 16×12. 얼굴은 끝까지 흐림. 'drunkNoEyes' = 눈자리가 매끈한 취객(눈두덩 그늘 없음)
 export function faceTex(kind) {
   const name = 'face:' + kind;
+  const noEyes = kind === 'drunkNoEyes';
+  if (noEyes) kind = 'drunk';
   if (!DEFS[name]) def(name, 16, 12, {}, (x, W, H) => {
     const S = {
       senior: { skin: '#6c5849', hair: '#5e5c58', hairRows: 3, back: 0.5 },
@@ -621,7 +628,8 @@ export function faceTex(kind) {
       for (let i = 0; i < 10; i++) P(x, R(8, 16), R(7, 12), sh(S.skin, R(0.62, 0.8)));
     }
     if (kind === 'drunk') { // 숙인 고개: 눈두덩만 조금 꺼짐(눈은 props의 검은 사각, 비춰야 읽힘), 코·입 밑, 수염 자국
-      F(x, 10, 5, 4, 1, sh(S.skin, 0.8)); P(x, 10, 6, sh(S.skin, 0.86)); P(x, 13, 6, sh(S.skin, 0.86));
+      if (noEyes) { F(x, 10, 5, 4, 2, sh(S.skin, 1.05)); }   // 눈자리: 그늘 대신 매끈하게 조금 밝게(비어 있음이 읽히게)
+      else { F(x, 10, 5, 4, 1, sh(S.skin, 0.8)); P(x, 10, 6, sh(S.skin, 0.86)); P(x, 13, 6, sh(S.skin, 0.86)); }
       F(x, 9, 4, 6, 1, sh(S.skin, 0.9)); F(x, 8, 3, 8, 1, sh(S.skin, 0.82)); // 이마는 머리카락 그늘로 조금 탁하게
       P(x, 11, 8, sh(S.skin, 0.84)); P(x, 12, 8, sh(S.skin, 0.84));
       F(x, 10, 9, 4, 1, sh(S.skin, 0.7)); F(x, 9, 10, 6, 2, sh(S.skin, 0.84));
@@ -646,8 +654,9 @@ const FIG = {
   seated: { top: '#2e3336', bottom: '#25262b', shoe: '#18191b', skin: '#78665b', hair: '#171514', hood: true },
   faceless: { top: '#3b342e', bottom: '#1d1b1c', shoe: '#121212', skin: '#cfc6b8', hair: '#0e0d0e', coat: true, egg: true },
 };
-export function figureTex(kind, M) {
-  const name = 'fig:' + kind;
+// variant ':noeyes' = 눈자리가 매끈하게 빈 얼굴(눈두덩·눈썹 그늘 없이 살짝 밝게) — 눈 없는 승객
+export function figureTex(kind, M, variant = '') {
+  const name = 'fig:' + kind + variant, noEyes = variant === ':noeyes';
   if (!DEFS[name]) def(name, M.atlasSize[0], M.atlasSize[1], {}, (x, W, H) => {
     const S = FIG[kind] || FIG.passenger, A = M.atlas;
     F(x, 0, 0, W, H, S.top);
@@ -685,12 +694,12 @@ export function figureTex(kind, M) {
     if (!S.egg && eyes.length) {
       const ey = eyes[0].v, eu = eyes.map(e => e.u);
       const at = (u, yy) => cell('head', u, vAt(yy));
-      for (const u of eu) { const [px, py] = cell('head', u, ey); P(x, px, py, sh(S.skin, 0.62)); P(x, px + (u < 0.5 ? -1 : 1), py, sh(S.skin, 0.78)); P(x, px, py - 1, sh(S.skin, 0.84)); }
+      for (const u of eu) { const [px, py] = cell('head', u, ey); if (noEyes) { F(x, px - 1, py - 1, 3, 2, sh(S.skin, 1.05)); continue; } P(x, px, py, sh(S.skin, 0.62)); P(x, px + (u < 0.5 ? -1 : 1), py, sh(S.skin, 0.78)); P(x, px, py - 1, sh(S.skin, 0.84)); }
       const mid = (eu[0] + eu[1]) / 2, eyeY = hd.collar + ey * (hd.crown - hd.collar);
       { const [px, py] = at(mid, eyeY - 0.038); P(x, px, py, sh(S.skin, 0.78)); }                 // 코 밑
       { const [px, py] = at(mid, eyeY - 0.06); F(x, px - 1, py, 2, 1, sh(S.skin, 0.7)); }        // 입
       { const [px, py] = at(mid, eyeY - 0.088); F(x, px - 2, py, 4, 1, sh(S.skin, 0.82)); }      // 턱 밑
-      { const [px, py] = at(mid, eyeY + 0.018); F(x, px - 3, py, 7, 1, sh(S.hair, 1.1, 0.7)); }   // 눈썹 그늘
+      if (!noEyes) { const [px, py] = at(mid, eyeY + 0.018); F(x, px - 3, py, 7, 1, sh(S.hair, 1.1, 0.7)); }   // 눈썹 그늘
       if (kind === 'senior') { // 근무모 챙 그늘: 이마~눈 아래까지 어둡고 아래로 풀림
         const [, p0] = at(mid, eyeY + 0.05), [, p1] = at(mid, eyeY - 0.014), [, p2] = at(mid, eyeY - 0.03);
         for (let py = Math.round(p0); py <= Math.round(p2); py++) for (let i = -6; i <= 6; i++) {

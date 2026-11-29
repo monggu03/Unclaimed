@@ -3,7 +3,6 @@
    창 크기가 바뀌어도 화면 안 비율이 같다. 1cqw = 게임 화면 가로의 1%. */
 
 @font-face { font-family: "Galmuri11"; src: url(../vendor/fonts/Galmuri11.woff2) format("woff2"); font-display: swap; }
-@font-face { font-family: "Galmuri9"; src: url(../vendor/fonts/Galmuri9.woff2) format("woff2"); font-display: swap; }
 /* 한글 글꼴은 전부 vendor/fonts에 넣어 둔다(오프라인·스팀 빌드에서도 같은 글씨). tools/subset_fonts.py로 만든 서브셋 */
 @font-face { font-family: "Song Myung"; src: url(../vendor/fonts/SongMyung-sub.woff2) format("woff2"); font-display: swap; }
 @font-face { font-family: "Noto Sans KR"; src: url(../vendor/fonts/NotoSansKR-sub.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
@@ -20,9 +19,9 @@
   --f-type: "Solgogae Type", "Nanum Gothic Coding", "D2Coding", "Noto Sans Mono CJK KR", ui-monospace, monospace;
   --f-pen: "Solgogae Pen", "Nanum Pen Script", cursive;
   --f-num: "Galmuri11", ui-monospace, monospace;
-  --f-num9: "Galmuri9", "Galmuri11", ui-monospace, monospace;
   --pad: clamp(12px, 2.2vw, 32px);
   --chrome: 118px; /* 머리말 + 조작법 줄 높이. 화면 높이 = 창 높이 - 이것 */
+  --paper-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .32 0 0 0 0 .24 0 0 0 0 .12 0 0 0 .28 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); /* 수칙지 종이 결 */
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -120,7 +119,7 @@ output { min-width: 3.4em; font: 12px/1 var(--f-num); color: var(--mut); }
 .u-hud > * { position: absolute; }
 .u-hud, .u-lower { transition: opacity .3s; }
 #overlay.modal .u-hud, #overlay.modal .u-lower, #overlay.hud-off .u-hud, #overlay.loading .u-hud { opacity: 0; }
-#overlay.is-cctv .u-clock, #overlay.is-cctv .u-dot, #overlay.is-cctv .u-radio,
+#overlay.is-cctv .u-clock, #overlay.is-cctv .u-dot, #overlay.is-cctv .u-radio, #overlay.is-cctv .u-flash, #overlay.waiting .u-dot, #overlay.waiting .u-lower,
 #overlay.has-sheet .u-dot, #overlay.has-sheet .u-lower, #overlay.is-cctv .u-lower .u-hold { opacity: 0; }
 
 /* 가운데 점: 8×8 게임 픽셀 격자(한 칸 = 게임 화면 1/480, 정수 px로 맞춤). 가운데 2×2 점,
@@ -134,7 +133,6 @@ output { min-width: 3.4em; font: 12px/1 var(--f-num); color: var(--mut); }
 .u-dot .ring { fill: rgba(240, 235, 225, .78); opacity: 0; transform-origin: 4px 4px; scale: 1.35; transition: opacity .12s, scale .14s ease-out; }
 .u-dot.aim .pip { fill: rgba(246, 241, 231, .92); }
 .u-dot.aim .ring { opacity: 1; scale: 1; }
-.u-dot.off { opacity: 0; }
 
 /* 할 일: 왼쪽 위 포스트잇 (어둠 속이라 누렇게 어둡다) */
 .u-objective {
@@ -191,6 +189,21 @@ output { min-width: 3.4em; font: 12px/1 var(--f-num); color: var(--mut); }
 @keyframes led { 0%, 49% { opacity: 1; } 50%, 100% { opacity: .18; } }
 #overlay.calm .u-radio[data-state=rx] .led, #overlay.calm .u-radio[data-state=rx] .halo { animation: none; }
 
+/* 손전등 표시: 왼쪽 아래 작은 픽셀 그림(20×11, 한 칸 = 무전기와 같은 크기). 켜지면 렌즈·LED가 밝고 빛이 퍼짐, 꺼지면 흐리게 */
+.u-flash {
+  left: 2.6cqw; bottom: 2.4cqw; width: 7.5cqw; aspect-ratio: 20 / 11; opacity: 0; transition: opacity .3s;
+  filter: drop-shadow(0 0 .5cqw rgba(0, 0, 0, .85));
+}
+.u-flash[data-state=on] { opacity: .92; }
+.u-flash[data-state=off] { opacity: .55; }
+.u-flash svg { display: block; width: 100%; height: 100%; shape-rendering: crispEdges; }
+.u-flash .beam { opacity: 0; transition: opacity .15s; }
+.u-flash[data-state=on] .b1 { opacity: .55; }
+.u-flash[data-state=on] .b2 { opacity: .3; }
+.u-flash[data-state=on] .b3 { opacity: .1; }
+.u-flash[data-state=on] .lens { fill: #f6efcf; }
+.u-flash[data-state=on] .led { fill: #ffc84a; }
+
 /* 상호작용 안내: 화면 가운데 아래 */
 .u-lower {
   position: absolute; left: 50%; top: 59%; translate: -50% 0; z-index: 10;
@@ -202,6 +215,11 @@ output { min-width: 3.4em; font: 12px/1 var(--f-num); color: var(--mut); }
 }
 .u-prompt kbd { margin: 0 .5em 0 0; text-shadow: none; }
 .u-prompt.on { opacity: 1; }
+/* 같은 말이 토스트로 또 오면(잠긴 문을 또 누름) 안내만 한 번 덜컥 */
+.u-prompt.nudge { animation: nudge .3s steps(1, end); }
+@keyframes nudge { 0% { translate: -.3cqw 0; } 25% { translate: .3cqw 0; } 50% { translate: -.15cqw 0; } 75% { translate: .15cqw 0; } }
+#overlay.calm .u-prompt.nudge { animation: nudgeCalm .3s ease-out; }
+@keyframes nudgeCalm { from { opacity: .45; } }
 .u-hold {
   width: 11cqw; height: max(3px, .34cqw); background: rgba(255, 255, 255, .16); border-radius: 2px;
   overflow: hidden; opacity: 0; transition: opacity .15s;
@@ -286,7 +304,7 @@ output { min-width: 3.4em; font: 12px/1 var(--f-num); color: var(--mut); }
     linear-gradient(to bottom, transparent 33.2%, rgba(60, 40, 15, .08) 33.4%, rgba(255, 250, 230, .08) 33.8%, transparent 34.2%),
     radial-gradient(circle at 86% 18%, rgba(140, 95, 35, .2), transparent 9%),
     radial-gradient(circle at 12% 74%, rgba(140, 95, 35, .13), transparent 12%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .32 0 0 0 0 .24 0 0 0 0 .12 0 0 0 .28 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    var(--paper-noise);
   box-shadow: 0 .25cqw .5cqw rgba(0, 0, 0, .5);
 }
 .c-title {
@@ -490,6 +508,16 @@ output { min-width: 3.4em; font: 12px/1 var(--f-num); color: var(--mut); }
 .u-black { position: absolute; inset: 0; z-index: 40; background: #000; opacity: 0; transition: opacity .7s; }
 .u-black.on { opacity: 1; }
 
+/* 멈춤 메뉴를 Esc로 닫은 뒤: 게임은 멈춘 채 한 줄만. 클릭은 아래 게임 화면으로 지나감 */
+.u-wait {
+  position: absolute; inset: 0; z-index: 48; display: grid; place-items: center; pointer-events: none;
+  background: rgba(7, 6, 9, .55); opacity: 0; visibility: hidden; transition: opacity .25s, visibility 0s .25s;
+}
+.u-wait.on { opacity: 1; visibility: visible; transition: opacity .25s, visibility 0s; }
+.u-wait p { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 1cqw; }
+.w-t { font: 400 max(16px, 1.9cqw)/1.3 var(--f-body); letter-spacing: .08em; color: #ece4d3; text-shadow: 0 0 .4cqw #000, 0 .1cqw .2cqw #000; }
+.w-k { font: 400 max(12px, 1.1cqw)/1 var(--f-body); color: #a59c8d; text-shadow: 0 0 .3cqw #000; }
+
 /* 시간 자막 카드 */
 .u-card {
   position: absolute; inset: 0; z-index: 46; display: grid; place-items: center; background: #000;
@@ -576,7 +604,6 @@ html.touch .u-touch { display: block; }
 }
 /* 설정 아래 한 줄 설명 */
 .s-d { margin: -.15em 0 0 !important; font-size: .85em; line-height: 1.35; color: #a59c8d; }
-.s-n small { margin-left: .4em; font-size: .82em; color: #a59c8d; }
 .s-c { display: flex; align-items: center; justify-content: flex-end; gap: .6em; }
 .s-c output { min-width: 3.2em; text-align: right; }
 .seg { display: inline-flex; border: 1px solid #4a4350; border-radius: 4px; overflow: hidden; }
@@ -646,6 +673,21 @@ html.touch .u-touch { display: block; }
 }
 .o-why .o-n { color: #f27c70; letter-spacing: .04em; }
 .u-over.why .o-why { opacity: 1; }
+/* 일곱 줄(문을 열어 버린 게임오버): 이유 줄 대신 수칙지 머리말을 오려 낸 종이 조각 한 줄. 0.8초 뒤 '일곱 줄'에 빨간 펜 밑줄 */
+.o-seven {
+  display: inline-block; padding: .55em 1.3em .65em; rotate: .7deg; white-space: nowrap;
+  font-size: max(15px, 1.55cqw); line-height: 1.5;
+  background-color: #d2c297;
+  background-image: radial-gradient(ellipse 90% 90% at 50% 45%, transparent 45%, rgba(46, 30, 10, .32) 100%), var(--paper-noise);
+  box-shadow: 0 0 3cqw rgba(0, 0, 0, .9); filter: brightness(.86) sepia(.1);
+  clip-path: polygon(0 4%, 22% 0, 61% 3%, 100% 0, 99.4% 52%, 100% 100%, 64% 97%, 27% 100%, .5% 97%, 0 48%);
+}
+.o-mark {
+  padding: 0 .14em .22em; margin: 0 -.14em;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 10' preserveAspectRatio='none'%3E%3Cpath d='M1 4.8 C 20 6.4, 44 4.4, 68 5.6 S 92 4.6, 99 2.4' fill='none' stroke='%23c0261c' stroke-width='3.2' stroke-linecap='round' opacity='.92'/%3E%3Cpath d='M5 7.6 C 30 8.2, 62 7.0, 90 7.2' fill='none' stroke='%23c0261c' stroke-width='1.3' stroke-linecap='round' opacity='.6'/%3E%3C/svg%3E") left bottom / 0% .55em no-repeat;
+}
+.u-over.why .o-mark { animation: underline var(--ul-dur, .6s) cubic-bezier(.3, .7, .3, 1) var(--ul-at, .8s) forwards; }
+@keyframes underline { to { background-size: 100% .55em; } }
 .o-act { display: flex; align-items: center; gap: 1.2cqw; opacity: 0; visibility: hidden; transition: opacity .5s; }
 .u-over.quick .o-act, .u-over.quick .o-why { transition-duration: .2s; }
 .u-over.ready .o-act { opacity: 1; visibility: visible; }
@@ -694,10 +736,6 @@ html.touch .u-touch { display: block; }
 .e-pen svg { width: 1.15em; height: .7em; flex: none; translate: 0 .06em; }
 .u-end.on .e-pen { animation: penWrite var(--pen-w, .8s) steps(9, end) var(--pen-at, 4.8s) forwards; }
 @keyframes penWrite { to { clip-path: inset(-40% -6% -40% -4%); } }
-.e-g { font: 400 max(15px, 1.55cqw)/1.6 var(--f-body); color: #e2dacb; }
-.e-v { font: 400 max(13px, 1.2cqw)/1.6 var(--f-body); color: #b9b0a1; }
-.e-v .num { font: 500 1em/1 var(--f-body); margin: 0 .15em; color: #f27c70; }
-.u-end.on .e-g, .u-end.on .e-v { animation: fadeIn .8s ease-out var(--res-at, 3.1s) both; opacity: 0; }
 .e-act { display: flex; align-items: center; gap: 1.2cqw; margin-top: 1.6cqw; visibility: hidden; opacity: 0; }
 .u-end.ready .e-act { visibility: visible; animation: fadeIn .6s ease-out forwards; }
 .e-act span { font-size: max(12px, 1.1cqw); color: #a59c8d; }
@@ -743,4 +781,6 @@ html.capture #screen {
   .u-dot .ring { scale: 1; transition: opacity .12s; }
   .u-load.on .u-tube { animation: none; opacity: .3; }
   .u-end.on .e-pen { clip-path: none; opacity: 0; animation: fadeIn .4s ease-out var(--pen-at, 4.8s) forwards; }
+  .u-prompt.nudge { animation: nudgeCalm .3s ease-out; }
+  .u-over.why .o-mark { animation-duration: 1ms; }   /* 밑줄은 0.8초 뒤 한 번에 */
 }

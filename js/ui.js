@@ -1,7 +1,7 @@
 // ui.js — 인수인계 / Unclaimed: 게임 화면 위 HTML 오버레이 (UI 담당)
 // 모든 정보는 화면 안 물건처럼: 수칙지 클립보드, 근무일지, 손에 든 무전기, 포스트잇, CCTV 화면 표시.
-// SPEC의 ui 객체 + 라운드 1 약속(/tmp/r1contract.md) + 몇 가지 추가(아래 '추가' 표시). DOM은 init()이 #overlay 안에 만든다.
-import { CCTV, RULEBOOK, ENDCARD } from './const.js';
+// API는 SPEC.md의 ui 계약(라운드 1·2·3 추가 포함) + 몇 가지 추가(아래 '추가' 표시). DOM은 init()이 #overlay 안에 만든다.
+import { CCTV, RULEBOOK, SEVEN_LINES } from './const.js';
 import { KEYMAP, REBINDABLE, canBind, setBindings, bindingOf, defaultBindingOf, keyLabel } from './input.js';
 
 const SKEY = 'unclaimed.settings.v1';
@@ -12,8 +12,9 @@ const prefersReduced = () => { try { return matchMedia('(prefers-reduced-motion:
 
 // ── 설정 ──
 // reduceFlicker 기본값은 OS의 '동작 줄이기'를 따른다. 저장은 기본값과 다른 것만(그래야 OS 설정을 계속 따라감)
+// subs(효과음 자막)는 기본 끔: 소리보다 글이 먼저 정체를 말해 버리지 않게. 대사 자막은 설정과 상관없이 늘 나옴
 const DEF = Object.freeze({
-  sens: 1, volume: 0.8, subs: true, lowres: true,
+  sens: 1, volume: 0.8, subs: false, lowres: true,
   reduceFlicker: prefersReduced(), shake: 1, subSize: 'M', subBg: true, boost: false, invertY: false,
   keys: Object.freeze({}),
 });
@@ -26,7 +27,7 @@ function normSettings(s) {
   return {
     sens: clamp(num(s.sens, DEF.sens), 0.3, 2.5),
     volume: clamp(num(s.volume, DEF.volume), 0, 1),
-    subs: s.subs !== false,
+    subs: s.subs === true,
     lowres: s.lowres !== false,
     reduceFlicker: typeof s.reduceFlicker === 'boolean' ? s.reduceFlicker : DEF.reduceFlicker,
     shake: clamp(num(s.shake, DEF.shake), 0, 1),
@@ -58,6 +59,8 @@ const H = {};                   // 패널 버튼 콜백
 let root = null, E = {};        // #overlay, 요소 참조
 let clipOpen = false, journalOpen = false;
 let lastPrompt = '', lastObjective = '', lastObjShown = '', cctvT0 = 0, setFrom = 'title', capturing = false;
+let promptText = '', toastText = '';   // 같은 문구가 E 안내와 토스트에 겹쳐 뜨지 않게(글자만 비교)
+let waiting = false, pauseAt = -1e9;   // 멈춤 메뉴를 Esc로 닫고 클릭을 기다리는 중 / 멈춤 메뉴가 열린 시각
 const seenStruck = new Set();   // 수칙지가 열린 채로 '그어진 모습'을 이미 본 줄
 let seenExtra = 0;              // 이미 열린 채로 본 덧붙은 줄 번호(여덟째 줄)
 
@@ -104,6 +107,7 @@ function rng(seed) { // mulberry32 — 같은 글은 늘 같은 모양으로 찍
 }
 function hash(s) { let x = 2166136261; for (const c of String(s)) x = Math.imul(x ^ c.codePointAt(0), 16777619); return x >>> 0; }
 const sr = text => h('span', { class: 'sr' }, text);
+const plain = t => String(t ?? '').replace(/\[([^\]]+)\]/g, '$1').replace(/\s+/g, ' ').trim(); // '[F] 손전등' → 'F 손전등'
 
 // ── 키 이름 (설정에서 바꾼 키를 화면 글씨에도) ──
 const K = a => keyLabel(bindingOf(a));
@@ -155,20 +159,14 @@ function withNums(text) {
 // "2026-11-30" → "2026. 11. 30." (근무일지 손글씨 날짜)
 const penDate = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso); return m ? `${m[1]}. ${+m[2]}. ${+m[3]}.` : iso; };
 
-// ── 수칙 번호 → 줄, 짧은 문구(게임오버 이유 줄) ──
+// ── 수칙 번호 → 줄, 게임오버 이유 줄(수칙지 문구 그대로: 그 줄의 '…시오.' 문장, 없으면 줄 전체) ──
 const ruleLineOf = n => RULEBOOK.lines.find(l => l.n === +n) || (RULEBOOK.fake8 && RULEBOOK.fake8.n === +n ? RULEBOOK.fake8 : null);
-const RULE_SHORT = {
-  1: '벤치에 앉은 것과 그림자는 비추지 마시오.',
-  2: '역무실 조명은 첫차 시각까지 끄지 마시오.',
-  3: '눈이 있는 이만 내보내시오.',
-  4: '누가 부르거나 청하여도 대답하지 마시오.',
-  5: '4번 화면이 나타나면 즉시 넘기시오.',
-  6: '문을 두드리면 조명을 끄고 대답하지 마시오.',
-  7: '막차 이후 들어오는 열차에는 타지 마시오.',
-};
-const GUEST_AT = ['손님은 아직 승강장 끝에 서 있습니다.', '손님은 개찰구 안쪽에서 역무실 쪽을 보고 있습니다.', '손님은 역무실 유리창 바로 밖에 서 있습니다.'];
+const ruleShort = l => String(l.text).split(/(?<=[.?!])\s+/).find(x => /시오[.!]?$/.test(x)) || l.text;
 
-// ── 무전기 그림: 24×56 픽셀. [x, y, w, h, 색, class] ──
+// ── 픽셀 그림(무전기·손전등): [x, y, w, h, 색, class] ──
+const pixSVG = (px, w, hh) => `<svg viewBox="0 0 ${w} ${hh}" preserveAspectRatio="none" aria-hidden="true">${
+  px.map(([x, y, rw, rh, f, c]) => `<rect x="${x}" y="${y}" width="${rw}" height="${rh}" fill="${f}"${c ? ` class="${c}"` : ''}/>`).join('')}</svg>`;
+// 무전기: 24×56
 const SKIN = '#2c221d', SKIN2 = '#3a2c24', SKIN0 = '#1b1512';
 const RADIO_PX = [
   [5, 0, 3, 1, '#26262b'], [5, 1, 3, 10, '#17171b'], [6, 1, 1, 9, '#2b2b31'],                 // 안테나
@@ -191,10 +189,16 @@ const RADIO_PX = [
   [21, 31, 3, 18, SKIN], [21, 31, 1, 14, SKIN0], [14, 39, 7, 1, SKIN0], [4, 47, 16, 1, SKIN0],
   [7, 48, 17, 2, SKIN], [6, 50, 18, 6, '#13141a'], [6, 50, 18, 1, '#20222b'],               // 손목, 소매
 ];
-function radioSVG() {
-  const r = RADIO_PX.map(([x, y, w, hh, f, c]) => `<rect x="${x}" y="${y}" width="${w}" height="${hh}" fill="${f}"${c ? ` class="${c}"` : ''}/>`).join('');
-  return `<svg viewBox="0 0 24 56" preserveAspectRatio="none" aria-hidden="true">${r}</svg>`;
-}
+// 손전등: 20×11, 머리가 오른쪽. 켜지면 렌즈·LED가 밝아지고 앞으로 빛이 퍼짐(색·투명도는 CSS)
+const BEAM = '#f3e7b8';
+const FLASH_PX = [
+  [14, 2, 1, 7, BEAM, 'beam b1'], [15, 1, 2, 9, BEAM, 'beam b2'], [17, 0, 3, 11, BEAM, 'beam b3'],          // 빛
+  [0, 4, 1, 3, '#2a2b30'],                                                                                  // 꼬리
+  [1, 4, 9, 3, '#3a3b42'], [1, 4, 9, 1, '#55565e'], [1, 6, 9, 1, '#26272c'],                                 // 몸통
+  [2, 5, 1, 1, '#26272c'], [4, 5, 1, 1, '#26272c'], [5, 3, 2, 1, '#66676f'], [8, 5, 1, 1, '#4a4a50', 'led'], // 홈, 스위치, LED
+  [10, 3, 1, 5, '#44454c'], [11, 2, 2, 7, '#4a4b52'], [11, 2, 2, 1, '#64656d'], [11, 8, 2, 1, '#2a2b30'],   // 목, 머리
+  [13, 2, 1, 7, '#2a2b30', 'lens'],
+];
 const ARROW = '<svg viewBox="0 0 26 14" aria-hidden="true"><path d="M25 8.2C18 6.4 11 8.8 3.2 7M8.4 2.4 2.6 7l6 4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 // 소리 자막 방향 표시(글꼴에 기대지 않게 SVG)
 const DIR = d => `<svg class="dir" viewBox="0 0 18 10" role="img" aria-label="${d < 0 ? '왼쪽에서' : '오른쪽에서'}"><path d="${d < 0 ? 'M17 5H2M6 1 2 5l4 4' : 'M1 5h15M12 1l4 4-4 4'}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -212,7 +216,7 @@ const SET_DESC = {
   boost: '발소리·숨소리 같은 작은 소리를 키웁니다.',
   subSize: '대사와 효과음 자막의 글자 크기입니다.',
   subBg: '자막 뒤에 어두운 띠를 깝니다.',
-  subs: '노크·전화벨 같은 소리를 글로 보여 줍니다.',
+  subs: '노크·전화벨 같은 소리를 글로 보여 줍니다. 청각 장애가 있거나 소리 없이 할 때 켜세요.',
 };
 function settingsControls(id, withKeys) {
   const did = k => `${id}-d-${k}`;
@@ -263,7 +267,8 @@ const OVERLAY_HTML = `
   <div class="u-objective" role="status" aria-label="할 일"><span></span></div>
   <div class="u-clock" aria-label="시각"></div>
   <div class="u-toast" role="status"></div>
-  <div class="u-radio" data-state="hidden" aria-hidden="true">${radioSVG()}</div>
+  <div class="u-radio" data-state="hidden" aria-hidden="true">${pixSVG(RADIO_PX, 24, 56)}</div>
+  <div class="u-flash" data-state="hidden" aria-hidden="true">${pixSVG(FLASH_PX, 20, 11)}</div>
 </div>
 <div class="u-cctv" aria-hidden="true">
   <div class="cc-ch"><b></b><span></span></div>
@@ -279,6 +284,7 @@ const OVERLAY_HTML = `
 <div class="u-peek" aria-hidden="true"><div class="c-paper pk-paper"></div></div>
 <div class="u-lower"><div class="u-prompt"></div><div class="u-hold"><i></i></div></div>
 <div class="u-black"></div>
+<div class="u-wait" aria-hidden="true"><p><span class="w-t">화면을 클릭하면 계속합니다</span><span class="w-k"><kbd>Esc</kbd> 메뉴</span></p></div>
 <div class="u-subs">
   <div class="u-cap" role="status" aria-live="polite" aria-atomic="true"></div>
   <div class="u-sub" role="status" aria-live="polite" aria-atomic="true"></div>
@@ -299,6 +305,7 @@ const OVERLAY_HTML = `
       <li><b>깜빡이는 조명</b>과 <b>화면 번쩍임</b>이 있습니다.</li>
       <li class="t-calm">설정에서 ‘깜빡임 줄이기’를 켜면 약해집니다.</li>
       <li>헤드폰을 권장합니다.</li>
+      <li class="t-calm">소리 없이 할 때는 설정에서 ‘효과음 자막’을 켜세요.</li>
     </ul>
     <p class="u-touch">키보드와 마우스가 있는 컴퓨터에서 해 주세요.</p>
     <div class="t-btns">
@@ -352,8 +359,6 @@ const OVERLAY_HTML = `
       <p class="e-row e-hook" hidden><span class="e-time tw" aria-hidden="true"></span><span class="e-txt tw" aria-hidden="true"></span><span class="e-pen" aria-hidden="true">${ARROW}<span class="e-pw"></span></span><span class="sr e-hsr"></span></p>
       <p class="e-sign"><span class="e-lbl">근무자</span><span class="e-name"></span></p>
     </div>
-    <p class="e-g"></p>
-    <p class="e-v">수칙지의 빨간 줄 <b class="num"></b>개</p>
     <div class="e-act"><button type="button" class="u-btn main" data-act="again">다시 하기</button><span><kbd data-k="radio">R</kbd></span></div>
   </div>
   <p class="e-s"></p>
@@ -549,7 +554,22 @@ function onKey(e) {
     e.preventDefault(); e.stopImmediatePropagation(); act('restartNo');
   } else if (isOn('pause') && esc && keysOpen()) {
     e.preventDefault(); e.stopImmediatePropagation(); leaveKeys();
+  } else if (isOn('pause') && esc) {
+    // 메뉴를 닫고 클릭을 기다림(게임은 멈춘 채). 포인터 락을 푼 그 Esc가 늦게 와서 막 열린 메뉴를 닫지 않게 0.35초 안의 Esc는 버림
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (!e.repeat && performance.now() - pauseAt >= 350) ui.pauseWait(true);
+  } else if (waiting && esc) { // 기다리는 중 Esc → 메뉴 다시
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (!e.repeat) ui.pause(true);
   }
+}
+// 멈춘 채 '화면을 클릭하면 계속합니다'만. 클릭은 아래 게임 화면으로 지나감(.u-wait는 pointer-events 없음)
+function setWait(on) {
+  if (waiting === !!on) return;
+  waiting = !!on;
+  E.wait.classList.toggle('on', waiting);
+  root.classList.toggle('waiting', waiting);
+  if (waiting) { E.say.textContent = ''; E.say.textContent = '멈춤. 화면을 클릭하면 계속합니다.'; }
 }
 
 function confirmRestart(on, quiet) {
@@ -661,6 +681,21 @@ function nameItem(n) {
     x.red ? sr(' (빨간 글씨)') : null);
 }
 
+// ── 게임오버 '일곱 줄': 수칙지 머리말 한 줄을 오려 낸 종이 조각. 글자 어긋남은 수칙지 머리말과 똑같이(같은 씨앗) ──
+const SEVEN_UL = { at: 800, dur: 600 };   // 밑줄: 조각이 나타나고 0.8초 뒤, 0.6초 동안 그어짐
+function sevenSlip() {
+  const { quote, mark } = SEVEN_LINES;
+  const pre = String(RULEBOOK.preface || '');
+  const ink = h('span', { 'aria-hidden': 'true' }, typed(quote, hash(pre.startsWith(quote) ? pre : quote)));
+  const at = [...quote.slice(0, Math.max(0, quote.indexOf(mark)))].length, n = [...mark].length;
+  if (quote.includes(mark)) {   // typed()는 한 자에 노드 하나 → mark 자리 노드를 밑줄 span으로 감쌈
+    const kids = [...ink.childNodes].slice(at, at + n), u = h('span', { class: 'o-mark' });
+    kids[0].before(u); u.append(...kids);
+  }
+  return h('span', { class: 'o-seven tw', style: `--ul-at:${SEVEN_UL.at}ms;--ul-dur:${SEVEN_UL.dur}ms` },
+    sr(`${quote} ('${mark}'에 빨간 펜 밑줄)`), ink);
+}
+
 // ── 자막 ──
 // 대사 줄(.u-sub) 하나 + 소리 줄(.u-cap) 하나. 대사끼리는 우선순위: 전화·무전 > 목소리.
 // 낮은 줄은 높은 줄을 덮지 않고 기다렸다가, 높은 줄이 끝났을 때 자기 시간이 남아 있으면 남은 만큼만 나온다.
@@ -769,13 +804,13 @@ export const ui = {
     const q = s => root.querySelector(s);
     E = {
       dot: q('.u-dot'), obj: q('.u-objective'), objT: q('.u-objective span'), clock: q('.u-clock'), toast: q('.u-toast'),
-      radio: q('.u-radio'), cctv: q('.u-cctv'), ccCh: q('.cc-ch b'), ccLabel: q('.cc-ch span'), ccDate: q('.cc-dt span'), ccTime: q('.cc-dt time'), ccKeys: q('.cc-keys'),
+      radio: q('.u-radio'), flash: q('.u-flash'), cctv: q('.u-cctv'), ccCh: q('.cc-ch b'), ccLabel: q('.cc-ch span'), ccDate: q('.cc-dt span'), ccTime: q('.cc-dt time'), ccKeys: q('.cc-keys'),
       clip: q('.u-clip'), paper: q('.u-clip .c-paper'), journal: q('.u-journal'), jL: q('.j-left'), jR: q('.j-right'),
       peek: q('.u-peek'), peekPaper: q('.u-peek .c-paper'), say: q('.u-say'),
-      lower: q('.u-lower'), prompt: q('.u-prompt'), hold: q('.u-hold'), black: q('.u-black'), subs: q('.u-subs'), sub: q('.u-sub'), cap: q('.u-cap'),
+      prompt: q('.u-prompt'), hold: q('.u-hold'), black: q('.u-black'), wait: q('.u-wait'), sub: q('.u-sub'), cap: q('.u-cap'),
       card: q('.u-card'), cardP: q('.u-card p'), skip: q('.u-skip'),
       over: q('.u-over'), oNames: q('.o-names'), oWhy: q('.o-why'),
-      end: q('.u-end'), endTime: q('.u-end h2 .e-time'), endTxt: q('.u-end h2 .e-txt'), endName: q('.u-end .e-name'), endV: q('.e-v .num'), endG: q('.e-g'), endS: q('.e-s'),
+      end: q('.u-end'), endTime: q('.u-end h2 .e-time'), endName: q('.u-end .e-name'), endS: q('.e-s'),
       endRows: q('.u-end .e-rows'), hook: q('.u-end .e-hook'), hookTime: q('.e-hook .e-time'), hookTxt: q('.e-hook .e-txt'), hookPen: q('.e-hook .e-pw'), hookSr: q('.e-hook .e-hsr'),
       load: q('.u-load'), loadP: q('.u-load p'),
       pset: q('.p-set'), pauseHost: q('.p-sethost'), setHost: q('.u-set .s-host'), confirm: q('.p-confirm'), pauseMain: q('.p-main'),
@@ -840,7 +875,7 @@ export const ui = {
     ensure();
     // 가운데 점도 같이: 대상이 잡히면 픽셀 고리
     E.dot.classList.toggle('aim', !!label);
-    if (!label) { lastPrompt = ''; E.prompt.classList.remove('on'); ui.hold(0); return; }
+    if (!label) { lastPrompt = promptText = ''; E.prompt.classList.remove('on'); ui.hold(0); return; }
     let key = K('use'), text = label;
     if (typeof label === 'object') { key = label.key ? remapKey(label.key) : K('use'); text = label.text || ''; }
     else {
@@ -850,6 +885,8 @@ export const ui = {
     const sig = key + '|' + text;
     if (sig !== lastPrompt) { lastPrompt = sig; E.prompt.replaceChildren(h('kbd', null, key), remapParen(text)); }
     E.prompt.classList.add('on');
+    promptText = plain(text);
+    if (promptText === toastText && E.toast.classList.contains('on')) ui.toast(null);   // 같은 말이 위에도 떠 있으면 하나만
   },
   /** 꾹 누르기 진행 막대 0..1 (0이나 null이면 숨김) */
   hold(v) {
@@ -931,7 +968,6 @@ export const ui = {
       E.journal.classList.remove('on'); E.journal.setAttribute('aria-hidden', 'true');
       root.classList.toggle('has-sheet', clipOpen);
     },
-    isOpen: () => journalOpen,
   },
 
   /** 추가(약속): 수칙 n을 어긴 순간 1.6초 '수칙지 엿보기'(입력은 그대로). 수칙지가 열려 있으면 그 줄만 그어지는 애니메이션 */
@@ -956,6 +992,11 @@ export const ui = {
   radio(state) {
     ensure();
     E.radio.dataset.state = ['idle', 'rx', 'tx'].includes(state) ? state : 'hidden';
+  },
+  /** 손전등 켜짐 표시(왼쪽 아래 작은 픽셀 그림 + LED). true = 켜짐, false = 꺼짐, null = 숨김. CCTV·캡처 모드에선 안 보임 */
+  flashlight(on) {
+    ensure();
+    E.flash.dataset.state = on == null ? 'hidden' : on ? 'on' : 'off';
   },
 
   /** { ch, label, time, date? } | null. 국내 방범 녹화기(DVR) 화면 표시: 왼쪽 위 "CH02  B1 대합실", 오른쪽 위 "2026-11-30  00:40:12".
@@ -1010,14 +1051,15 @@ export const ui = {
   },
 
   /** 게임오버: 검은 배경에 근무일지 한 장, 앞사람 이름(날짜와 함께) 아래 '김지우'가 빨갛게 써짐 → 다시 하기(무전 키 R).
-   *  info = { names, self?, rule?, quick? }. rule이 있으면 "수칙 n — 짧은 문구" 이유 줄. quick이면 짧게(1.5초 안에 다시 하기).
-   *  info === null = 닫기 */
+   *  info = { names, self?, rule?, quick?, seven? }. rule이 있으면 "수칙 n — 수칙지 문구" 이유 줄. quick이면 짧게(1.5초 안에 다시 하기).
+   *  seven이면 이유 줄 대신 수칙지 머리말 한 줄(SEVEN_LINES.quote)을 타자 글씨 종이 조각으로, 0.8초 뒤 '일곱 줄'에 빨간 펜 밑줄
+   *  (02:40 문을 열어 버림: 여덟째 줄은 가짜였다 — 설명하지 않음). info === null = 닫기 */
   gameOver(info, onRetry) {
     ensure();
     clearTimeout(T.over); clearTimeout(T.why);
     E.over.classList.remove('ready', 'why');
     if (info === null) { panel('over', false); return; }
-    const { names = [], self = '김지우', rule, quick } = info || {};
+    const { names = [], self = '김지우', rule, quick, seven } = info || {};
     H.retry = onRetry;
     const tm = quick ? { page: 300, wd: 350, ws: 200, wl: 200, why: 100, ready: 250 } : { page: 1000, wd: 1100, ws: 420, wl: 380, why: 200, ready: 600 };
     const chars = [...String(self)];
@@ -1028,32 +1070,36 @@ export const ui = {
       h('span', { class: 'w', 'aria-hidden': 'true', style: `--i:${i};rotate:${(((hash(c + i) % 7) - 3) * 1.1).toFixed(1)}deg;translate:0 ${(((hash(i + c) % 5) - 2) * 0.03).toFixed(2)}em` }, c))),
       h('span', { class: 'd', 'aria-hidden': 'true' }, penDate(DVR_DATE)));
     E.oNames.replaceChildren(...names.map(nameItem), me);
-    const ln = rule != null ? ruleLineOf(rule) : null;
-    E.oWhy.replaceChildren(...(ln ? [h('span', { class: 'o-n' }, `수칙 ${ln.n}`), ' — ', RULE_SHORT[ln.n] || ln.text] : []));
+    const ln = !seven && rule != null ? ruleLineOf(rule) : null;
+    E.oWhy.replaceChildren(...(seven ? [sevenSlip()] : ln ? [h('span', { class: 'o-n' }, `수칙 ${ln.n}`), ' — ', ruleShort(ln)] : []));
+    E.over.classList.toggle('seven', !!seven);
     // 다시 그리면 애니메이션이 처음부터
     E.over.querySelectorAll('.o-page, .w, .d').forEach(w => { w.style.animation = 'none'; void w.offsetWidth; w.style.animation = ''; });
     panel('over', true);
-    if (ln) T.why = setTimeout(() => E.over.classList.add('why'), done + tm.why);
+    const whyAt = done + tm.why;
+    if (ln || seven) T.why = setTimeout(() => E.over.classList.add('why'), whyAt);
+    // 일곱 줄: 밑줄이 다 그어진 뒤에 다시 하기
+    const readyAt = seven ? Math.max(done + tm.ready, whyAt + SEVEN_UL.at + SEVEN_UL.dur + 300) : done + tm.ready;
     T.over = setTimeout(() => {
       E.over.classList.add('ready');
       const b = E.over.querySelector('.u-btn');
       try { b.focus({ preventScroll: true }); } catch (e) { /* */ }
-    }, done + tm.ready);
+    }, readyAt);
   },
 
-  /** 끝 카드: 근무일지 한 장. ENDCARD.rows("02:40 이상 없음.")를 손글씨로 쓰고 근무자 김지우 서명.
-   *  그 아래 아직 오지 않은 시각이 흐린 타자 글씨로 떠오르고("03:15 회송"), 1.2초 뒤 빨간 펜 "← 타지 마"가 써짐(2장 훅).
-   *  그다음 손님 자리 문장, 빨간 줄 수, 다시 하기. 만드는 중이라는 말은 맨 아래 작은 줄로.
-   *  info = { violations, time?(마지막 줄 시각), playTime?, self?, hook?(ENDCARD.hook | null = 훅 없음) } */
-  endCard({ violations = 0, time, playTime, self = '김지우', hook } = {}, onRestart) {
+  /** 끝 카드: 근무일지 한 장. rows("02:40 이상 없음.")를 손글씨로 쓰고 근무자 김지우 서명.
+   *  hook이 있으면 그 아래 아직 오지 않은 시각이 흐린 타자 글씨로 떠오르고("03:15 회송"), 1.2초 뒤 빨간 펜 "← 타지 마"가 써짐(2장 훅).
+   *  그다음 다시 하기. 결과(손님 자리·위반 수)는 보이지 않는다(방금 문 앞 장면과 어긋나고 훅을 점수판으로 만듦).
+   *  만드는 중이라는 말과 플레이 시간은 맨 아래 작은 줄로.
+   *  info = { rows, hook?, time?(마지막 줄 시각), playTime?, self? } — rows·hook은 game이 const.js ENDCARD를 넘김(UI는 const를 다시 읽지 않음) */
+  endCard({ rows, hook, time, playTime, self = '김지우' } = {}, onRestart) {
     ensure();
     H.again = onRestart;
-    const v = Math.max(0, violations | 0);
-    const rows = (Array.isArray(ENDCARD?.rows) && ENDCARD.rows.length ? ENDCARD.rows : [{ time: '02:40', text: '이상 없음.' }]).map(r => ({ ...r }));
+    rows = (Array.isArray(rows) && rows.length ? rows : [{ text: '' }]).map(r => ({ ...r }));
     if (time) rows[rows.length - 1].time = time;
-    const hk = hook === undefined ? ENDCARD?.hook : hook;
-    // 시간표(ms): 종이 1.1초 → 줄마다 한 자 0.2초 → 서명 → 훅 떠오름 → 1.2초 뒤 빨간 펜 → 결과 → 다시 하기
-    const TM = { page: 1100, ch: 200, wl: 300, rowGap: 300, nameGap: 400, hookGap: 400, hookIn: 1000, pen: 1200, penW: 800, res: 400, resIn: 800, ready: 500 };
+    const hk = hook || null;
+    // 시간표(ms): 종이 1.1초 → 줄마다 한 자 0.2초 → 서명 → 훅 떠오름 → 1.2초 뒤 빨간 펜 → 다시 하기
+    const TM = { page: 1100, ch: 200, wl: 300, rowGap: 300, nameGap: 400, hookGap: 400, pen: 1200, penW: 800, after: 400, ready: 500 };
     let t = TM.page;
     const pen = (text, cls) => [...String(text)].map(c => { const s = h('span', { class: 'w' + (cls ? ' ' + cls : ''), 'aria-hidden': 'true', style: `--t:${t}ms` }, c); t += TM.ch; return s; });
     const rowEl = (r, el) => {
@@ -1070,7 +1116,7 @@ export const ui = {
     t += TM.nameGap - TM.rowGap;
     E.endName.replaceChildren(sr(self), ...pen(self));
     const writeEnd = t - TM.ch + TM.wl;
-    let resAt = writeEnd + TM.res;
+    let doneAt = writeEnd + TM.after;
     E.hook.hidden = !hk;
     if (hk) {
       const hookAt = writeEnd + TM.hookGap, penAt = hookAt + TM.pen;
@@ -1082,34 +1128,39 @@ export const ui = {
       E.hook.style.setProperty('--pen-at', penAt + 'ms');
       E.hook.style.setProperty('--pen-w', TM.penW + 'ms');
       E.hook.dataset.hookAt = hookAt; E.hook.dataset.penAt = penAt;
-      resAt = Math.max(resAt, penAt + TM.penW + TM.res);
+      doneAt = Math.max(doneAt, penAt + TM.penW + TM.after);
     }
-    E.end.style.setProperty('--res-at', resAt + 'ms');
-    E.endV.textContent = v;
-    E.endG.textContent = GUEST_AT[Math.min(v, 2)];
     E.endS.textContent = '수직 슬라이스 · 계속 만드는 중' + (playTime ? ` · 플레이 ${playTime}` : '');
-    E.end.querySelectorAll('.w, .e-page, .e-g, .e-v, .e-act, .e-hook .tw, .e-pen').forEach(w => { w.style.animation = 'none'; void w.offsetWidth; w.style.animation = ''; });
+    E.end.querySelectorAll('.w, .e-page, .e-act, .e-hook .tw, .e-pen').forEach(w => { w.style.animation = 'none'; void w.offsetWidth; w.style.animation = ''; });
     clearTimeout(T.end); E.end.classList.remove('ready');
     panel('end', true);
-    // 다 써지고 결과가 뜬 뒤에 '다시 하기'(그 전엔 R도 안 먹음 — 끝나는 순간 무전 키를 누르고 있다가 넘겨 버리지 않게)
+    // 다 써진 뒤에 '다시 하기'(그 전엔 R도 안 먹음 — 끝나는 순간 무전 키를 누르고 있다가 넘겨 버리지 않게)
     T.end = setTimeout(() => {
       E.end.classList.add('ready');
       try { E.end.querySelector('.u-btn').focus({ preventScroll: true }); } catch (e) { /* */ }
-    }, resAt + TM.ready);
+    }, doneAt + TM.ready);
   },
 
   /** 멈춤. handlers = { resume, restart } (한 번 주면 기억함). 멈춘 동안 자막·시간 카드 시계도 멈추고, 풀면 남은 시간만큼 다시.
-   *  '처음부터'는 한 번 더 묻는다 */
+   *  '처음부터'는 한 번 더 묻는다. 메뉴가 열린 채 Esc → pauseWait(true), 기다리는 중 Esc → 메뉴 다시(UI가 처리하고 Esc를 삼킴) */
   pause(on, handlers) {
     ensure();
     if (handlers) { if (handlers.resume) H.resume = handlers.resume; if (handlers.restart) H.restart = handlers.restart; }
     freeze(!!on);
-    if (on) { stopCapture(); if (isOn('set')) panel('set', false); mountSettings('pause'); }
+    setWait(false);
+    if (on) { stopCapture(); if (isOn('set')) panel('set', false); mountSettings('pause'); if (!isOn('pause')) pauseAt = performance.now(); }
     else keysView(false);   // 멈춤을 풀면 키 캡처·키 바꾸기 화면도 반드시 끝(남으면 게임 입력이 전부 막힘)
     syncSettings();
     panel('pause', on);
   },
-  isPaused: () => isOn('pause'),
+  /** 멈춘 채 메뉴만 닫고 '화면을 클릭하면 계속합니다'(on) / 그 글만 치움(false). 재개는 game이 클릭을 받아 pause(false) */
+  pauseWait(on) {
+    ensure();
+    if (!on) { setWait(false); return; }
+    freeze(true);
+    if (isOn('pause')) panel('pause', false);
+    setWait(true);
+  },
 
   /** 현재 설정 사본 { sens, volume, subs, lowres, reduceFlicker, shake, subSize, subBg, boost, invertY, keys } */
   get settings() { return copySettings(); },
@@ -1129,8 +1180,14 @@ export const ui = {
   /** 조작 안내 짧게. '[F] 손전등'처럼 대괄호는 키 모양(설정에서 바꾼 키로) */
   toast(text, ms = 2600) {
     ensure();
+    // E 안내에 이미 같은 말이 떠 있으면('잠겨 있다') 토스트는 띄우지 않고 안내만 한 번 흔듦
+    if (text && promptText && plain(text) === promptText && E.prompt.classList.contains('on')) {
+      E.prompt.classList.remove('nudge'); void E.prompt.offsetWidth; E.prompt.classList.add('nudge');
+      return;
+    }
     clearTimeout(T.toast);
-    if (!text) { E.toast.classList.remove('on'); return; }
+    if (!text) { toastText = ''; E.toast.classList.remove('on'); return; }
+    toastText = plain(text);
     E.toast.innerHTML = withKeys(text);
     E.toast.classList.remove('on'); void E.toast.offsetWidth;
     E.toast.classList.add('on');
@@ -1145,8 +1202,6 @@ export const ui = {
     E.loadP.textContent = typeof text === 'string' ? text : LOADING_TEXT;
     E.load.classList.add('on'); root.classList.add('loading');   // 로딩 중엔 HUD(가운데 점 등)를 숨김
   },
-  /** 추가: 가운데 점 */
-  crosshair(on) { ensure(); E.dot.classList.toggle('off', !on); },
   /** 추가: HUD(포스트잇·시계·무전기·점) 전체 보이기/숨기기 — 인트로 검은 화면 등 */
   hud(on) { ensure(); root.classList.toggle('hud-off', !on); },
   /** 추가: 캡처 모드(?capture)인가 */
@@ -1157,7 +1212,7 @@ export const ui = {
     freeze(false);
     ui.subtitle(null); ui.prompt(null); ui.objective(null); ui.toast(null); ui.skipHint(null);
     lastObjShown = '';
-    ui.clipboard.close(); ui.journal.hide(); ui.cctv(null); ui.radio('hidden');
+    ui.clipboard.close(); ui.journal.hide(); ui.cctv(null); ui.radio('hidden'); setWait(false);   // 손전등 표시는 그대로(game이 상태를 바꿀 때 부름)
     cancel(T.card0); cancel(T.card1); cancel(T.card2); clearTimeout(T.over); clearTimeout(T.why); clearTimeout(T.peek); clearTimeout(T.end);
     E.end.classList.remove('ready');
     E.peek.classList.remove('on');
@@ -1167,7 +1222,7 @@ export const ui = {
     stopCapture(); mountSettings('pause');
     for (const k of Object.keys(E.panels)) panel(k, false);
     root.classList.remove('hud-off', 'is-cctv', 'has-sheet');
-    E.dot.classList.remove('off', 'aim');
+    E.dot.classList.remove('aim'); E.prompt.classList.remove('nudge');
     E.load.classList.remove('on'); root.classList.remove('loading');
   },
 };

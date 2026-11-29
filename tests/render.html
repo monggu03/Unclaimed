@@ -147,6 +147,15 @@ window.T = {
     for (const k in people) o[k] = { lit: +r.inFlashlight(people[k].head, 0.2).toFixed(2), seen: +r.onScreen(people[k].center, 0.3).toFixed(2), cctv2: +r.onCCTV(people[k].center, 2).toFixed(2) };
     return JSON.stringify(o);
   },
+  // 라운드 3: 빛줄기가 가운데 점이 닿은 면으로 모이나(스폿 → 과녁 선이 카메라 시선 위의 그 점을 지남), 근거리 감쇠도 같은 레이
+  beam() {
+    r.snap();
+    const c = cam.getWorldPosition(new THREE.Vector3()), d = cam.getWorldDirection(new THREE.Vector3());
+    const hit = new THREE.Raycaster(c, d).intersectObjects(scene.children, true).find(h => h.object.isMesh && h.object.material.visible !== false && !h.object.material.transparent);
+    const s = r.spot.position, t = r.spot.target.position, ax = t.clone().sub(s).normalize();
+    const want = hit ? hit.point : null, off = want ? want.clone().sub(s).cross(ax).length() : null;   // 맞은 점과 빛줄기 축 사이 거리(m)
+    return JSON.stringify({ hit: hit ? +hit.distance.toFixed(2) : null, axisOff: off == null ? null : +off.toFixed(3), near: +r._nearGoal.toFixed(3) });
+  },
   amb(i) { ambient.intensity = i; return i; },
   fluoro(i) { fluoro.intensity = i; return i; },
   pause(p) { paused = !!p; return paused; },
