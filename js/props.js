@@ -1263,14 +1263,18 @@ function floorProc() {
   return g;
 }
 
-// ── 손님 'stoop': 가슴부터 꺾여 숙이고(굽은 등), 목을 앞으로 빼 고개를 들고 옆으로 꺾음 — 머리(판정점)가 1.4m, 플레이어 어깨 높이.
-//    머리는 몸의 왼쪽(-x)으로 조금 비켜 있어(userData.headSide), 0.5m 뒤에 같은 쪽을 보고 서면 어깨 너머로 얼굴이 나란히 온다. 긴 팔은 몸과 상관없이 바로 아래로 늘어짐.
-const STOOP_HEAD = 1.4;
+// ── 손님 'stoop': 가슴부터 꺾여 숙이고(굽은 등), 목을 앞으로 빼 고개를 들고 옆으로 꺾음 — 머리(판정점)가 1.58m, 지우 어깨 바로 위(얼굴 옆).
+//    머리는 몸의 오른쪽(+x)으로 비켜 있어(userData.headSide), 플레이어를 보고 뒤에 서면 어깨 너머로 얼굴이 나란히 온다. 긴 팔은 몸과 상관없이 바로 아래로 늘어짐.
+//    (2장 b0336 북쪽 창 반사: 창 가운데 가로대가 반사 속 지우 어깨선(1.42~1.47m)에 걸려, 머리를 1.4m에 두면 가로대에 잘리고 어두운 어깨와 한 덩어리가 됨 →
+//     가로대 위 칸(밝은 배경)에 지우 머리와 나란히 오게 1.58m. 옆으로는 원래의 2.2배, 오른쪽으로 — 창 기둥이 아닌 창 쪽(−x)으로 머리가 빠지게)
+const STOOP_HEAD = 1.58;
+const STOOP_SIDE = 2.2;   // 옆으로 꺾는 쪽·정도(척추·가슴·목 z 배율). 양수 = 몸의 오른쪽(+x), −1 = 처음 값(왼쪽)
 function stoopAt(R, k) {
-  rot(R, 'spine', -0.2 * k, 0, 0.06 * k);
-  rot(R, 'chest', -0.75 * k, 0.06 * k, 0.16 * k);
-  rot(R, 'neck', 0.25 * k, 0, 0.16 * k);          // 목을 옆으로 빼서 머리가 어깨선 밖으로(반사 128×48에서 머리가 팔과 따로 한 덩어리로 읽히게)
-  rot(R, 'head', 0.45 * k, -0.12, 0.42);
+  const sd = STOOP_SIDE, sg = Math.sign(sd);
+  rot(R, 'spine', -0.2 * k, 0, -sd * 0.06 * k);
+  rot(R, 'chest', -0.75 * k, -sg * 0.06 * k, -sd * 0.16 * k);
+  rot(R, 'neck', 0.25 * k, 0, -sd * 0.16 * k);          // 목을 옆으로 빼서 머리가 어깨선 밖으로(반사 128×48에서 머리가 팔과 따로 한 덩어리로 읽히게)
+  rot(R, 'head', 0.45 * k, sg * 0.12, -sg * 0.42);
   // 팔은 바로 아래로, 조금 안쪽·뒤로(지우 몸 뒤에 숨고 손끝만 무릎 옆에 비침)
   for (const [s, sx] of [['L', -1], ['R', 1]]) {
     aim(R, 'upperarm.' + s, R.V.dir['upperarm.' + s], V3(-sx * 0.03, -1, 0.07));
@@ -1280,7 +1284,7 @@ function stoopAt(R, k) {
 }
 function applyStoop(R, g) {
   const V = R.V;
-  if (V.stoopK == null) { // 머리 높이 1.4m가 되는 숙임 정도(체형마다 한 번)
+  if (V.stoopK == null) { // 머리 높이 STOOP_HEAD가 되는 숙임 정도(체형마다 한 번)
     let lo = 0.2, hi = 2.0;
     for (let i = 0; i < 16; i++) { const m = (lo + hi) / 2; resetRig(R); stoopAt(R, m); settle(R, g, 'guest', 'stoop'); if (g.userData.headY > STOOP_HEAD) lo = m; else hi = m; }
     V.stoopK = (lo + hi) / 2;
@@ -1291,10 +1295,10 @@ function applyStoop(R, g) {
 }
 function guestStoopJoints() {
   const d = GUEST_SMALL, J = standJoints(d, { pz: 0.04 });
-  const th = 1.12, ph = 0.95;
-  J.chest = J.pel.clone().addScaledVector(V(-0.1, Math.cos(th), -Math.sin(th)).normalize(), d.torso);
-  J.neckTop = J.chest.clone().addScaledVector(V(-0.25, Math.cos(ph), -Math.sin(ph)).normalize(), 0.02 + d.neck);
-  J.headRx = -0.25; J.headRz = 0.3; J.headRy = -0.12;
+  const th = 1.12, ph = 0.95, sg = Math.sign(STOOP_SIDE);   // 옆으로 비키는 쪽은 GLB 자세(stoopAt)와 같게
+  J.chest = J.pel.clone().addScaledVector(V(0.1 * sg, Math.cos(th), -Math.sin(th)).normalize(), d.torso);
+  J.neckTop = J.chest.clone().addScaledVector(V(0.25 * sg, Math.cos(ph), -Math.sin(ph)).normalize(), 0.02 + d.neck);
+  J.headRx = -0.25; J.headRz = -0.3 * sg; J.headRy = 0.12 * sg;
   J.head = J.neckTop.clone().add(V(0, d.headR * 1.1 * Math.cos(J.headRx), -d.headR * 0.9 * Math.sin(J.headRx)));
   J.arms = [1, -1].map(s => {
     const sh = J.chest.clone().add(V(s * d.shW, -0.03, 0)), el = sh.clone().add(V(s * 0.02, -d.upper, 0.02)), wr = el.clone().add(V(s * 0.01, -d.fore, 0.02));

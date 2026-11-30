@@ -265,7 +265,7 @@ function* climax(g) {
     g.behindAt(a, pose); L.call = i + 1; L.at = a;
     g.resetGlassHit('N');                              // 지움은 부를 때마다 0부터(비추던 중이어도 같은 틱에 지워지지 않게)
     if (i === 0) { yield 0.15; E.on = true; L.evT = g.state.t; L.turnT = 0; L.yaw0 = g.player.yaw; g.resetGlassHit('N'); }
-    const hp = g.A(a); hp.y += pose === 'stoop' ? 1.4 : 1.78;
+    const hp = g.A(a); hp.y += pose === 'stoop' ? 1.58 : 1.78;   // 머리 높이(props STOOP_HEAD)
     const ln = i === 2 && g.flags.opened ? SCRIPT.behind3Opened : SCRIPT[line];
     g.say(ln, { pos: hp, volume: RULES.behind.voice });
     if (i === 0) { g.objective('수칙지 확인 (Q)', null); g.sfx('breath', { pos: hp, volume: 0.6 }); }
