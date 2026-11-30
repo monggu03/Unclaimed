@@ -16,11 +16,11 @@
 // ?render 를 붙이면 Render 담당의 Renderer(160×90/480×270 합성)로 본다.
 // 조작은 window.T (아래). 각도는 도 단위, yaw 0 = -z(북쪽 반대=남쪽을 봄 아님: -z), 90 = -x(서쪽).
 import * as THREE from 'three';
-import { buildWorld } from '../js/world.js';
+import { buildWorld } from '../js/ch1/station.js';
 import { makeFigure, FIGURE_KINDS, triCount, loadFigureAssets } from '../js/props.js';
 await loadFigureAssets(); // 인물 모델(figures.glb). 실패하면 절차적 모델
 import { tex, texNames, texDef, fontsReady } from '../js/textures.js';
-import { ANCHORS, CCTV } from '../js/const.js';
+import { ANCHORS, CCTV } from '../js/ch1/data.js';
 
 const params = new URLSearchParams(location.search);
 const USE_R = params.has('render');

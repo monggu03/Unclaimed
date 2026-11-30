@@ -3,7 +3,7 @@
 // 단위: 미터. y 위쪽. B1 바닥 y=0, 천장 3.0. 승강장 바닥 y=-6.
 // 방향: +x = 동쪽(셔터 쪽), +z = 북쪽(개찰구 → 유료 구역 → 계단 → 승강장 쪽).
 
-// 공간 경계 (AABB, x0..x1, z0..z1). world.js가 이걸 기준으로 벽을 세움.
+// 공간 경계 (AABB, x0..x1, z0..z1). station.js가 이걸 기준으로 벽을 세움.
 export const AREAS = {
   office:    { x0: 0,  x1: 7,  z0: 0,  z1: 6,  y: 0, label: '역무실' },
   concourse: { x0: 7,  x1: 30, z0: 0,  z1: 8,  y: 0, label: '비유료 대합실' },
@@ -20,7 +20,7 @@ export const CEILING = 3.0;
 export const CHAIN_Z = 22.5; // 계단참 체인 위치
 export const FOLLOW_Z = 19.0; // 01:40 목소리 비트 중 이 z를 넘어 내려가면 '따라감' 위반
 
-// 구조물 위치 (world.js가 만들고 game.js가 참조)
+// 구조물 위치 (station.js가 만들고 rig.js가 참조)
 export const OFFICE = {
   window: { x: 7, z0: 1.0, z1: 4.2, y0: 1.0, y1: 2.2 },   // 동쪽 벽 유리창
   door:   { x: 7, z0: 4.8, z1: 5.8 },                       // 동쪽 벽 문(닫혀 있음, 열리지 않음)
@@ -62,7 +62,7 @@ export const ANCHORS = {
   stairsVoice:      [16, -5, 25],      // 01:40 "신입아, 여기야" 소리 나는 곳
   elevatorCorner:   [22.7, 0, 15.4],   // 어둑시니 그림자 자리(고장 난 엘리베이터 옆)
   shutter:          [29.6, 0, 4.0],
-  // ── 1장 비트에서 쓰는 소리·동선 자리 (beats.js·game.js가 이름으로 씀) ──
+  // ── 1장 비트에서 쓰는 소리·동선 자리 (beats.js·rig.js가 이름으로 씀) ──
   seniorOutDoor:    [9.6, 0, 5.0],     // 선임이 역무실 문을 나서서 서는 곳
   concourseMid:     [20, 0, 4.4],      // 대합실 가운데(출구로 가는 길)
   gateFront:        [10.5, 0, 5.6],    // 개찰구 바깥 앞

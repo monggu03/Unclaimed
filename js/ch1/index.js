@@ -2,7 +2,7 @@
 // 장 하나 = { id, data, beats, buildWorld, rig, intro, titleScene } (SPEC '모듈 API → chapter', '2장 추가하는 법')
 import * as data from './data.js';
 import * as beats from './beats.js';
-import { buildWorld } from '../world.js';
+import { buildWorld } from './station.js';
 import { rig } from './rig.js';
 
 export const chapter = {
