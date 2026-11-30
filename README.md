@@ -68,13 +68,14 @@ python3 tools/subset_fonts.py /path/to/ttf    # Google Fonts 저장소의 SongMy
 
 | 파일 | 역할 |
 |---|---|
-| `js/const.js` | 공용 상수: 역 배치 좌표, 앵커, CCTV, 수칙 문구, 대사, 근무일지 |
-| `js/world.js`, `js/textures.js` | 역 전체 지오메트리, 형광등 구역, 충돌, 캔버스 픽셀 텍스처 |
+| `js/const.js` | 모든 장이 같이 쓰는 상수(해상도·눈높이·걸음·상호작용 id·팔레트) |
+| `js/ch1/` | 1장 '솔고개역': `data.js`(배치 좌표·앵커·CCTV·수칙 문구·대사·근무일지), `beats.js`(비트), `rig.js`(1장 장치·규칙), `station.js`(역 지오메트리), `index.js`(장 묶음) |
+| `js/worldkit.js`, `js/textures.js` | 장 world를 짓는 공용 부품(면·형광등 구역·충돌), 캔버스 픽셀 텍스처 |
 | `js/props.js` | 인물과 괴물(선임, 취객, 손님, 어둑시니, 덩어리 등) 저폴리 모델 |
 | `js/render.js` | 저해상도 + 손전등 합성 셰이더, CCTV, 화면 연출 |
 | `js/audio.js` | Web Audio로 전부 합성한 소리(대사는 자막 + 무전·전화 잡음 리듬, 사람 목소리 합성 없음) |
 | `js/ui.js`, `css/ui.css` | 수칙지, 근무일지, 자막, 무전기, CCTV 표시, 시작·게임오버 화면 |
-| `js/game.js`, `js/beats.js`, `js/input.js`, `js/main.js` | 게임 루프, 비트 진행, 수칙 판정, 손님, 체크포인트 |
+| `js/game.js`, `js/input.js`, `js/main.js` | 게임 루프, 비트 진행, 수칙 판정, 손님, 체크포인트 (장은 `main.js`가 `?ch=N`으로 골라 주입) |
 | `SPEC.md` | 모듈 간 API 계약과 설계 규칙 |
 
 ## 테스트
