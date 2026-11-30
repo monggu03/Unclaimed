@@ -1348,7 +1348,11 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
     fx.flash = Math.max(0, (fx.flash || 0) - rdt * 1.6);
     fx.shake = Math.max(0, (fx.shake || 0) - rdt * 1.5);
     // 상호작용 대상
-    if (state.mode === 'play' && state.control && state.cctv == null && !state.paused) {
+    const po = R.promptOverride ? R.promptOverride() : undefined;   // 장 훅: 겨누기 대신 장이 정한 안내(hunt: 숨어 있으면 'E 나오기'만)
+    if (po !== undefined && state.mode === 'play' && !state.paused) {
+      target = null;
+      if (po !== (g._lastPrompt || null)) { g._lastPrompt = po; ui.prompt(po); }
+    } else if (state.mode === 'play' && state.control && state.cctv == null && !state.paused) {
       const t = findTarget(); const lbl = t ? labelFor(t) : null;
       target = t;
       if (lbl !== (g._lastPrompt || null)) { g._lastPrompt = lbl; ui.prompt(lbl); }

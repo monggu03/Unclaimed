@@ -550,6 +550,9 @@ export function rig(g, K) {
     if (R.evT > 0) return;
     R.evT = 0.5;
     const t = state.playT;
+    // 바깥(셔터 밑으로 나감)
+    const ez = world.exitZone;
+    if (ez && player.pos.x >= ez.x0 && player.pos.x <= ez.x1 && player.pos.z >= ez.z0 && player.pos.z <= ez.z1) { win(); return; }
     // 깸
     if (mon.mode === 'dormant' && t >= R.wakeAt) {
       const lp = (world.lair && world.lair.pos) ? P3(world.lair.pos) : P3(g.A('itStart'));
@@ -592,9 +595,6 @@ export function rig(g, K) {
         log('mimic', d.toFixed(1));
       }
     }
-    // 바깥(셔터 밑으로 나감)
-    const ez = world.exitZone;
-    if (ez && player.pos.x >= ez.x0 && player.pos.x <= ez.x1 && player.pos.z >= ez.z0 && player.pos.z <= ez.z1) win();
   }
   function startKnock(d, c) {
     R.knock = { door: d, opened: false };
@@ -813,6 +813,7 @@ export function rig(g, K) {
     },
     onActionUp: a => a === 'radio' || a === 'breath' || a === 'throw',
     canMove: () => !R.hidden,
+    promptOverride: () => (R.on && R.hidden ? '나오기' : R.on && R.noteOpen != null ? '내려놓기' : undefined),
     moveSpeed(mode) { if (mode === 'brisk') return R.stam > 0 && !(R.pantT > 0) ? PL.run : PL.runTired; return null; },
     onStep(mode) { if (!R.on) return; noise(playerNoisePos(), NOISE[mode] || NOISE.walk, mode, { player: true }); },
     eyeHeight: () => (R.hidden && R.hideEye != null ? R.hideEye : null),
