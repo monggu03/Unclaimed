@@ -240,7 +240,10 @@ function* climax(g) {
   g.flags.phone = 'placed'; g.syncProps();
   g.sfx('paper', { volume: 0.3 });
   // 휴대폰을 두는 순간 창(북쪽) 쪽으로 부드럽게 돌려세움 — 들어오는 쪽(서쪽)에서 비스듬히 두어도 '뒤'가 늘 등 뒤에 오게
-  L.face = { t0: g.state.t, y0: g.player.yaw, p0: g.player.pitch, dy: wrapA(NORTH - g.player.yaw), p1: -0.12 };
+  // 서는 자리도 climaxStand로 부드럽게 옮김: 창 속 '뒤에 선 것'(behind1~3)은 이 자리 기준으로 맞춰 둔 앵커라, ±0.2m를 벗어나면 기둥·지우 반사에 가림
+  const st = g.A('climaxStand');
+  L.face = { t0: g.state.t, y0: g.player.yaw, p0: g.player.pitch, dy: wrapA(NORTH - g.player.yaw), p1: -0.12,
+             x0: g.player.pos.x, z0: g.player.pos.z, x1: st.x, z1: st.z };
   // '1'이 꺼지는 휴대폰: 스스로 닫히지 않음 — E로 닫고(UI가 '1'이 꺼지는 걸 다 보여 준 뒤 닫음), 닫혀야 사건. 오래 안 닫으면 할 일 '휴대폰 닫기 [E]'
   g.phoneRead(PHONE, { time: CLOCK.b0336, ms: P.ms });
   L.readT = g.state.t;
@@ -293,6 +296,7 @@ function climaxUpdate(g, dt) {
     const k = Math.min(1, (g.state.t - L.face.t0) / RULES.phoneRead.faceSec), e = k * k * (3 - 2 * k);
     g.player.yaw = L.face.y0 + L.face.dy * e;
     g.player.pitch = L.face.p0 + (L.face.p1 - L.face.p0) * e;
+    if (L.face.x1 != null) { g.player.pos.x = L.face.x0 + (L.face.x1 - L.face.x0) * e; g.player.pos.z = L.face.z0 + (L.face.z1 - L.face.z0) * e; }
     if (k >= 1) L.face = null;
   }
   if (!E.on) return;

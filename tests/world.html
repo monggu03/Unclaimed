@@ -153,7 +153,7 @@ window.T = {
     const rep = { kinds: FIGURE_KINDS.length, miss: [] }, miss = rep.miss;
     for (const k of FIGURE_KINDS) { try { const x = makeFigure(k); if (x.userData.kind !== k || typeof x.userData.dispose !== 'function' || typeof x.userData.setLayer !== 'function') miss.push('kind ' + k); x.userData.dispose(); } catch (e) { miss.push(k + ' ' + e.message); } }
     rep.stoop = { headY: +f.stoop.userData.headY.toFixed(3), headFwd: +(f.stoop.userData.headFwd || 0).toFixed(3), headSide: +(f.stoop.userData.headSide || 0).toFixed(3) };
-    if (Math.abs(f.stoop.userData.headY - 1.4) > 0.02) miss.push('stoop 머리 ' + rep.stoop.headY);
+    if (Math.abs(f.stoop.userData.headY - 1.58) > 0.02) miss.push('stoop 머리 ' + rep.stoop.headY);   // 2장 클라이맥스: 반사 속 창 가로대(어깨선) 위로 머리가 나오게 1.58
     rep.crew = { headY: +f.crew.userData.headY.toFixed(3), height: +f.crew.userData.height.toFixed(3) };
     for (const fn of ['place', 'setLamp', 'setLayer', 'dispose']) if (typeof f.crew.userData[fn] !== 'function') miss.push('crew.' + fn);
     rep.senior = { pose: f.senior.userData.pose, headY: +f.senior.userData.headY.toFixed(3) };
