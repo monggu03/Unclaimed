@@ -44,6 +44,27 @@ function paint(bright = false) {
   for (let i = 0; i < 2600; i++) { g.fillStyle = `rgba(255,255,255,${r() * .035})`; g.fillRect((r() * 480) | 0, (r() * 270) | 0, 1, 1); }
 }
 paint();
+// 「막차 이후」 장면 자리: 형광등 하나 켜진 통로(타일 벽, 원근 바닥) + 멀리 선 마른 형체. 숨은 시점 테두리의 뚫린 곳이 잘 보이게
+function paintScene() {
+  g.fillStyle = '#1a1c1e'; g.fillRect(0, 0, 480, 270);
+  const vx = 240, vy = 128;
+  g.fillStyle = '#3a3e41'; g.fillRect(0, 22, 480, 140);
+  g.strokeStyle = '#2f3336'; g.lineWidth = 1;
+  for (let y = 30; y < 162; y += 12) { g.beginPath(); g.moveTo(0, y + .5); g.lineTo(480, y + .5); g.stroke(); }
+  for (let x = 6; x < 480; x += 16) { g.beginPath(); g.moveTo(x + .5, 22); g.lineTo(x + .5, 162); g.stroke(); }
+  g.fillStyle = '#5c6b52'; g.fillRect(0, 118, 480, 7);   // 0호선 띠
+  g.fillStyle = '#26282a'; g.beginPath(); g.moveTo(0, 270); g.lineTo(480, 270); g.lineTo(480, 162); g.lineTo(0, 162); g.fill();
+  g.strokeStyle = '#1d1f21';
+  for (let i = -12; i <= 12; i++) { g.beginPath(); g.moveTo(vx + i * 6, 162); g.lineTo(vx + i * 60, 270); g.stroke(); }
+  for (const y of [170, 182, 198, 220, 250]) { g.beginPath(); g.moveTo(0, y + .5); g.lineTo(480, y + .5); g.stroke(); }
+  const lg = g.createRadialGradient(vx, 30, 4, vx, 60, 220); lg.addColorStop(0, 'rgba(235,240,230,.5)'); lg.addColorStop(1, 'rgba(235,240,230,0)');
+  g.fillStyle = lg; g.fillRect(0, 0, 480, 270);
+  g.fillStyle = '#e8ece4'; g.fillRect(vx - 40, 26, 80, 3);
+  g.fillStyle = '#060607';   // 그것(멀리, 눈 없는 머리, 무릎 아래까지 오는 팔)
+  g.fillRect(302, 92, 10, 11); g.fillRect(299, 103, 16, 44); g.fillRect(295, 105, 4, 52); g.fillRect(315, 105, 4, 52); g.fillRect(301, 147, 5, 40); g.fillRect(309, 147, 5, 40);
+  const vg = g.createRadialGradient(240, 135, 120, 240, 135, 300); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.55)');
+  g.fillStyle = vg; g.fillRect(0, 0, 480, 270);
+}
 
 ui.useChapter(CH1);   // 게임(bootGame)처럼 1장 데이터를 넘김
 ui.init();
@@ -72,6 +93,19 @@ const clip2 = (struck = [], fake = false) => {
 };
 const hud2 = (t = 'b0315', light = true) => { ui.clock(CH2.CLOCK[t]); ui.radio('idle'); ui.flashlight(light); };
 const END2 = o => ({ title: CH2.ENDCARD.title, rows: CH2.ENDCARD.rows, hook: CH2.ENDCARD.hook, time: CH2.CLOCK.end, ...o });
+// 「막차 이후」: 모드만 hunt로(데이터는 game이 넘길 것 — UI는 모드 문구·조작 줄만 바뀜)
+const hunt = () => ui.useMode('hunt');
+const hudH = (light = true) => { hunt(); paintScene(); ui.clock('01:19'); ui.radio('idle'); ui.flashlight(light); };
+const PA_CHOICES = [{ id: 'concourse', label: '대합실' }, { id: 'platform', label: '승강장' }, { id: 'tunnel', label: '터널' }, { id: 'binteo', label: '빈터역' }];
+const RUNS = [
+  { name: '김지우', from: '01:12', to: '01:16', got: [], cause: '문을 세게 열었다' },
+  { name: '김지우', from: '01:12', to: '01:21', got: ['fuse'], cause: '뛰는 발소리를 들었다' },
+  { name: '김지우', from: '01:12', to: '01:19', got: '빈손', cause: '숨소리를 들었다' },
+  { name: '김지우', from: '01:12', to: '01:27', got: { fuse: true, card: true }, cause: '사물함 앞에서 숨소리를 들었다' },
+];
+const NOTE_TW = { title: '근무일지 (1985. 11. 3.)', font: 'typewriter', body: '02:10 승강장 서쪽 점검 통로 쇠창살 휨. 보고함.\n02:40 대합실 발소리. 순찰 결과 이상 없음.\n03:05 셔터 제어반 퓨즈 빠짐. 예비는 휴게실 서랍.\n\n뛰지 마시오. 그것은 귀로 본다.' };
+const NOTE_PEN = { title: '지우 씨에게', font: 'pen', body: '먼저 간다.\n셔터 내려갔으면 제어반으로 올려.\n퓨즈, 열쇠, 사원증.\n\n뛰지 마.' };
+const NOTE_PRINT = { title: '야간 근무자 안전 교육 자료', font: 'print', body: '1. 역사 내 이상 소음 발생 시 즉시 관제에 보고합니다.\n2. 출구 셔터는 제어반에서만 올릴 수 있습니다(퓨즈·셔터 열쇠·사원증).\n3. 막차 이후 승강장 서쪽 점검 통로 출입을 금합니다.\n4. 무전기는 필요할 때만 켭니다.' };
 
 const SCENES = {
   title: async () => { ui.title(() => log('start')); await sleep(600); },
@@ -198,6 +232,46 @@ const SCENES = {
   endCard2: async () => { ch2(); ui.endCard(END2({ playTime: '13:05' }), () => log('restart')); await sleep(10600); },   // 훅·빨간 펜까지 다 써진 뒤
   endCard2Leave: async () => { ch2(); ui.endCard({ ...CH2.ENDCARD_LEAVE, time: CH2.CLOCK.leave, playTime: '2:51' }, () => log('restart')); await sleep(6500); },
   endCardNext: async () => { ui.endCard(END({ violations: 0, time: '02:40', playTime: '9:12' }), () => log('restart'), { onNext: () => log('next') }); await sleep(7200); },
+
+  // ── 「막차 이후」(hunt) ──
+  hTitle: async () => { hunt(); paintScene(); ui.title(() => log('start')); await sleep(600); },
+  hGame: async () => { hudH(); ui.items({ fuse: true }); ui.hand('bottle'); await sleep(700); },   // 머리말·조작법 줄(페이지)
+  hItems: async () => { hudH(); ui.items({}); await sleep(250); ui.items({ fuse: true }); await sleep(900); },
+  hItemsTick: async () => { hudH(); ui.items({ fuse: true }); await sleep(250); ui.items({ fuse: true, card: true }); await sleep(260); },   // 체크가 그어지는 중
+  hItemsObjective: async () => { hudH(); ui.items({ fuse: true, key: true, card: true }); ui.objective('셔터 제어반으로'); await sleep(900); },
+  hHandCan: async () => { hudH(); ui.items({ key: true }); ui.hand('can'); say({ t: '지우야… 이리 와 봐.', s: 'voice' }, { ms: 99999, where: '승강장 쪽에서' }); await sleep(800); },
+  hHandBottle: async () => { hudH(); ui.items({ key: true }); ui.hand('bottle'); ui.setSettings({ subSize: 'L' }); say({ t: '솔고개, 승강장으로 내려오세요. 확인할 게 있습니다.', src: 'radio' }, { ms: 99999 }); ui.radio('rx'); await sleep(2600); },
+  hBreath: async () => { hudH(); ui.items({ fuse: true }); ui.breath(0.45); await sleep(500); },
+  hBreathMax: async () => { hudH(); ui.items({ fuse: true }); ui.breath(0.96); await sleep(500); },
+  hBreathHint: async () => { try { localStorage.removeItem('unclaimed.hunt.breathHint'); } catch (e) { /* */ } hudH(); ui.items({ fuse: true }); ui.breath(0.15); await sleep(700); },
+  hStamina: async () => { hudH(); ui.items({ fuse: true }); ui.stamina(0.7); await sleep(500); },
+  hStaminaMax: async () => { hudH(); ui.items({ fuse: true }); ui.stamina(1); await sleep(500); },
+  hLocker: async () => { hudH(); ui.items({ fuse: true }); ui.hideView('locker'); ui.prompt('나가기'); ui.subtitle('딱… 딱', { src: 'sound', ms: 99999, dir: 1 }); await sleep(600); },
+  hLockerBreath: async () => { hudH(); ui.items({ fuse: true }); ui.hideView('locker'); ui.breath(0.8); ui.prompt('나가기'); await sleep(600); },
+  hStall: async () => { hudH(); ui.items({ fuse: true }); ui.hideView('stall'); ui.prompt('나가기'); await sleep(600); },
+  hUnder: async () => { hudH(); ui.items({ fuse: true }); ui.hideView('under'); ui.prompt('나가기'); await sleep(600); },
+  hNiche: async () => { hudH(); ui.items({ fuse: true }); ui.hideView('niche'); ui.prompt('나가기'); await sleep(600); },
+  hBehind: async () => { hudH(); ui.items({ fuse: true }); ui.hideView('behind'); ui.prompt('나가기'); await sleep(600); },
+  hBehindR: async () => { hudH(); ui.items({ fuse: true }); ui.hideView('behind', { side: 'right' }); ui.hand('can'); await sleep(600); },
+  hNoteTw: async () => { hudH(); ui.items({ fuse: true }); ui.note(NOTE_TW); say({ t: '김지우 씨.', s: 'voice' }, { ms: 99999, where: '문 밖에서' }); await sleep(1000); },
+  hNotePen: async () => { hudH(); ui.items({}); ui.note(NOTE_PEN); await sleep(1000); },
+  hNotePrint: async () => { hudH(); ui.items({ fuse: true }); ui.note(NOTE_PRINT); await sleep(1000); },
+  hPA: async () => { hudH(); ui.items({ fuse: true }); ui.pa({ open: true, choices: PA_CHOICES, onPick: id => log('pa', id), info: '남은 방송 3' }); await sleep(500); },
+  hPAPicked: async () => {
+    hudH(); ui.items({ fuse: true }); ui.pa({ open: true, choices: PA_CHOICES.map((c, i) => ({ ...c, disabled: i === 3 })), onPick: id => log('pa', id), info: '남은 방송 2' }); await sleep(300);
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit3', key: '3', bubbles: true })); await sleep(400);
+  },
+  hOver: async () => { hunt(); ui.huntOver({ runs: RUNS, deaths: 4, scraps: 3, quick: false }, () => log('retry')); await sleep(4000); },
+  hOverWriting: async () => { hunt(); ui.huntOver({ runs: RUNS, deaths: 4, scraps: 3, quick: false }, () => log('retry')); await sleep(1600); },
+  hOverFirst: async () => { hunt(); ui.huntOver({ runs: RUNS.slice(0, 1), deaths: 1 }, () => log('retry')); await sleep(4000); },
+  hOverMany: async () => {
+    hunt(); const runs = Array.from({ length: 13 }, (_, i) => ({ ...RUNS[i % 4], to: `01:${String(14 + (i * 7) % 40).padStart(2, '0')}` }));
+    ui.huntOver({ runs, deaths: 13, scraps: { n: 6, of: 7 } }, () => log('retry')); await sleep(2200);
+  },
+  hEnd: async () => { hunt(); ui.huntEnd({ time: 1104, deaths: 6, scraps: 5, notes: 2 }, () => log('restart')); await sleep(4600); },
+  hEndDawn: async () => { hunt(); ui.huntEnd({ time: '18:24', deaths: 0, scraps: 7, notes: 6 }, () => log('restart')); await sleep(1400); },   // 밝아지는 중
+  hPause: async () => { hudH(); ui.items({ fuse: true }); ui.pause(true, { resume: () => log('resume'), restart: () => log('restart') }); await sleep(700); },
+  hKeys: async () => { await SCENES.hPause(); document.querySelector('.u-pause [data-act=keys]').click(); await sleep(300); },
 };
 
 window.T = {
@@ -863,6 +937,223 @@ window.T = {
     ui.objective('휴대폰 줍기 [E]');
     ok('할 일 손글씨: 괄호 밖 [E] → (E)', q('.u-objective span').textContent === '휴대폰 줍기 (E)', q('.u-objective span').textContent);
     ui.objective(null); ui.reset();
+
+    // ═══ 「막차 이후」(hunt) — docs/HUNT.md §7 ═══
+    const rectOf = el => el.getBoundingClientRect();
+    const overlap = (a, b) => { const r = rectOf(a), s = rectOf(b); return r.width > 0 && s.width > 0 && r.left < s.right - 1 && s.left < r.right - 1 && r.top < s.bottom - 1 && s.top < r.bottom - 1; };
+    const vis = el => !!el && getComputedStyle(el).visibility !== 'hidden' && parseFloat(getComputedStyle(el).opacity) > 0.01 && el.getClientRects().length > 0;
+    ok('hunt API 있음: items·hand·breath·stamina·hideView·note·noteOpen·pa·paOpen·huntOver·huntEnd·useMode·mode',
+      ['items', 'hand', 'breath', 'stamina', 'hideView', 'note', 'noteOpen', 'pa', 'paOpen', 'huntOver', 'huntEnd', 'useMode', 'mode'].every(k => typeof ui[k] === 'function'));
+
+    // 29. 모드: 시작 화면(부제 「막차 이후」·전제 한 줄·헤드폰 꼭)·페이지 조작 줄·멈춤 조작 줄·키 설정 이름. 이야기 장으로 돌아오면 예전 그대로
+    ui.reset(); ui.useChapter({ CCTV: CH1.CCTV }, { n: 'hunt' }); ui.title(() => {}); await sleep(30);
+    const tSub = q('.u-title .t-sub'), warnH = q('.u-title .t-warn[data-mode=hunt]'), warnS = q('.u-title .t-warn[data-mode=story]');
+    ok("useChapter(d, { n: 'hunt' }) → hunt 모드(game.js가 chapter.id를 넘기는 모양)", ui.mode() === 'hunt' && document.documentElement.dataset.chapter === 'hunt' && q('#overlay').classList.contains('hunt'));
+    ok('hunt 시작 화면: 「인수인계」 + 부제 「막차 이후」 + 전제 한 줄', vis(tSub) && tSub.textContent === '「막차 이후」' && /인수인계/.test(q('#u-title-h').textContent) && q('.t-lead').textContent === '소리를 내지 마세요. 그것은 귀로 봅니다.' && q('.t-kick').textContent === '솔고개역 · 01:12' && startB().textContent === '근무 시작', q('.t-lead').textContent);
+    ok('hunt 콘텐츠 안내: 잡힐 때 놀라는 장면·깜빡임·헤드폰 꼭(굵게)·효과음 자막, 이야기 장 안내는 숨김', vis(warnH) && !vis(warnS) && /잡히면/.test(warnH.textContent) && /깜빡이는 조명/.test(warnH.textContent) && /헤드폰을 꼭 쓰세요/.test(warnH.querySelector('b.t-phones, .t-phones b').textContent) && /효과음 자막/.test(warnH.textContent));
+    ui.setProgress({ chapter: 2, v: 0 }); ui.onContinue(() => {}); await sleep(10);
+    ok('hunt에선 이야기 장 이어하기 단추 없음', cont().hidden && startB().textContent === '근무 시작');
+    ui.onContinue(null); ui.setProgress(undefined); ui.title(false);
+    const pk = pageText();
+    ok('hunt 페이지 조작 줄: WASD 이동 · Shift 뛰기(소리 큼) · C 숙이기 · Space 숨 참기 · E 줍기/숨기/열기 · G·클릭 던지기 · F 손전등 · R 무전기 · Q 수칙',
+      ['WASD 이동', 'Shift 뛰기(소리 큼)', 'C 숙이기', 'Space 숨 참기', 'E 줍기/숨기/열기', 'G·클릭 던지기', 'F 손전등', 'R 무전기', 'Q 수칙'].every(t => pk.keys.includes(t)) && !/CCTV|빠른 걸음|누르고 무전/.test(pk.keys), pk.keys);
+    ok('hunt 페이지 머리 소개·카드', pk.lead.includes('눈이 없는 그것') && pk.badge.includes('솔고개') && pk.cards.startsWith('솔고개역, 01:12|그것은 귀로 봅니다|읽고 시작하세요'), JSON.stringify(pk));
+    ui.pause(true); await sleep(30);
+    const pkH = q('.u-pause .p-keys[data-mode=hunt]');
+    ok('hunt 멈춤 메뉴 조작 줄', vis(pkH) && !vis(q('.u-pause .p-keys[data-mode=story]')) && /숨 참기/.test(pkH.textContent) && /던지기/.test(pkH.textContent));
+    q('.u-pause [data-act=keys]').click(); await sleep(20);
+    const kn = a => q(`.u-pause [data-kact=${a}]`);
+    ok('hunt 키 설정: 숨 참기·던지기 줄이 보이고 이름이 hunt 말투', vis(kn('breath')) && vis(kn('throw')) && kn('breath').textContent.startsWith('숨 참기') && kn('throw').textContent.startsWith('던지기') && kn('brisk').querySelector('.s-n').textContent === '뛰기 (소리 큼)' && kn('crouch').querySelector('.s-n').textContent === '숙이기');
+    q('.u-pause [data-bind=breath]').click(); keydown('KeyB', 'b'); await sleep(20);
+    ok('숨 참기 키 바꾸기 → 화면 글씨(Space → B)도', KEYMAP.breath[0] === 'KeyB' && [...document.querySelectorAll('[data-k=breath]')].every(k => k.textContent === 'B'));
+    q('.u-pause [data-act=keysReset]').click(); ui.pause(false); await sleep(20);
+    ui.useChapter({ RULEBOOK: CH1.RULEBOOK }); await sleep(10);
+    ok('hunt 중 장 번호 없이 데이터만 넘기면(수칙지 갈아 끼우기) hunt 그대로', ui.mode() === 'hunt');
+    ui.useMode('story'); ui.useChapter(CH1, { n: 1 }); ui.title(() => {}); await sleep(20);
+    const p1b = pageText();
+    ok('이야기 장으로: 부제·hunt 안내 숨김, 1장 문구·조작 줄(CCTV) 그대로, 숨 참기·던지기 키 줄 숨김',
+      ui.mode() === 'story' && !vis(q('.u-title .t-sub')) && vis(q('.u-title .t-warn[data-mode=story]')) && q('.t-kick').textContent === '솔고개역 · 첫 야간 근무' && /CCTV/.test(p1b.keys) && /빠른 걸음/.test(p1b.keys) && !/숨 참기/.test(p1b.keys)
+      && q('.u-pause [data-kact=breath]').hidden && q('.u-pause [data-kact=throw]').hidden && document.documentElement.dataset.chapter === '1', p1b.keys);
+    ui.title(false); ui.reset(); hunt(); await sleep(20);
+
+    // 30. 셔터 제어반 체크 메모(손글씨): 챙긴 것만 펜 체크, 방금 챙긴 것만 그어짐. 할 일 포스트잇과 겹치지 않음. CCTV 중 숨김
+    ui.items({}); await sleep(30);
+    const itLi = k => q(`.u-items li[data-it=${k}]`);
+    ok('items({}): 메모 보임 · 퓨즈/열쇠/사원증 · 체크 없음 · 손글씨', on('.u-items') && [...document.querySelectorAll('.u-items li')].map(li => li.textContent).join('|') === '퓨즈|열쇠|사원증' && !q('.u-items li.got') && q('.u-items .it-h').textContent === '셔터 제어반' && /Solgogae Pen/.test(getComputedStyle(q('.it-paper')).fontFamily));
+    ui.items({ fuse: true }); await sleep(30);
+    ok('퓨즈 챙김: 그 네모만 펜 체크(그어지는 애니메이션), 화면 읽기 문구', itLi('fuse').classList.contains('got') && itLi('fuse').classList.contains('fresh') && !itLi('key').classList.contains('got') && getComputedStyle(itLi('fuse').querySelector('.tk')).animationName === 'tick' && q('.u-items .it-sr').textContent === '셔터 제어반: 퓨즈 챙김, 열쇠 아직, 사원증 아직', q('.u-items .it-sr').textContent);
+    ok('안 챙긴 네모엔 체크 흔적 없음', getComputedStyle(itLi('key').querySelector('.tk')).visibility === 'hidden');
+    ui.items(null); ui.items({ fuse: true, card: true }); await sleep(30);
+    ok('처음 보일 때 이미 챙긴 것은 그어지는 움직임 없이', itLi('fuse').classList.contains('got') && itLi('card').classList.contains('got') && !q('.u-items li.fresh'));
+    ui.objective('셔터 제어반으로'); await sleep(600);
+    ok('메모 + 할 일 포스트잇: 겹치지 않음(포스트잇이 아래로)', on('.u-objective') && !overlap(q('.u-items'), q('.u-objective')) && rectOf(q('.u-objective')).top > rectOf(q('.u-items')).top, `${Math.round(rectOf(q('.u-items')).bottom)} / ${Math.round(rectOf(q('.u-objective')).top)}`);
+    ui.cctv({ ch: 1, label: '개찰구', time: '01:20' });
+    ok('CCTV 중 메모 숨김(채널 글씨 자리)', await until(() => parseFloat(getComputedStyle(q('.u-items')).opacity) === 0, 1500));
+    ui.cctv(null); ui.objective(null);
+    ui.items(null); await sleep(20);
+    ok('items(null) = 숨김', !on('.u-items') && !q('#overlay').classList.contains('has-items'));
+
+    // 31. 손에 든 것: 빈 캔·유리병 픽셀 그림 + 던지기 키(지금 키). 자막과 겹치지 않음
+    ui.hand('can'); await sleep(450);
+    const hd = q('.u-hand'), scr = rectOf(q('#screen'));
+    ok("hand('can'): 왼손의 빈 캔이 아래에서 올라옴, 'G 던지기'", hd.dataset.kind === 'can' && rectOf(q('.hd-can')).top < scr.bottom - scr.height * 0.1 && rectOf(q('.hd-bottle')).top >= scr.bottom - 2 && q('.hd-k').textContent.trim() === 'G 던지기' && parseFloat(getComputedStyle(q('.hd-k')).opacity) > 0.9);
+    ok('손 표시: 작게(화면 가로 8% 이하), 왼쪽 아래(손전등 표시 오른쪽)', ui.isCapture() || (rectOf(q('.hd-art')).width <= scr.width * 0.08 && rectOf(q('.hd-art')).left > rectOf(q('.u-flash')).right - 2 && rectOf(q('.hd-art')).left - scr.left < scr.width * 0.2));
+    ui.setSettings({ keys: { throw: 'KeyT' } }); await sleep(10);
+    ok('던지기 키를 바꾸면 손 표시 글씨도(T)', q('.hd-k kbd').textContent === 'T');
+    ui.setSettings({ keys: {} });
+    ui.hand('bottle'); await sleep(450);
+    ok("hand('bottle'): 유리병으로 바뀜", hd.dataset.kind === 'bottle' && rectOf(q('.hd-bottle')).top < scr.bottom - scr.height * 0.1 && rectOf(q('.hd-can')).top >= scr.bottom - 2);
+    const handSub = [];
+    for (const size of ['S', 'M', 'L']) {
+      ui.setSettings({ subSize: size }); ui.subtitle('솔고개, 승강장으로 내려오세요. 확인할 게 있습니다. 바로 내려오세요.', { src: 'radio', ms: 3000 }); await sleep(40);
+      handSub.push(size + ':' + (overlap(q('.u-sub .ln'), q('.hd-k')) || overlap(q('.u-sub .ln'), q('.hd-art'))));
+    }
+    ui.setSettings({ subSize: 'M' }); ui.subtitle(null);
+    ok('손 표시는 자막(S·M·L)과 겹치지 않음', handSub.every(x => x.endsWith('false')), handSub.join(' '));
+    ui.hand(null); await sleep(450);
+    ok('hand(null) = 내려감, 키 글씨도 사라짐', hd.dataset.kind === 'none' && rectOf(q('.hd-bottle')).top >= scr.bottom - 2 && parseFloat(getComputedStyle(q('.hd-k')).opacity) < 0.1);
+
+    // 32. 숨 참기·기운: 막대 없이 가장자리로. 처음 한 번만 '숨 참는 중'. 시야 층은 클릭 통과, HUD·E 안내·자막 아래
+    try { localStorage.removeItem('unclaimed.hunt.breathHint'); } catch (e) { /* */ }
+    ui.reset(); hunt(); await sleep(20);
+    ui.breath(0.2); await sleep(30);
+    const br = q('.u-breath');
+    ok('breath(0.2): 가장자리 어둠 켜짐(--bv), 막대 없음', on('.u-breath') && br.style.getPropertyValue('--bv') === '0.200' && !q('#overlay progress, #overlay [role=progressbar]') && q('#overlay').classList.contains('holding'));
+    ok("처음 숨 참기: '숨 참는 중' 안내(지금 키)", on('.u-bhint') && q('.u-bhint').textContent.trim() === 'Space 숨 참는 중' && localStorage.getItem('unclaimed.hunt.breathHint') === '1');
+    ui.breath(0.95); await sleep(30);
+    const bp = parseFloat(br.style.getPropertyValue('--bp'));
+    ok('0.95: 가장자리가 더 조여 듦 + 맥박(--bp)', bp > 0.8 && getComputedStyle(br).backgroundImage.includes('radial-gradient'), bp);
+    ui.breath(null); await sleep(30);
+    ok('breath(null): 풀림, 안내도 치움', !on('.u-breath') && !on('.u-bhint') && !q('#overlay').classList.contains('holding'));
+    ui.reset(); hunt(); ui.breath(0.1); await sleep(30);
+    ok("'숨 참는 중'은 이 기기에서 한 번만(두 번째부터 없음)", on('.u-breath') && !on('.u-bhint'));
+    ui.breath(null);
+    ui.stamina(0.1); await sleep(20);
+    ok('stamina(0.1): 거의 안 보임(꺼짐)', !on('.u-stam'));
+    ui.stamina(0.85); await sleep(20);
+    ok('stamina(0.85): 가장자리 흐림·어둠(헐떡임 펄스), 막대 없음', on('.u-stam') && q('.u-stam').classList.contains('blur') && /blur/.test(getComputedStyle(q('.u-stam'), '::before').backdropFilter) && getComputedStyle(q('.u-stam i'), '::after').animationName === 'pant');
+    ui.stamina(null); await sleep(20);
+    ok('stamina(null) = 끔', !on('.u-stam'));
+    const vz = q('.u-vision');
+    ok('시야 층: 화면 가득, 클릭 통과, z-index 없음(HUD·E 안내·자막보다 먼저 그려짐)', getComputedStyle(vz).pointerEvents === 'none' && getComputedStyle(vz).zIndex === 'auto' && Math.abs(rectOf(vz).width - scr.width) < 1 && Math.abs(rectOf(vz).height - scr.height) < 1
+      && !!(vz.compareDocumentPosition(q('.u-hud')) & Node.DOCUMENT_POSITION_FOLLOWING) && parseInt(getComputedStyle(q('.u-lower')).zIndex) > 0 && parseInt(getComputedStyle(q('.u-subs')).zIndex) > 0);
+
+    // 33. 숨은 시점 테두리: 다섯 가지, 240×135 픽셀 그림, 가운데는 뚫려 있고 가장자리는 덮임. 클릭 통과·자막과 E 안내 아래
+    const hidePx = [];
+    for (const k of ['locker', 'stall', 'under', 'niche', 'behind']) {
+      ui.hideView(k); await sleep(20);
+      const cv2 = q('.u-hide canvas'), d2 = cv2.getContext('2d').getImageData(0, 0, cv2.width, cv2.height).data;
+      const A = (x, y) => d2[(y * cv2.width + x) * 4 + 3];
+      let opaque = 0; for (let i = 3; i < d2.length; i += 4) if (d2[i] === 255) opaque++;
+      hidePx.push({ k, w: cv2.width, h: cv2.height, center: A(120, 67), corner: A(2, 2), cover: +(opaque / (d2.length / 4)).toFixed(2), on: on('.u-hide'), kind: q('.u-hide').dataset.kind });
+    }
+    ok('hideView 다섯 가지: 240×135, 가운데 뚫림·모서리 덮임, 덮인 비율 20~90%', hidePx.every(p => p.w === 240 && p.h === 135 && p.center === 0 && p.corner === 255 && p.cover > 0.2 && p.cover < 0.9 && p.on), JSON.stringify(hidePx));
+    ok('사물함은 대부분 쇠(덮임 60% 이상), 상자 뒤는 한쪽만(50% 아래)', hidePx[0].cover >= 0.6 && hidePx[4].cover < 0.5, hidePx.map(p => p.k + ':' + p.cover).join(' '));
+    ui.hideView('behind', { side: 'right' }); await sleep(20);
+    { const cv2 = q('.u-hide canvas'), d2 = cv2.getContext('2d').getImageData(0, 0, 240, 135).data, A = (x, y) => d2[(y * 240 + x) * 4 + 3];
+      ok("behind { side: 'right' }: 상자가 오른쪽", A(2, 30) === 0 && A(237, 30) === 255); }
+    ui.hideView('locker'); ui.prompt('나가기'); ui.subtitle('딱… 딱', { src: 'sound', ms: 2000, dir: 1 }); ui.subtitle('김지우 씨.', { src: 'voice', ms: 2000 }); await sleep(320);
+    const hz = q('.u-hide');
+    ok('숨은 시점: 게임 화면 전체(16:9), 클릭 통과', Math.abs(rectOf(hz).width - scr.width) < 1 && Math.abs(rectOf(hz).height - scr.height) < 1 && getComputedStyle(hz).pointerEvents === 'none' && Math.abs(rectOf(hz).width / rectOf(hz).height - 16 / 9) < 0.01);
+    ok('숨은 시점 위에 E 안내·자막·HUD(메모)가 그대로 보임', vis(q('.u-prompt')) && vis(q('.u-sub')) && vis(q('.u-cap')) && q('#overlay').classList.contains('hiding') && hz.compareDocumentPosition(q('.u-lower')) & Node.DOCUMENT_POSITION_FOLLOWING);
+    ui.hideView('nope'); await sleep(320);
+    ok('모르는 이름·null = 끔', !on('.u-hide') && !q('#overlay').classList.contains('hiding'));
+    ui.subtitle(null); ui.prompt(null);
+
+    // 34. 종이 읽기: 아래에서 올라옴, 게임은 계속(대화상자 아님), 글꼴 셋, 자막은 종이 위로
+    ui.reset(); hunt(); await sleep(20);
+    ui.note(NOTE_TW); await sleep(30);
+    const np = q('.u-note .n-paper');
+    ok('note(typewriter): 열림·타자기 글씨(Solgogae Type)·제목·본문, noteOpen()', ui.noteOpen() && on('.u-note') && np.classList.contains('n-typewriter') && /Solgogae Type/.test(getComputedStyle(np).fontFamily) && np.querySelector('.sr').textContent.startsWith('근무일지 (1985. 11. 3.) 02:10 승강장') && q('.u-note').getAttribute('aria-hidden') === 'false' && q('.u-note').getAttribute('aria-label') === NOTE_TW.title);
+    ok('종이를 읽는 동안 게임은 계속(나머지 inert 아님), 가운데 점·E 안내 숨김', !q('#game').inert && !q('#overlay').classList.contains('modal') && q('#overlay').classList.contains('has-sheet') && !!q('.u-note .n-hint [data-k=use]'));
+    ui.note(NOTE_PEN); await sleep(20);
+    ok('note(pen): 손글씨(Solgogae Pen), 줄 종이', np.classList.contains('n-pen') && /Solgogae Pen/.test(getComputedStyle(np).fontFamily) && np.querySelectorAll('.n-line').length === 4 && np.querySelectorAll('.n-gap').length === 1);
+    ui.note(NOTE_PRINT); await sleep(650);
+    ok('note(print): 인쇄 글씨(Noto Sans KR)', np.classList.contains('n-print') && /Noto Sans KR/.test(getComputedStyle(np).fontFamily));
+    const noteSub = [];
+    for (const size of ['M', 'L']) {
+      ui.setSettings({ subSize: size }); ui.subtitle('김지우 씨. 거기 있는 거 다 알아요. 문 좀 열어 봐요.', { src: 'voice', ms: 3000 }); ui.subtitle('딱… 딱', { src: 'sound', ms: 3000 }); await sleep(400);
+      noteSub.push(size + ':' + (overlap(q('.u-subs'), q('.u-note .n-paper')) || overlap(q('.u-subs'), q('.u-note .n-hint'))));
+    }
+    ui.setSettings({ subSize: 'M' }); ui.subtitle(null);
+    ok('종이가 열려 있으면 자막은 종이 위로(M·L 겹치지 않음)', noteSub.every(x => x.endsWith('false')), noteSub.join(' '));
+    ui.note({ title: '긴 메모', font: 'pen', body: Array.from({ length: 14 }, (_, i) => `${i + 1}. 뛰지 마시오. 그것은 귀로 본다. 숨을 참으시오.`).join('\n') }); await sleep(30);
+    ok('긴 종이: 글씨를 줄여 종이 안에(넘치지 않음)', np.scrollHeight <= np.clientHeight + 1 || parseFloat(np.style.getPropertyValue('--nf')) <= 0.71, `${np.scrollHeight}/${np.clientHeight} nf=${np.style.getPropertyValue('--nf')}`);
+    ui.note(null); await sleep(30);
+    ok('note(null): 닫힘', !ui.noteOpen() && !on('.u-note') && !q('#overlay').classList.contains('has-sheet') && q('.u-note').getAttribute('aria-hidden') === 'true');
+
+    // 35. 방송 패널: 숫자 키·클릭으로 고르면 onPick(id). 게임은 계속, 숫자 키는 CCTV로 새지 않음
+    let picked = [];
+    ui.pa({ open: true, choices: PA_CHOICES.map((c, i) => ({ ...c, disabled: i === 3 })), onPick: id => picked.push(id), info: '남은 방송 2' }); await sleep(250);
+    ok('pa 열림: 단추 넷(1 대합실…), 1–4 안내, 남은 방송, 대화상자 아님', ui.paOpen() && on('.u-pa') && [...document.querySelectorAll('.pa-b')].map(b => b.textContent).join('|') === '1대합실|2승강장|3터널|4빈터역' && q('.pa-keys').textContent === '1–4' && q('.pa-info').textContent === '남은 방송 2' && !q('#game').inert && getComputedStyle(q('.u-pa')).pointerEvents === 'auto');
+    inp.clear(); keydown('Digit2', '2'); keyup('Digit2'); await sleep(20);
+    ok('2 키 → onPick(platform), 그 단추 눌림·램프, 게임으로 새지 않음', picked.join() === 'platform' && q('.pa-b[data-i="1"]').classList.contains('picked') && q('.u-pa').classList.contains('lamp') && !inp.drain().some(e => e.action === 'ch2' && e.down));
+    await sleep(400);
+    keydown('Digit4', '4'); await sleep(20);
+    ok('막힌 스피커(4)는 안 골라짐', picked.join() === 'platform');
+    await sleep(400); q('.pa-b[data-i="0"]').click(); await sleep(20);
+    ok('클릭으로도 고름', picked.join() === 'platform,concourse');
+    ui.subtitle('지우야… 이리 와 봐.', { src: 'voice', ms: 2000 }); await sleep(40);
+    ok('방송 패널은 자막과 겹치지 않음', !overlap(q('.u-pa'), q('.u-sub .ln')));
+    ui.subtitle(null);
+    ui.pa({ open: false }); await sleep(250);
+    inp.clear(); keydown('Digit2', '2'); keyup('Digit2'); await sleep(20);
+    ok('pa({ open: false }) → 닫힘, 숫자 키는 다시 게임으로', !ui.paOpen() && !on('.u-pa') && q('.u-pa').inert && picked.length === 2 && inp.drain().some(e => e.action === 'ch2' && e.down));
+
+    // 36. 죽음 근무일지: 앞 판 줄은 이미 빨간 줄, 이번 줄이 써진 뒤 빨간 펜, 바를 정 한 획, 이유 줄, R/클릭 다시 근무
+    ui.reset(); hunt(); await sleep(20);
+    let retried = 0; const tH = performance.now();
+    ui.huntOver({ runs: RUNS, deaths: 4, scraps: 3, quick: false }, () => retried++); await sleep(40);
+    const rows = [...document.querySelectorAll('.hv-rows .hv-row')];
+    ok('근무일지: 줄 넷(앞 판 셋 + 이번), 전부 김지우, 시각 범위·한 일', rows.length === 4 && rows.slice(0, 3).every(r => r.classList.contains('old')) && rows[3].classList.contains('cur') && rows.every(r => r.querySelector('.hv-n').textContent === '김지우')
+      && rows[3].querySelector('.hv-t').textContent === '01:12~01:27' && rows[3].querySelector('.hv-g').textContent === '퓨즈, 사원증 2/3' && rows[0].querySelector('.hv-g').textContent === '빈손' && rows[1].querySelector('.hv-g').textContent === '퓨즈 1/3', rows.map(r => r.textContent).join(' | '));
+    ok('근무일지: 대화상자(role=dialog·aria-modal), 나머지 inert, 손글씨', q('.u-hover').getAttribute('role') === 'dialog' && q('.u-hover').getAttribute('aria-modal') === 'true' && q('#game').inert && /Solgogae Pen/.test(getComputedStyle(rows[3]).fontFamily) && on('.u-hover'));
+    ok('앞 판 줄은 이미 그어짐, 이번 줄은 써진 뒤 그어짐(빨강)', getComputedStyle(rows[0], '::after').backgroundImage.includes('c0261c') && getComputedStyle(rows[3], '::after').animationName === 'hvStrike' && parseFloat(getComputedStyle(rows[3], '::after').animationDelay) * 1000 > parseFloat(getComputedStyle(rows[3]).animationDelay) * 1000 + parseFloat(getComputedStyle(rows[3]).animationDuration) * 1000 - 1);
+    ok('바를 정(正): 죽은 횟수만큼 획(4), 마지막 획이 새로 그어짐', document.querySelectorAll('.hv-tally path').length === 4 && document.querySelectorAll('.hv-tally path.new').length === 1);
+    ok('이유 줄 = 이번 판 cause, 모은 수칙 조각', q('.hv-why').textContent === '사물함 앞에서 숨소리를 들었다' && q('.hv-s').textContent === '모은 수칙 조각 3/7');
+    inp.clear(); keydown('KeyR', 'r'); keyup('KeyR'); await sleep(20);
+    ok('다 써지기 전 R = 끝까지 건너뜀(다시 근무는 아직)', retried === 0 && q('.u-hover').classList.contains('why') && !inp.drain().some(e => e.action === 'radio'));
+    ok('건너뛰면 곧 다시 근무(0.5초 안)', await until(() => q('.u-hover').classList.contains('ready'), 500) && performance.now() - tH < 2500 && document.activeElement === q('.u-hover [data-act=hretry]'));
+    keydown('KeyR', 'r'); keyup('KeyR'); await sleep(30);
+    ok('R → onRetry, 닫힘, 무전으로 새지 않음', retried === 1 && !on('.u-hover') && !q('#game').inert && !inp.drain().some(e => e.action === 'radio'));
+    const tQ = performance.now();
+    ui.huntOver({ runs: RUNS.slice(0, 2), deaths: 2 }, () => retried++); await sleep(20);
+    ok('두 번째 죽음부터 짧게(quick)', q('.u-hover').classList.contains('quick') && await until(() => q('.u-hover').classList.contains('ready'), 2500) && performance.now() - tQ < 2000, Math.round(performance.now() - tQ));
+    q('.u-hover [data-act=hretry]').click(); await sleep(20);
+    ok('다시 근무 클릭 → onRetry', retried === 2 && !on('.u-hover'));
+    ui.huntOver({ runs: RUNS.slice(0, 1), deaths: 1 }, () => retried++); await sleep(30);
+    ok('첫 죽음은 천천히(quick 아님), 획 하나', !q('.u-hover').classList.contains('quick') && document.querySelectorAll('.hv-tally path').length === 1);
+    q('.hv-page').click(); await sleep(20);
+    ok('종이 클릭 = 끝까지 건너뜀', await until(() => q('.u-hover').classList.contains('ready'), 600));
+    const many = Array.from({ length: 13 }, (_, i) => ({ name: '김지우', from: '01:12', to: `01:${10 + i}`, got: i % 3 ? ['fuse'] : 0 }));
+    ui.huntOver({ runs: many, deaths: 13, scraps: { n: 6, of: 7 } }, () => {}); await sleep(30);
+    ok('줄이 많으면 마지막 8줄 + 앞장에 n줄, 종이 안', document.querySelectorAll('.hv-row').length === 8 && q('.hv-more').textContent === '앞장에 5줄' && q('.hv-row.cur .hv-t').textContent === '01:12~01:22' && rectOf(q('.hv-row.cur')).bottom <= rectOf(q('.hv-page')).bottom && document.querySelectorAll('.hv-tally path').length === 13 && q('.hv-s').textContent === '모은 수칙 조각 6/7');
+    ui.huntOver(null); await sleep(20);
+    ok('huntOver(null) = 닫기', !on('.u-hover'));
+
+    // 37. 탈출 끝 카드: 새벽의 찬 빛, 인수인계 완료 · 버틴 시간 · 근무 n번 만에 · 수칙 조각 · 읽은 메모
+    let again = 0;
+    ui.huntEnd({ time: 1104, deaths: 6, scraps: 5, notes: { n: 2, of: 6 } }, () => again++); await sleep(40);
+    const heTxt = [...document.querySelectorAll('.he-r')].map(r => r.querySelector('dt').textContent + '=' + r.querySelector('dd').textContent);
+    ok('끝 카드: 인수인계 완료(Song Myung) + 네 줄', on('.u-hend') && q('#u-hend-h').textContent === '인수인계 완료' && /Song Myung/.test(getComputedStyle(q('#u-hend-h')).fontFamily) && heTxt.join('|') === '버틴 시간=18:24|근무=7번 만에|수칙 조각=5 / 7|읽은 메모=2 / 6', heTxt.join('|'));
+    ok('새벽의 찬 빛(검정이 아닌 푸른 바탕), 대화상자', /gradient/.test(getComputedStyle(q('.u-hend')).backgroundImage) && q('.u-hend').getAttribute('aria-modal') === 'true' && q('#game').inert);
+    keydown('KeyR', 'r'); keyup('KeyR'); await sleep(20);
+    ok('다 나오기 전 R은 안 먹음', again === 0 && on('.u-hend'));
+    ok('다 나온 뒤 다시 근무', await until(() => q('.u-hend').classList.contains('ready'), 5000));
+    keydown('KeyR', 'r'); keyup('KeyR'); await sleep(20);
+    ok('R → onRestart, 닫힘', again === 1 && !on('.u-hend'));
+    ui.huntEnd({ time: '9:58', deaths: 0, scraps: 7 }, () => {}); await sleep(20);
+    ok('한 번에 · 글 시각 그대로 · 메모 줄 없으면 안 씀', [...document.querySelectorAll('.he-r')].map(r => r.textContent).join('|') === '버틴 시간9:58|근무한 번에|수칙 조각7 / 7');
+    ui.huntEnd(null); await sleep(20);
+    ok('huntEnd(null) = 닫기', !on('.u-hend'));
+
+    // 38. reset: hunt 화면 위 것들을 전부 치움
+    ui.items({ fuse: true }); ui.hand('can'); ui.breath(0.5); ui.stamina(0.9); ui.hideView('stall'); ui.note(NOTE_PEN); ui.pa({ open: true, choices: PA_CHOICES, onPick: () => {} });
+    ui.huntOver({ runs: RUNS, deaths: 4 }, () => {}); await sleep(30);
+    ui.reset(); await sleep(30);
+    ok('reset: 메모·손·숨·기운·숨은 시점·종이·방송 패널·근무일지 모두 치움', !on('.u-items') && q('.u-hand').dataset.kind === 'none' && !on('.u-breath') && !on('.u-stam') && !on('.u-hide') && !ui.noteOpen() && !on('.u-note') && !ui.paOpen() && !on('.u-pa') && !on('.u-hover') && !on('.u-hend')
+      && !['has-items', 'has-pa', 'holding', 'hiding', 'has-sheet', 'modal'].some(c => q('#overlay').classList.contains(c)) && !q('#game').inert);
+    ui.useMode('story'); ui.useChapter(CH1, { n: 1 }); ui.reset();
     return out;
   },
 };

@@ -90,10 +90,10 @@ function merge(geos) {
   return m;
 }
 const _q = new THREE.Quaternion(), _m = new THREE.Matrix4();
-// a→b 원기둥(반지름 ra→rb). depth: 몸 앞뒤 납작함
-function limb(a, b, ra, rb, seg = 6, depth = 1) {
+// a→b 원기둥(반지름 ra→rb). depth: 몸 앞뒤 납작함, hs: 길이 방향 마디 수(굽는 스킨 메시용, 기본 1)
+function limb(a, b, ra, rb, seg = 6, depth = 1, hs = 1) {
   const d = b.clone().sub(a), len = d.length();
-  const g = new THREE.CylinderGeometry(rb, ra, len, seg, 1);
+  const g = new THREE.CylinderGeometry(rb, ra, len, seg, hs);
   g.translate(0, len / 2, 0);
   if (depth !== 1) g.scale(1, 1, depth);
   _q.setFromUnitVectors(UP, d.normalize());
@@ -1677,7 +1677,396 @@ function phone(opts = {}) {
   return g;
 }
 
-const MAKERS = { senior, drunk, faceless, guest, extinguisher, blob, seated, shadow, passenger, crew, crowdSeated, lostItem, phone };
+// ═════════════════════════════════════════════════════════════
+// 「막차 이후」(hunt) — '그것' makeFigure('it') · 작은 물건 makeItem(kind)
+// ═════════════════════════════════════════════════════════════
+// '그것': 손님과 같은 몸(guest 체형: 늘인 목·팔, 무릎 아래까지 오는 손)을 조금 더 길고 마르게(IT.sx·IT.sy),
+//   얼굴 앞쪽을 평활해 매끈한 달걀(눈·코·입 자리 없음). 완전 검정(VOID) → 손전등을 받아도 구멍.
+//   뼈대가 있다: 모델(figures.glb guest를 평활) / 대체(절차적 원기둥 몸을 같은 이름의 뼈 21개에 붙인 스킨 메시) 둘 다 같은 자세·걸음 코드.
+//   userData.setWalk(phase | null)            무겁고 조금 불규칙한 걸음(절뚝: 왼발 보폭이 짧고 오른발은 끌림, 오른발을 디딜 때 더 가라앉음).
+//                                             한 주기(2π) = 두 걸음, 발이 닿는 때 = userData.stepPhase [π/2 왼발, 3π/2 오른발],
+//                                             한 주기에 가는 거리 = userData.stride { walk, run }(m) → phase += 간 거리 / stride × 2π
+//   userData.setRun(on | 0..1, blend = 0.2)   앞으로 숙이고 무릎을 굽힘, 긴 팔이 늘어져 크게 흔들림, 보폭이 김. blend초(시상수)에 걸쳐 바뀜(0 = 바로).
+//                                             (setWalk·setListen을 부를 때마다 따라감 — 매 프레임 setWalk를 부르면 부드럽게)
+//   userData.setListen(0..1, side = 1)        귀 기울임: 고개가 옆으로 꺾이고(1 = 약 35°) 앞으로 조금. side +1 = 몸의 왼쪽(-x)으로, -1 = 오른쪽
+//   userData.headY(지금 자세의 머리 판정점 높이, 자세를 바꿀 때마다 갱신) · headFwd · headAt(out) 머리 판정점의 월드 좌표 ·
+//   userData.setSheen(on)                     (잡히는 순간 바로 앞 얼굴용) 완전 검정 → 아주 검은 젖은 살갗: 손전등을 받으면 매끈한 곡면만 희미하게. 기본 off
+//   height · walking · running · listening · procedural(대체 모델이면 true) · dispose()(뼈 텍스처만, 몸 지오메트리는 공용)
+const IT = { sx: 0.93, sy: 1.05, headK: 1.0, stride: { walk: 1.5, run: 2.6 } };
+const IT_WET = () => phong('itWet', () => new THREE.MeshPhongMaterial({ color: 0x060606, specular: 0x3c3a38, shininess: 22 }));
+let EGG_GUEST = null, PROC_IT = null;
+function itVariantMH() {
+  if (EGG_GUEST) return EGG_GUEST;
+  const B = ASSETS.guest, hd = B.meta.head;
+  EGG_GUEST = smoothFace(B, (x, y, z, b) => b === 'head' && y > hd.collar + 0.04 && y < hd.crown - hd.hairDrop[0] && z < hd.zc - 0.01);   // 얼굴 앞(턱~이마)
+  return EGG_GUEST;
+}
+// figures.glb 뼈 이름·순서(build_figs.py RB)
+const RIG_BONES = ['hips', 'spine', 'chest', 'neck', 'head',
+  ...['L', 'R'].flatMap(s => ['shoulder', 'upperarm', 'forearm', 'hand', 'fingers'].map(n => n + '.' + s)),
+  ...['L', 'R'].flatMap(s => ['thigh', 'shin', 'foot'].map(n => n + '.' + s))];
+// 절차적 '그것'(모델을 못 불러왔을 때): 손님 절차적 몸(원기둥)을 쉼 자세(똑바로 서서 팔을 늘어뜨림)로 짓고 위 뼈 21개에 붙임.
+// 정점마다 자기 부위 뼈 + 관절 근처는 부모·자식 뼈와 반반 → 굽혀도 관절이 갈라지지 않음. 공용(한 번만, 지우지 않음)
+function procItVariant() {
+  if (PROC_IT) return PROC_IT;
+  const d = Object.assign({}, GUEST, { headR: 0.082, neck: 0.13 });
+  const J = standJoints(d, { arms: [{ rx: 0, rz: 0.07, eb: 0.02 }, { rx: 0, rz: 0.07, eb: 0.02 }] });
+  const top = J.chest, P = {};
+  P.hips = J.pel.clone(); P.spine = J.pel.clone().add(V(0, d.torso * 0.3, 0)); P.chest = J.pel.clone().add(V(0, d.torso * 0.62, 0));
+  P.neck = top.clone().add(V(0, 0.01, 0)); P.head = J.neckTop.clone();
+  const arm = { R: J.arms[0], L: J.arms[1] }, leg = { R: J.legs[0], L: J.legs[1] };   // standJoints: [0] = +x = 몸의 오른쪽
+  for (const s of ['L', 'R']) {
+    const sx = s === 'L' ? -1 : 1, A = arm[s], G = leg[s];
+    P['shoulder.' + s] = top.clone().add(V(sx * 0.035, -0.04, 0));
+    P['upperarm.' + s] = A.sh.clone(); P['forearm.' + s] = A.el.clone(); P['hand.' + s] = A.wr.clone(); P['fingers.' + s] = A.wr.clone().lerp(A.tip, 0.5);
+    P['thigh.' + s] = G.hip.clone(); P['shin.' + s] = G.kn.clone(); P['foot.' + s] = G.an.clone();
+  }
+  const bi = n => RIG_BONES.indexOf(n), pos = [], nrm = [], sI = [], sW = [];
+  const push = (g, wf) => {
+    g = g.index ? g.toNonIndexed() : g;
+    const p = g.attributes.position, n = g.attributes.normal;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), [ids, ws] = wf(x, y, z);
+      pos.push(x, y, z); nrm.push(n.getX(i), n.getY(i), n.getZ(i));
+      for (let k = 0; k < 4; k++) { sI.push(ids[k] != null ? bi(ids[k]) : 0); sW.push(ws[k] || 0); }
+    }
+  };
+  // 부위 하나: a→b 축으로 투영한 t가 0 근처면 부모와, 1 근처면 자식과 반반
+  const part = (g, main, a, b, parent, child) => {
+    const ab = b.clone().sub(a), L2 = ab.lengthSq();
+    push(g, (x, y, z) => {
+      const t = Math.min(1, Math.max(0, ((x - a.x) * ab.x + (y - a.y) * ab.y + (z - a.z) * ab.z) / L2));
+      const wc = child ? 0.5 * smooth(0.8, 1.0, t) : 0, wp = parent ? 0.5 * (1 - smooth(0, 0.2, t)) : 0;
+      return [[main, child, parent], [1 - wc - wp, wc, wp]];
+    });
+  };
+  // 몸통: 골반·허리·가슴 세 뼈를 높이로 나눔
+  const base = J.pel.clone().add(V(0, -0.08, 0)), tt = top.clone().add(V(0, 0.03, 0)), h0 = base.y, h1 = tt.y;
+  const tS = (P.spine.y - h0) / (h1 - h0), tC = (P.chest.y - h0) / (h1 - h0);
+  push(limb(base, tt, d.waistR, d.chestR, 8, d.depth, 6), (x, y) => {
+    const t = (y - h0) / (h1 - h0), wh = 1 - smooth(tS - 0.08, tS + 0.06, t), wc = smooth(tC - 0.08, tC + 0.06, t);
+    return [['hips', 'spine', 'chest'], [wh, Math.max(0, 1 - wh - wc), wc]];
+  });
+  part(limb(top, J.neckTop, 0.046, 0.04, 6, 1, 2), 'neck', top, J.neckTop, 'chest', 'head');
+  push(new THREE.SphereGeometry(d.headR, 9, 7).scale(0.9, 1.28, 1.02).translate(J.head.x, J.head.y + 0.012, J.head.z), () => [['head'], [1]]);
+  for (const s of ['L', 'R']) {
+    const A = arm[s], G = leg[s];
+    part(limb(P['shoulder.' + s], A.sh, 0.055, d.armR, 6), 'shoulder.' + s, P['shoulder.' + s], A.sh, 'chest', 'upperarm.' + s);
+    part(limb(A.sh, A.el, d.armR, d.armR * 0.88, 6, 1, 2), 'upperarm.' + s, A.sh, A.el, 'shoulder.' + s, 'forearm.' + s);
+    part(limb(A.el, A.wr, d.foreR, d.foreR * 0.85, 6, 1, 2), 'forearm.' + s, A.el, A.wr, null, 'hand.' + s);
+    part(handGeo(A.wr, A.tip, 0.045, 0.028), 'hand.' + s, A.wr, A.tip, null, null);
+    part(limb(G.hip, G.kn, d.thighR, d.thighR * 0.82, 6, 1, 2), 'thigh.' + s, G.hip, G.kn, 'hips', 'shin.' + s);
+    part(limb(G.kn, G.an, d.shinR, d.shinR * 0.75, 6, 1, 2), 'shin.' + s, G.kn, G.an, null, 'foot.' + s);
+    push(boxAt(V(G.an.x, 0.036, G.an.z - 0.08), 0.088, 0.07, 0.25), () => [['foot.' + s], [1]]);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(sI, 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sW, 4));
+  geo.computeBoundingSphere();
+  geo.userData.shared = true;
+  const pivots = {}; for (const n of RIG_BONES) pivots[n] = P[n].toArray();
+  const dir = {};
+  for (const s of ['L', 'R']) { const A = arm[s]; dir['upperarm.' + s] = A.el.clone().sub(A.sh); dir['forearm.' + s] = A.wr.clone().sub(A.el); dir['hand.' + s] = A.tip.clone().sub(A.wr); }
+  PROC_IT = { geo, meta: { bones: RIG_BONES, pivots, height: J.head.y + d.headR * 1.28 }, inverses: RIG_BONES.map(n => new THREE.Matrix4().makeTranslation(-P[n].x, -P[n].y, -P[n].z)),
+    dir, headC: J.head.clone().sub(P.head), procedural: true };
+  return PROC_IT;
+}
+// 서 있는 기본 자세: 어깨를 조금 앞으로·위로 움츠리고, 고개는 앞으로 빼서 살짝 떨굼, 긴 팔은 몸에서 조금 떨어져 곧게 늘어짐
+POSES.it = R => {
+  rot(R, 'spine', -0.05); rot(R, 'chest', -0.1); rot(R, 'neck', -0.24); rot(R, 'head', 0.08, 0, 0.05);
+  rot(R, 'shoulder.L', 0, -0.08, -0.03); rot(R, 'shoulder.R', 0, 0.08, 0.03);
+  rot(R, 'upperarm.L', 0.05, 0, -0.06); rot(R, 'forearm.L', 0.05); rot(R, 'upperarm.R', 0.04, 0, 0.06); rot(R, 'forearm.R', 0.03);
+};
+// 움직임: 기본 자세(base) 위에 숙임(달리기) → 걸음 → 귀 기울임을 차례로 얹음. 상태가 바뀔 때마다 처음부터 다시 계산(누적 오차 없음)
+function itMotion(R, g, body) {
+  const base = {}; for (const n in R.bones) base[n] = R.bones[n].quaternion.clone();
+  const hip0 = R.bones.hips.position.clone();
+  const legLen = s => restDir(R.V, 'thigh.' + s, 'shin.' + s).length() + restDir(R.V, 'shin.' + s, 'foot.' + s).length();
+  const Lg = (legLen('L') + legLen('R')) / 2;
+  const st = { phase: null, run: 0, runT: 0, tau: 0.2, listen: 0, side: 1, t: 0 };
+  const add = (n, x, y = 0, z = 0) => { if (x || y || z) R.bones[n].quaternion.multiply(_qa.setFromEuler(_e.set(x, y, z, 'XYZ'))); };
+  const hc = new THREE.Vector3(), clamp01 = v => Math.min(1, Math.max(0, +v || 0));
+  const pose = () => {
+    const now = performance.now() / 1000, dt = st.t ? Math.min(1, Math.max(0, now - st.t)) : 1; st.t = now;
+    st.run += (st.runT - st.run) * (st.tau > 0 ? 1 - Math.exp(-dt / st.tau) : 1);
+    if (Math.abs(st.runT - st.run) < 1e-3) st.run = st.runT;
+    for (const n in base) R.bones[n].quaternion.copy(base[n]);
+    const r = st.run, w = st.phase != null;
+    // 숙임(달리기): 허리·가슴을 앞으로(약 25°), 목을 앞으로 빼고 고개는 조금 듦, 무릎을 굽혀 낮아짐
+    add('spine', -0.2 * r); add('chest', -0.24 * r); add('neck', 0.2 * r); add('head', 0.06 * r);
+    let drop = 0.035 * r;
+    if (w) {
+      const p0 = st.phase, ph = p0 + 0.16 * Math.sin(2 * p0);   // 무거운 걸음: 디딘 뒤 느렸다 빨라짐(발이 닿는 때는 그대로)
+      const s = Math.sin(ph), c = Math.cos(ph), vary = 1 + 0.1 * Math.sin(p0 * 0.37 + 1.3);   // 걸음마다 조금씩 다른 보폭
+      const A = (0.3 + 0.26 * r) * vary;
+      const leg = (side, s1, c1, k, drag) => {
+        const th = A * k * s1 + 0.12 * r, swing = Math.max(0, c1);      // swing: 다리가 앞으로 나가는 중(무릎을 굽힘)
+        const kn = -((0.48 + 0.6 * r) * k * Math.pow(swing, 1.3) + 0.04 + 0.24 * r);
+        add('thigh.' + side, th); add('shin.' + side, kn);
+        add('foot.' + side, (drag ? -0.14 : 0.06) * swing - (th + kn));   // 발바닥은 바닥과 나란히(디딘 발), 끄는 발은 나가는 동안 발끝이 처짐
+      };
+      leg('L', s, c, 0.86, false);   // 왼발: 보폭이 짧음
+      leg('R', -s, -c, 1.0, true);   // 오른발: 덜 들고 끌림
+      // 무게: 디딜 때 가라앉음(오른발을 디딜 때 더 — 절뚝임), 골반이 디딘 쪽으로 기울고, 고개가 늦게 따라 끄덕임
+      drop += Lg * (1 - Math.cos(A * Math.abs(s))) * (1 - 0.45 * r) * (s < 0 ? 1.25 : 1) + 0.012 * Math.pow(s, 4);
+      add('hips', 0, 0.07 * s, 0.05 * c);
+      add('spine', 0.03 * Math.sin(2 * ph - 0.6), 0, -0.04 * c);
+      add('chest', 0, -0.08 * s * (1 + r));
+      add('neck', 0.05 * Math.sin(2 * ph - 1.1) * (1 + r));
+      // 팔: 긴 팔이 다리와 엇갈려 흔들리고 아래팔·손은 늦게 따라옴. 달릴 때는 숙인 만큼 앞으로(땅 쪽으로 늘어진 채) 크게
+      const sw = 0.1 + 0.36 * r;
+      for (const [side, off, sx] of [['L', Math.PI, -1], ['R', 0, 1]]) {
+        const ap = ph + off;
+        add('upperarm.' + side, 0.44 * r + sw * Math.sin(ap), 0, sx * 0.1 * r);
+        add('forearm.' + side, 0.05 + 0.16 * r + sw * 0.7 * (0.5 + 0.5 * Math.sin(ap - 0.9)));
+        add('hand.' + side, 0.12 * sw * Math.sin(ap - 1.4));
+      }
+    } else if (r > 0) {   // 숙인 채 멈춤
+      for (const [side, sx] of [['L', -1], ['R', 1]]) { add('upperarm.' + side, 0.44 * r, 0, sx * 0.1 * r); add('forearm.' + side, 0.16 * r); }
+      for (const side of ['L', 'R']) { add('thigh.' + side, 0.12 * r); add('shin.' + side, -0.28 * r); add('foot.' + side, 0.13 * r); }
+    }
+    // 귀 기울임: 가슴 조금 → 목 → 고개 순서로 옆으로 꺾임(합 약 0.61rad = 35°), 앞으로 숙이며 귀가 위로
+    const l = st.listen, sd = st.side;
+    if (l > 0) { add('chest', 0, 0, 0.05 * sd * l); add('neck', -0.08 * l, 0.04 * sd * l, 0.2 * sd * l); add('head', -0.12 * l, 0.1 * sd * l, 0.36 * sd * l); }
+    R.bones.hips.position.set(hip0.x, hip0.y - drop, hip0.z);
+    hc.copy(R.V.headC).multiply(R.bones.head.scale).applyQuaternion(mq(R.bones.head)).add(mp(R.bones.head));
+    Object.assign(g.userData, { headY: hc.y * IT.sy, headFwd: -hc.z * IT.sx, headSide: hc.x * IT.sx, walking: w, running: st.runT >= 0.5, listening: l });
+  };
+  g.userData.setWalk = ph => { st.phase = ph == null || !isFinite(ph) ? null : +ph; pose(); };
+  g.userData.setRun = (on, blend = 0.2) => { st.runT = typeof on === 'number' ? clamp01(on) : on ? 1 : 0; st.tau = Math.max(0, +blend || 0); pose(); };
+  g.userData.setListen = (k, side) => { st.listen = clamp01(k); if (side) st.side = side < 0 ? -1 : 1; pose(); };
+  g.userData.headAt = (out = new THREE.Vector3()) => { body.updateWorldMatrix(true, false); return out.copy(hc).applyMatrix4(body.matrixWorld); };
+  g.userData.stepPhase = [Math.PI / 2, Math.PI * 1.5];
+  g.userData.stride = Object.assign({}, IT.stride);
+  pose();
+}
+function itFigure(V) {
+  const g = new THREE.Group(); g.name = 'it';
+  const body = new THREE.Group(); body.name = 'itBody'; body.scale.set(IT.sx, IT.sy, IT.sx); g.add(body);
+  const R = makeRig(V, VOID());
+  R.mesh.frustumCulled = false;   // 걷기·달리기로 몸 모양이 크게 바뀜(한 마리뿐)
+  body.add(R.mesh);
+  resetRig(R); POSES.it(R); R.bones.head.scale.setScalar(IT.headK); settle(R, g, 'it', null);
+  Object.assign(g.userData, { rig: R, face: R.bones.head, hasEyes: false, procedural: !!V.procedural, height: skinnedBox(R).max.y * IT.sy });
+  // 잡히는 순간(바로 앞 얼굴)용: 완전 검정 대신 아주 검고 젖은 살갗 — 손전등을 받으면 매끈한 곡면(눈·입 없음)만 희미하게 읽힘. 끄면 다시 구멍
+  g.userData.setSheen = on => { R.mesh.material = on ? IT_WET() : VOID(); g.userData.sheen = !!on; };
+  itMotion(R, g, body);
+  g.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = false; } });
+  return g;
+}
+
+// ── 작은 물건 makeItem(kind, opts) ──
+// 'fuse'|'key'|'card'|'can'|'bottle'|'note'|'scrap' → THREE.Group. 원점 = 놓인 면의 가운데(y 0 = 바닥·선반 윗면), 저폴리 MeshPhong.
+// 손전등에 걸리는 색 한 점: 퓨즈 빨간 띠 · 열쇠 노란 꼬리표(놋쇠 열쇠) · 사원증 파란 목걸이 줄 · 캔 주황 · 병 초록 유리(소주병) · 메모 파란 볼펜 · 조각 빨간 펜 밑줄.
+// 쇠·유리·플라스틱(fuse·key·card·can·bottle)은 손전등 원뿔 안 8m 안에서 1픽셀 반짝임(userData.glint)이 맺힘 — 어둠 속에서도 '뭔가 있다'가 읽히게.
+// opts: { lying }(can·bottle을 눕힘, 길이 방향 x), { seed }(캔 찌그러짐 0·1·2).
+// userData: kind, height, size [x, y, z](놓인 모습의 상자), center(판정점, 로컬 [x, y, z]), lying, glint, dispose()
+// 지오메트리·재질·텍스처는 종류마다 한 번 만들어 공용(dispose에서 안 지움). 반짝임 점만 물건마다(dispose에서 지움)
+export const ITEM_KINDS = ['fuse', 'key', 'card', 'can', 'bottle', 'note', 'scrap'];
+const _itemTex = new Map(), _itemGeo = new Map();
+function itemTex(name, w, h, draw) {
+  let t = _itemTex.get(name); if (t) return t;
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const x = cv.getContext('2d'); x.imageSmoothingEnabled = false;
+  let sd = 11; for (const ch of name) sd = (sd * 31 + ch.charCodeAt(0)) % 2147483646; sd += 1;
+  const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  draw(x, w, h, rnd);
+  t = new THREE.CanvasTexture(cv); t.name = 'item:' + name; t.colorSpace = THREE.SRGBColorSpace;
+  t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.generateMipmaps = false;
+  _itemTex.set(name, t);
+  return t;
+}
+const itemM = (key, o) => phong('item:' + key, () => new THREE.MeshPhongMaterial(Object.assign({ shininess: 0, specular: 0x000000 }, o)));
+const ITEM_M = {
+  steel: () => itemM('steel', { color: 0xa4a8ab, shininess: 30, specular: 0x4a4a4a }),
+  dark: () => phong('item:dark', () => new THREE.MeshBasicMaterial({ color: 0x0b0b0c })),
+};
+const speck = (x, w, h, n, cols, rnd) => { for (let i = 0; i < n; i++) { x.fillStyle = cols[i % cols.length]; x.fillRect(rnd() * w | 0, rnd() * h | 0, 1, 1); } };
+// 퓨즈: 굵은 세라믹 통(흰빛) + 빨간 띠 + 양 끝 쇠 마개·납작한 단자. 옆으로 누움(길이 방향 x)
+function fuseItem() {
+  const r = 0.017, L = 0.072, capR = 0.0185, capL = 0.015, y = capR, X = g => g.rotateZ(Math.PI / 2);
+  const body = X(new THREE.CylinderGeometry(r, r, L, 10, 1, true)).translate(0, y, 0);
+  const band = X(new THREE.CylinderGeometry(r + 0.0007, r + 0.0007, 0.016, 10, 1, true)).translate(0, y, 0);
+  const caps = [-1, 1].map(s => X(new THREE.CylinderGeometry(capR, capR, capL, 10)).translate(s * (L / 2 + capL / 2 - 0.003), y, 0));
+  const tabs = [-1, 1].map(s => boxAt(V(s * (L / 2 + capL + 0.007), y, 0), 0.02, 0.003, 0.013));
+  return { parts: [[[body], itemM('ceramic', { color: 0xd8d3c4 })], [[band], itemM('fuseRed', { color: 0xc8261c })], [[...caps, ...tabs], ITEM_M.steel()]],
+    size: [L + 2 * capL + 0.03, 2 * capR, 2 * capR], glint: [L / 2 + capL * 0.4, 2 * capR + 0.003, 0] };
+}
+// 셔터 열쇠: 놋쇠(둥근 머리 + 몸통 + 톱니) — 쇠 고리 — 노란 플라스틱 꼬리표(검은 번호 칸). 바닥에 누움.
+// 실물보다 1.3배쯤 크게(저해상도에서 열쇠 모양이 읽히게), 손전등에 걸리는 색 = 노란 꼬리표
+function keyItem() {
+  const T = 0.0034, y = T / 2, brass = itemM('brass', { color: 0xc99d3a, shininess: 40, specular: 0x6a5420 });
+  const bow = new THREE.CylinderGeometry(0.017, 0.017, T, 12).translate(0, y, 0);
+  const shank = boxAt(V(0.047, y, 0), 0.064, T, 0.0105);
+  const bits = [0, 1, 2].map(i => boxAt(V(0.038 + i * 0.014, y, 0.0085), 0.008, T, 0.006 + (i % 2) * 0.004));
+  const hole = new THREE.CylinderGeometry(0.0045, 0.0045, T + 0.0008, 8).translate(-0.005, y, 0);
+  const ring = new THREE.TorusGeometry(0.014, 0.002, 4, 14).rotateX(Math.PI / 2).translate(-0.03, 0.002, 0);
+  const tag = new THREE.BoxGeometry(0.058, 0.004, 0.03).rotateY(0.35).translate(-0.072, 0.002, 0.016);
+  const tagM = itemM('tag', { map: itemTex('keyTag', 12, 8, (x, w, h, rnd) => {
+    x.fillStyle = '#dcb321'; x.fillRect(0, 0, w, h); speck(x, w, h, 10, ['#c9a31b', '#e8c43a'], rnd);
+    x.fillStyle = '#f1ead8'; x.fillRect(4, 2, 7, 4);                     // 흰 번호 칸
+    x.fillStyle = '#2a2824'; x.fillRect(5, 3, 2, 2); x.fillRect(8, 3, 2, 2);
+    x.fillStyle = '#8f7414'; x.fillRect(1, 3, 2, 2);                     // 고리 구멍
+  }) });
+  return { parts: [[[bow, shank, ...bits], brass], [[hole], ITEM_M.dark()], [[ring], ITEM_M.steel()], [[tag], tagM]],
+    size: [0.19, 0.0045, 0.06], glint: [0.04, T + 0.003, 0] };
+}
+// 사원증: 흰 카드(쑥색 머리띠·사진·글줄·바코드) + 쇠 집게 + 파란 목걸이 줄(바닥에 고리 모양으로 늘어짐). 카드 위쪽(-z)에 줄
+function ribbonGeo(pts, w, y) {
+  const P = [], N = [], UV = [], n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)], tx = b[0] - a[0], tz = b[1] - a[1], l = Math.hypot(tx, tz) || 1;
+    const nx = -tz / l * w / 2, nz = tx / l * w / 2, [x, z] = pts[i];
+    P.push(x + nx, y, z + nz, x - nx, y, z - nz); N.push(0, 1, 0, 0, 1, 0); UV.push(0, i / (n - 1), 1, i / (n - 1));
+  }
+  const idx = []; for (let i = 0; i < n - 1; i++) { const k = i * 2; idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(UV, 2));
+  g.setIndex(idx);
+  return g;
+}
+function cardItem() {
+  const W = 0.054, H = 0.086, T = 0.0016, cz = 0.03, top = cz - H / 2;
+  const card = new THREE.BoxGeometry(W, T, H).translate(0, T / 2, cz);
+  const clip = boxAt(V(0, 0.0022, top - 0.006), 0.013, 0.0044, 0.015);
+  const pts = [];
+  for (let i = 0; i <= 30; i++) {   // 집게에서 나가 고리를 그리며 다시 집게로(물방울 모양 + 조금 비뚤게)
+    const th = i / 30 * Math.PI * 2, x = 0.085 * Math.sin(th) + 0.012 * Math.sin(3 * th + 1), z = top - 0.012 - 0.14 * (1 - Math.cos(th)) + 0.01 * Math.sin(2 * th);
+    pts.push([x * (0.6 + 0.4 * Math.sin(th / 2)), z]);
+  }
+  const ribbon = ribbonGeo(pts, 0.015, 0.0008);
+  const face = itemM('card', { map: itemTex('card', 12, 20, (x, w, h, rnd) => {
+    x.fillStyle = '#e6e4dc'; x.fillRect(0, 0, w, h);
+    x.fillStyle = '#7a8a52'; x.fillRect(0, 0, w, 3);                       // 0호선 쑥색 머리띠
+    x.fillStyle = '#55585e'; x.fillRect(1, 5, 4, 6); x.fillStyle = '#7d8086'; x.fillRect(2, 6, 2, 2);   // 사진(흐림)
+    x.fillStyle = '#3a3a3e'; x.fillRect(6, 6, 5, 1); x.fillRect(6, 8, 4, 1); x.fillRect(1, 13, 9, 1); x.fillRect(1, 15, 6, 1);
+    x.fillStyle = '#2b2b2b'; for (let i = 1; i < w - 1; i += rnd() < 0.5 ? 1 : 2) x.fillRect(i, 17, 1, 2);   // 바코드
+  }) });
+  const lanyard = itemM('lanyard', { color: 0x2c5fbf, side: THREE.DoubleSide });
+  return { parts: [[[card], face], [[clip], ITEM_M.steel()], [[ribbon], lanyard]], size: [0.18, 0.004, 0.37], glint: [0, 0.0048, top - 0.006], center: [0, 0.002, cz] };
+}
+// 찌그러진 음료 캔(가짜 상표: 바랜 주황 + 흰 물결 띠). seed마다 눌린 자리가 다름
+function canItem(seed) {
+  const r = 0.033, h = 0.122, R = lcgP(77 + seed * 131);
+  const body = new THREE.CylinderGeometry(r, r, h - 0.016, 14, 6, true).translate(0, h / 2, 0);
+  const p = body.attributes.position, dents = [[R() * Math.PI * 2, h * (0.32 + 0.3 * R()), 0.3, 0.55], [R() * Math.PI * 2, h * (0.5 + 0.3 * R()), 0.16, 0.4]];
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), ang = Math.atan2(z, x);
+    let k = 1;
+    for (const [a0, yd, depth, wid] of dents) { let da = Math.abs(ang - a0) % (Math.PI * 2); if (da > Math.PI) da = Math.PI * 2 - da; k -= depth * Math.exp(-((da / wid) ** 2) - ((y - yd) / 0.024) ** 2); }
+    p.setXYZ(i, x * k, y + (y > h * 0.7 ? -0.004 * (1 - k) : 0), z * k);
+  }
+  body.computeVertexNormals();
+  const ends = [new THREE.CylinderGeometry(r * 0.84, r, 0.008, 14).translate(0, h - 0.004, 0), new THREE.CylinderGeometry(r, r * 0.86, 0.008, 14).translate(0, 0.004, 0)];
+  const label = itemM('canLabel', { map: itemTex('canLabel', 16, 8, (x, w, h2, rnd) => {
+    x.fillStyle = '#c9562b'; x.fillRect(0, 0, w, h2); speck(x, w, h2, 18, ['#b84c25', '#d4643a'], rnd);
+    x.fillStyle = '#e8dfcc'; for (let i = 0; i < w; i++) x.fillRect(i, 3 + (Math.sin(i * 0.8) > 0.3 ? 1 : 0), 1, 2);   // 흰 물결 띠
+    x.fillStyle = '#8e3516'; x.fillRect(0, h2 - 1, w, 1);
+  }) });
+  return { parts: [[[body], label], [ends, itemM('alu', { color: 0xb3b6b8, shininess: 30, specular: 0x505050 })]], size: [2 * r, h, 2 * r], radius: r, glint: [r * 0.5, h + 0.003, -r * 0.3] };
+}
+const lcgP = s => { let v = (s >>> 0) || 1; return () => (v = (Math.imul(v, 1664525) + 1013904223) >>> 0) / 4294967296; };
+// 초록 유리병(소주병 모양, 상표 없음): 몸통 → 어깨 → 긴 목 + 초록 쇠 뚜껑
+function bottleItem() {
+  const prof = [[0, 0], [0.028, 0], [0.031, 0.006], [0.031, 0.118], [0.029, 0.132], [0.021, 0.152], [0.0142, 0.17], [0.0128, 0.19], [0.0136, 0.193]].map(([a, b]) => new THREE.Vector2(a, b));
+  const glass = new THREE.LatheGeometry(prof, 12);
+  const cap = new THREE.CylinderGeometry(0.0145, 0.0145, 0.016, 12).translate(0, 0.2, 0);
+  return { parts: [[[glass], itemM('glassGreen', { color: 0x2f7e40, shininess: 70, specular: 0x6f9a7a })], [[cap], itemM('capGreen', { color: 0x3f6d3a, shininess: 20, specular: 0x303030 })]],
+    size: [0.062, 0.208, 0.062], radius: 0.031, glint: [-0.017, 0.15, -0.019] };
+}
+// 반으로 접은 메모(윗장이 조금 들림, 접힌 선 = -z). 크림색 종이 + 파란 볼펜 글줄
+function noteItem() {
+  const W = 0.1, D = 0.072, open = 0.42;
+  const bottom = new THREE.PlaneGeometry(W, D).rotateX(-Math.PI / 2).translate(0, 0.0007, 0);
+  const upper = new THREE.PlaneGeometry(W, D).rotateX(-Math.PI / 2).translate(0, 0, D / 2).rotateX(-open).translate(0, 0.0014, -D / 2);
+  const paper = itemM('note', { side: THREE.DoubleSide, map: itemTex('note', 16, 12, (x, w, h, rnd) => {
+    x.fillStyle = '#e4ddc9'; x.fillRect(0, 0, w, h); speck(x, w, h, 10, ['#d8d0bb', '#ebe5d4'], rnd);
+    x.fillStyle = '#34489a';
+    for (const y of [2, 5, 8]) { let i = 1 + (rnd() * 2 | 0); const e = w - 2 - (rnd() * 5 | 0); while (i < e) { const l = 1 + (rnd() * 3 | 0); x.fillRect(i, y + (rnd() < 0.3 ? 1 : 0), l, 1); i += l + (rnd() < 0.5 ? 1 : 0); } }
+  }) });
+  return { parts: [[[bottom, upper], paper]], size: [W, D * Math.sin(open) + 0.002, D], center: [0, 0.01, 0] };
+}
+// 찢긴 누런 타자 종이(1985 수칙지 조각): 아래·왼쪽은 곧고 위(-z)·오른쪽은 찢김, 오른쪽이 조금 말려 올라감. 빨간 펜 밑줄 한 줄
+function scrapItem() {
+  const W = 0.125, D = 0.095, R = lcgP(1985), sh = new THREE.Shape(), st = 0.009;
+  sh.moveTo(-W / 2, -D / 2);
+  for (let x = -W / 2 + st; x < W / 2 - 0.02; x += st) sh.lineTo(x, -D / 2);
+  for (let y = -D / 2; y < D / 2 - 0.01; y += st) sh.lineTo(W / 2 - 0.02 + (R() - 0.5) * 0.008 + (y > 0 ? -0.01 : 0), y);
+  for (let x = W / 2 - 0.03; x > -W / 2; x -= st) sh.lineTo(x, D / 2 - 0.006 + (R() - 0.5) * 0.009 - (x > 0 ? 0.008 : 0));
+  sh.lineTo(-W / 2, D / 2 - 0.004);
+  const g = new THREE.ShapeGeometry(sh);
+  const p = g.attributes.position, uv = g.attributes.uv;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i);
+    uv.setXY(i, (x + W / 2) / W, (y + D / 2) / D);
+    p.setXYZ(i, x, 0.0008 + 0.012 * Math.pow(Math.max(0, (x + W / 2) / W), 3), -y);   // 눕힘(모양 y → -z) + 오른쪽이 말림
+  }
+  g.computeVertexNormals();
+  const paper = itemM('scrap', { side: THREE.DoubleSide, map: itemTex('scrap', 24, 18, (x, w, h, rnd) => {
+    x.fillStyle = '#c7b689'; x.fillRect(0, 0, w, h); speck(x, w, h, 50, ['#b8a575', '#d2c398', '#bfae80'], rnd);
+    x.fillStyle = 'rgba(140,110,60,.35)'; x.fillRect(15, 10, 5, 4); x.fillRect(16, 9, 3, 6);   // 얼룩
+    x.fillStyle = '#4b463b';
+    for (let y = 3; y < h - 2; y += 2) { let i = 2; const e = w - 3 - (rnd() * 4 | 0); while (i < e) { const l = 1 + (rnd() * 3 | 0); x.fillRect(i, y, l, 1); i += l + 1; } }
+    x.fillStyle = '#b0241c'; x.fillRect(2, 8, 13, 1);   // 빨간 펜 밑줄
+  }) });
+  return { parts: [[[g], paper]], size: [W, 0.014, D] };
+}
+const ITEM_MAKERS = { fuse: fuseItem, key: keyItem, card: cardItem, can: canItem, bottle: bottleItem, note: noteItem, scrap: scrapItem };
+// 손전등 반짝임: 1픽셀 고정 크기 점. 손전등 원뿔 안 + 8m 안(2.5m 안은 다 켜짐)일 때만, 손전등 세기(떨림·dip)를 따라감
+function itemGlint(parent, at) {
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+  const mat = new THREE.PointsMaterial({ color: 0xfff3dc, size: 1, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, fog: false, blending: THREE.AdditiveBlending });
+  mat.userData.own = true;
+  const p = new THREE.Points(geo, mat); p.name = 'itemGlint'; p.frustumCulled = false; p.renderOrder = 2;
+  p.raycast = () => {};
+  const loc = new THREE.Vector3(...at); let spot = null;
+  p.onBeforeRender = (renderer, scene, camera) => {
+    if (!spot || !spot.parent) spot = findSpot(scene);
+    let k = 0;
+    if (spot && spot.intensity > 0) {
+      p.localToWorld(_gw.copy(loc)); camera.getWorldPosition(_gc);
+      k = 1 - smooth(2.5, 8, _gc.distanceTo(_gw));
+      if (k > 0) {
+        spot.getWorldPosition(_gs); spot.target.getWorldPosition(_gd);
+        k *= smooth(Math.cos(spot.angle), Math.cos(spot.angle * (1 - spot.penumbra)), _gf.copy(_gw).sub(_gs).normalize().dot(_gd.sub(_gs).normalize())) * Math.min(1, spot.intensity / GLINT.fullI);
+      }
+    }
+    mat.opacity = 0.9 * k;
+  };
+  parent.add(p);
+  return p;
+}
+export function makeItem(kind, opts = {}) {
+  const mk = ITEM_MAKERS[kind];
+  if (!mk) throw new Error('makeItem: 모르는 종류 ' + kind);
+  opts = opts || {};
+  const seed = kind === 'can' ? Math.abs((opts.seed | 0)) % 3 : 0, key = kind + ':' + seed;
+  let D = _itemGeo.get(key);
+  if (!D) {
+    D = mk(seed);
+    D.parts = D.parts.map(([geos, mat]) => { const ge = merge(geos); ge.userData.shared = true; return [ge, mat]; });
+    _itemGeo.set(key, D);
+  }
+  const g = new THREE.Group(); g.name = 'item:' + kind;
+  const inner = new THREE.Group(); inner.name = 'itemBody'; g.add(inner);
+  for (const [ge, mat] of D.parts) inner.add(new THREE.Mesh(ge, mat));
+  const lying = !!opts.lying && (kind === 'can' || kind === 'bottle');
+  let size = D.size.slice();
+  if (lying) {   // 옆으로 누움: 길이 방향 x, 바닥에 닿은 옆구리가 y 0
+    inner.rotation.z = Math.PI / 2; inner.position.set(D.size[1] / 2, D.radius, 0);
+    if (kind === 'can') inner.rotation.y = seed * 2.1;
+    size = [D.size[1], 2 * D.radius, 2 * D.radius];
+  }
+  const glint = D.glint ? itemGlint(inner, D.glint) : null;
+  shadeAll(g);
+  Object.assign(g.userData, { kind, lying, size, height: size[1], center: lying ? [0, D.radius, 0] : (D.center || [0, size[1] / 2, 0]).slice(), glint });
+  g.userData.dispose = () => disposeFigure(g);
+  return g;
+}
+
+const MAKERS = { senior, drunk, faceless, guest, extinguisher, blob, seated, shadow, passenger, crew, crowdSeated, lostItem, phone, it: () => itFigure(procItVariant()) };
 export const FIGURE_KINDS = Object.keys(MAKERS);
 export function makeFigure(kind, opts = {}) {
   const mk = MAKERS[kind];

@@ -352,8 +352,11 @@ export function createKit(scene, o = {}) {
 
   // ───────── 구역 라이트 ─────────
   // L = { 구역: [위치, 세기, 거리, 감쇠, 채움] }. 비상등·절반 소등 때 옮길 자리는 kit.Z[구역].emPos·emDist·halfPos로
+  // 항목이 없거나 null인 구역은 라이트 없이(형광등 관 + 채움만) — 실시간 라이트 8개 한도를 넘기지 않으려고(hunt). 채움은 [null, 0,0,0, 채움]처럼 줄 수 있음
   function zoneLights(LIGHTS) {
     for (const zn of ZONES) {
+      if (!LIGHTS[zn]) continue;
+      if (!LIGHTS[zn][0]) { Z[zn].fill = LIGHTS[zn][4] ?? Z[zn].fill; continue; }
       const [p, I, dist, decay, fill] = LIGHTS[zn];
       const l = new THREE.PointLight(PALETTE.fluoro, I, dist, decay);
       l.position.set(...p); l.name = 'light:' + zn; l.castShadow = false;
@@ -484,7 +487,7 @@ export function createKit(scene, o = {}) {
       // 깜빡임 줄이기: 형광등 깜빡임 간격 0.18초 이상, 꺼지지 않고 얕게만 흔들림
       get reduceFlicker() { return opt.reduceFlicker; },
       set reduceFlicker(v) { opt.reduceFlicker = !!v; for (const n of ZONES) Z[n].apply(); },
-      lights: ZONES.map(n => Z[n].light),
+      lights: ZONES.map(n => Z[n].light).filter(Boolean),
     };
     if (mot) Object.assign(w, { floorAt: mot.floorAt, moveCircle: mot.moveCircle, isFree: (x, z, r = 0.28) => mot.free(x, z, r) });
     return Object.assign(w, extra);

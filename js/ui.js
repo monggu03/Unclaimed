@@ -445,8 +445,8 @@ const HIDE_FN = {
       const dx = Math.max(x0 - x, 0, x - x1), dy = y - cy, dd = Math.hypot(dx, dy) - hh;
       if (dd < d) { d = dd; below = dy > 0; }
     }
-    const c = sstep(-0.9, 0.9, d), dp = Math.max(d, 0);
-    let t = 0.17 + (hsh(Math.floor(x), 3) - 0.5) * 0.07 + (below ? 0.52 * Math.exp(-dp / 1.5) : 0.1 * Math.exp(-dp / 2.4));
+    const c = sstep(-0.55, 0.55, d), dp = Math.max(d, 0);
+    let t = 0.17 + (hsh(Math.floor(x), 3) - 0.5) * 0.035 + (below ? 0.52 * Math.exp(-dp / 1.5) : 0.1 * Math.exp(-dp / 2.4));
     const px = Math.min(Math.abs(x - HW * 0.15), Math.abs(x - HW * 0.85)), py = Math.min(Math.abs(y - HH * 0.22), Math.abs(y - HH * 0.78));   // 눌린 판 테두리
     if (x > HW * 0.15 - 1 && x < HW * 0.85 + 1 && y > HH * 0.22 - 1 && y < HH * 0.78 + 1 && Math.min(px, py) < 1.2) t += (x < HW * 0.5 && y < HH * 0.5 ? 0.09 : -0.05);
     for (const [rx, ry] of [[0.07, 0.1], [0.93, 0.1], [0.07, 0.9], [0.93, 0.9]]) if (Math.hypot(x - rx * HW, y - ry * HH) < 1.6) t += 0.22;   // 리벳
@@ -463,11 +463,11 @@ const HIDE_FN = {
     let t;
     if (post) t = x - g1 < 1.2 ? 0.78 : p1 - x < 1.2 ? 0.16 : 0.42;
     else if (x <= g0) {
-      t = 0.2 + 0.32 * Math.exp(-(g0 - x) / 20);
-      if (g0 - x < 5) t = g0 - x < 1 ? 0.7 : 0.52 - (g0 - x) * 0.03;          // 문 모서리(두께)
+      t = 0.24 + 0.36 * Math.exp(-(g0 - x) / 26) + 0.04 * Math.sin(y * 0.05);
+      if (g0 - x < 5) t = g0 - x < 1.5 ? 0.78 : 0.56 - (g0 - x) * 0.03;          // 문 모서리(두께)
       else if (g0 - x < 6) t = 0.1;
       if (x > g0 - 12 && x < g0 - 6 && y > HH * 0.46 && y < HH * 0.54) t = y < HH * 0.47 ? 0.85 : y > HH * 0.53 ? 0.3 : 0.6;   // 걸쇠
-      if (Math.hypot(x - HW * 0.24, y - HH * 0.15) < 2.2 || (Math.abs(x - HW * 0.24 - 2) < 1 && y > HH * 0.15 && y < HH * 0.2)) t = 0.5;   // 옷걸이
+      if (Math.hypot(x - HW * 0.33, y - HH * 0.24) < 2.2 || (Math.abs(x - HW * 0.33 - 2) < 1 && y > HH * 0.24 && y < HH * 0.3)) t = 0.55;   // 옷걸이
     } else t = 0.13 + 0.22 * Math.exp(-(x - p1) / 26) + (Math.abs(x - HW * 0.86) < 0.7 ? -0.05 : 0);
     if (y > fl - 2 && y <= fl && !post) t *= 0.45;   // 문·칸막이 아래 모서리
     return [1 - open, t];
@@ -475,13 +475,13 @@ const HIDE_FN = {
   // 침대 밑: 위는 침대 밑판(가로 널) → 앞 틀 → 왼쪽은 이불 끝이 늘어짐. 양 끝 다리, 아래는 눈앞 바닥
   under(x, y) {
     const yR = HH * 0.29 + 1.2 * Math.sin(x * 0.045 + 1), bw = HW * 0.46;
-    const yB = x < bw ? yR + HH * 0.17 * Math.pow(1 - x / bw, 0.8) * (0.78 + 0.22 * Math.sin(x * 0.33)) : yR;
+    const yB = x < bw ? yR + HH * 0.16 * Math.pow(1 - x / bw, 0.75) * (0.86 + 0.1 * Math.sin(x * 0.19) + 0.04 * Math.sin(x * 0.53)) : yR;
     const yE = Math.max(yR, yB);
     const leg = (x > HW * 0.03 && x < HW * 0.07) || (x > HW * 0.93 && x < HW * 0.97);
     let c = 0, t = 0.1;
     if (y < yE) {
       c = 1 - sstep(0, 1.2, y - yE + 1.2);
-      if (x < bw && y > yR - 9) t = y > yB - 1.5 ? 0.42 : 0.17 + 0.07 * Math.sin(x * 0.33 + y * 0.06);   // 이불
+      if (x < bw && y > yR - 9) t = y > yB - 1.5 ? 0.42 : 0.17 + 0.06 * Math.sin(x * 0.19 + y * 0.04);   // 이불(주름)
       else if (y > yR - 8) t = y > yR - 1.5 ? 0.5 : y < yR - 7 ? 0.12 : 0.27;                                // 앞 틀
       else { const s = Math.floor(y / 7) % 2; t = 0.06 + 0.04 * s + (y % 7 > 5.5 ? 0.08 : 0) - (1 - y / yR) * 0.03; }   // 밑판 널
     } else if (leg) {
@@ -544,7 +544,7 @@ function drawHide(cv, kind, side) {
     if (c <= th2 * 0.999 + 0.0005) continue;
     const r = Math.hypot((x / HW - 0.5) * 2, (y / HH - 0.5) * 2);
     t = clamp(t * (1 - 0.32 * r * r), 0, 1);
-    const k = clamp(Math.floor(t * (n - 1) + th), 0, n - 1), o = (y * HW + x) * 4;
+    const k = clamp(Math.floor(t * (n - 1) + 0.5 + (th - 0.5) * 0.7), 0, n - 1), o = (y * HW + x) * 4;   // 디더는 조금 약하게(점무늬가 눈에 띄지 않게)
     D[o] = rgb[k][0]; D[o + 1] = rgb[k][1]; D[o + 2] = rgb[k][2]; D[o + 3] = 255;
   }
   g.putImageData(img, 0, 0);
@@ -999,6 +999,16 @@ function onKey(e) {
   if (isOn('over')) { // 게임오버 중 무전 키는 무전으로 새지 않게 막는다
     if (isRetry) { e.preventDefault(); e.stopImmediatePropagation(); }
     if (isRetry && !e.repeat && E.over.classList.contains('ready')) act('retry');
+  } else if (isOn('hover')) { // 「막차 이후」 근무일지: R = 다시 근무. 다 써지기 전에 누르면 먼저 끝까지 보여 줌(한 번 더 누르면 다시)
+    if (isRetry) { e.preventDefault(); e.stopImmediatePropagation(); }
+    if (isRetry && !e.repeat) { if (E.hover.classList.contains('ready')) act('hretry'); else hoverSkip(); }
+  } else if (isOn('hend')) {
+    if (isRetry) { e.preventDefault(); e.stopImmediatePropagation(); }
+    if (isRetry && !e.repeat && E.hend.classList.contains('ready')) act('hagain');
+  } else if (PA.open && !activeModal() && /^(?:Digit|Numpad)[1-9]$/.test(e.code) && +e.code.slice(-1) <= PA.choices.length) {
+    // 방송 패널: 숫자 키로 스피커 고르기(CCTV 채널 키로 새지 않게 삼킴)
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (!e.repeat) paPick(+e.code.slice(-1) - 1);
   } else if (isOn('end') && isRetry) {
     e.preventDefault(); e.stopImmediatePropagation();
     if (!e.repeat && E.end.classList.contains('ready')) act('again');
@@ -1058,6 +1068,9 @@ function act(name, el) {
     case 'restartYes': panel('pause', false); H.restart?.(); break;
     case 'retry': clearTimeout(T.over); E.over.classList.remove('ready'); panel('over', false); H.retry?.(); break;
     case 'again': panel('end', false); H.again?.(); break;
+    case 'hretry': clearTimeout(T.hover); E.hover.classList.remove('ready'); panel('hover', false); H.hretry?.(); break;
+    case 'hagain': clearTimeout(T.hend); E.hend.classList.remove('ready'); panel('hend', false); H.hagain?.(); break;
+    case 'pa': if (el) paPick(+el.dataset.i); break;
     case 'keys': keysView(E.pset.querySelector('.s-keys')?.hidden); break;
     case 'keysReset': stopCapture(); setSetting('keys', {}); keyMsg('기본 키로 돌렸습니다.'); break;
     case 'bind': if (el) { if (capBtn === el) { stopCapture(); keyMsg('그대로 둡니다.'); } else startCapture(el); } break;
@@ -1307,16 +1320,17 @@ function endChapterCard() {
 }
 
 // ── 장 문구: 시작 화면 머리말·소개·시작 단추, 게임오버 근무일지 머리 ──
-// 페이지(index.html)의 장마다 다른 글은 data-ch="1"·"2"로 나란히 두고, 지금 장의 것만 보이게(머리 소개·노선 표시·CCTV 키·소개 카드).
-// 자바스크립트 전에는 1장 것이 보임. 2장에 없는 것(CCTV 키)은 data-ch="1"만 달아 2장에서 숨김. <html data-chapter>도 둠
+// 페이지(index.html)의 장마다 다른 글은 data-ch="1"·"2"·"hunt"로 나란히 두고, 지금 장(모드)의 것만 보이게(머리 소개·노선 표시·조작법 줄·소개 카드).
+// 자바스크립트 전에는 1장 것이 보임. 2장에 없는 것(CCTV 키)은 data-ch="1"만 달아 2장에서 숨김. <html data-chapter>도 둠('1'·'2'·'hunt')
 function applyPage() {
   if (typeof document === 'undefined') return;
+  const key = pageKey();
   document.querySelectorAll('[data-ch]').forEach(el => {
     if (root && root.contains(el)) return;
-    const show = String(el.dataset.ch).split(/[\s,]+/).includes(String(CHN));
+    const show = String(el.dataset.ch).split(/[\s,]+/).includes(key);
     if (el.hidden === show) el.hidden = !show;
   });
-  document.documentElement.dataset.chapter = String(CHN);
+  document.documentElement.dataset.chapter = key;
 }
 function applyCopy() {
   applyPage();
@@ -1325,7 +1339,16 @@ function applyCopy() {
   E.tKick.textContent = c.kick; E.tLead.replaceChildren(withNums(c.lead)); E.start.textContent = c.start;
   E.oHead.textContent = c.overHead; E.oH2.textContent = `${c.overBook} — ${c.overHead}`;
   E.pRestart.textContent = c.restart; E.pRestartYes.textContent = c.restart; E.pRestartQ.textContent = c.restartQ;
+  // 오버레이 안 모드별 글(시작 화면 부제·콘텐츠 안내, 멈춤 메뉴 조작 줄): data-mode="story"|"hunt"
+  root.querySelectorAll('[data-mode]').forEach(el => { const show = el.dataset.mode === MODE; if (el.hidden === show) el.hidden = !show; });
+  root.classList.toggle('hunt', MODE === 'hunt');
+  // 키 바꾸기: 행동 이름은 모드 말투로, 숨 참기·던지기 줄은 hunt에서만
+  root.querySelectorAll('[data-kname]').forEach(el => { el.textContent = keyName(el.dataset.kname); });
+  root.querySelectorAll('[data-kact]').forEach(el => { const show = MODE === 'hunt' || !HUNT_ONLY.includes(el.dataset.kact); if (el.hidden === show) el.hidden = !show; });
+  syncKeys();
 }
+// 아래에서 올라오는 종이(수칙지·근무일지·쪽지) 중 하나라도 열려 있으면 has-sheet(자막이 위로, 가운데 점·E 안내 숨김)
+const sheetSync = () => root && root.classList.toggle('has-sheet', clipOpen || journalOpen || NT.open);
 
 // ── 이어하기: 진행 저장은 게임이 하고, UI는 localStorage[PKEY]를 읽기만 한다(ui.setProgress로 덮어쓸 수 있음).
 //    { chapter: 2 이상 } 이고 ui.onContinue(fn)이 등록돼 있을 때만 시작 화면에 "이어하기 — 2장 회송" ──
@@ -1334,7 +1357,7 @@ function readProgress() {
   try { const j = JSON.parse(localStorage.getItem(PKEY) || 'null'); return j && typeof j === 'object' ? j : null; } catch (e) { return null; }
 }
 const progChapter = p => (p && Number.isInteger(+p.chapter) ? +p.chapter : 0);
-const continueOK = () => { const n = progChapter(readProgress()); return !!H.cont && n >= 2 && !!CH_NAMES[n]; };
+const continueOK = () => { const n = progChapter(readProgress()); return MODE !== 'hunt' && !!H.cont && n >= 2 && !!CH_NAMES[n]; };
 function syncContinue() {
   if (!root) return;
   const p = readProgress(), ok = continueOK();
@@ -1409,6 +1432,108 @@ function phoneUp(reading) {
   requestAnimationFrame(() => { if (PH.open && !E.phone.contains(document.activeElement)) try { E.phone.focus({ preventScroll: true }); } catch (e) { /* */ } });
 }
 
+// ── 「막차 이후」(hunt) 상태 ──
+const IT = { on: false, have: {} };                         // 셔터 제어반 체크 메모
+const NT = { open: false };                                 // 주운 종이 읽기
+const PA = { open: false, choices: [], onPick: null, at: -1e9 };   // 방송 패널
+const VIS = { hand: null, hide: null, side: 'left', breath: false, hint: false };
+const BHINT_KEY = 'unclaimed.hunt.breathHint';              // '숨 참는 중' 안내를 한 번이라도 봤음(기기에 저장)
+const HV_TM = {   // 근무일지(ms): 종이 → 이번 줄이 써짐 → 빨간 펜이 그음 → 바를 정 한 획 → 이유 줄 → 다시 근무
+  slow: { page: 900, wr: 1000, wd: 1100, st: 2250, sd: 550, tl: 2850, td: 350, why: 3000, ready: 3500 },
+  quick: { page: 250, wr: 250, wd: 450, st: 750, sd: 350, tl: 1100, td: 250, why: 1150, ready: 1450 },
+};
+const HV_MAX = 8;   // 근무일지 한 장에 보이는 줄(넘으면 맨 위에 '앞장에 n줄')
+const GOT_NAMES = Object.fromEntries(ITEMS);
+// 이번 판에 챙긴 것: '퓨즈 1/3' 같은 글, 배열(['fuse']), 객체({ fuse: true }), 숫자(1) 모두 받음. 아무것도 없으면 '빈손'
+function gotText(g) {
+  if (typeof g === 'string') return g.trim() || '빈손';
+  let ks = [];
+  if (Array.isArray(g)) ks = g;
+  else if (g && typeof g === 'object') ks = ITEMS.map(([k]) => k).filter(k => g[k]);
+  else if (Number.isFinite(+g) && g !== null && g !== '') return +g > 0 ? `${Math.min(3, Math.floor(+g))}/3` : '빈손';
+  if (!ks.length) return '빈손';
+  return `${ks.map(k => GOT_NAMES[k] || k).join(', ')} ${ks.length}/3`;   // 손글씨 글꼴에 가운뎃점이 없어 쉼표
+}
+// 바를 정(正) 다섯 획: 빨간 펜으로 근무일지 오른쪽 위 여백에 죽은 횟수를 셈
+const TALLY = ['M1.5 1.7 10.6 1.2', 'M6 1.7 6.2 10.5', 'M6.3 5.9 9.7 5.6', 'M2.7 5.3 2.5 10.6', 'M.8 10.9 11.3 10.4'];
+function tallySVG(svg, n) {
+  const groups = Math.min(8, Math.ceil(n / 5)), cnt = Math.min(n, groups * 5);
+  const w = Math.max(1, groups) * 14 - 2;
+  svg.setAttribute('viewBox', `-1 -1 ${w + 2} 14`);
+  svg.style.setProperty('--tg', Math.max(1, groups));
+  let p = '';
+  for (let i = 0; i < cnt; i++) {
+    const gx = Math.floor(i / 5) * 14, j = (hash('t' + i) % 5 - 2) * 0.18;
+    const d = TALLY[i % 5].replace(/(-?[\d.]+) (-?[\d.]+)/g, (m, a, b) => `${(+a + gx + j).toFixed(2)} ${(+b - j).toFixed(2)}`);
+    p += `<path pathLength="1" d="${d.replace(/^M([^ ]+ [^ ]+) /, 'M$1 L')}"${i === cnt - 1 ? ' class="new"' : ''}/>`;
+  }
+  svg.innerHTML = p;
+}
+function hoverReady() {
+  clearTimeout(T.hover); clearTimeout(T.hoverWhy);
+  E.hover.classList.add('why', 'ready');
+  const b = E.hover.querySelector('.hv-act .u-btn');
+  try { b.focus({ preventScroll: true }); } catch (e) { /* */ }
+}
+// 다 써지기 전에 R(또는 종이 클릭): 남은 연출을 끝으로 건너뛰고 0.2초 뒤 '다시 근무'
+function hoverSkip() {
+  if (!isOn('hover') || E.hover.classList.contains('ready')) return;
+  clearTimeout(T.hover); clearTimeout(T.hoverWhy);
+  for (const a of E.hover.getAnimations({ subtree: true })) { try { a.finish(); } catch (e) { /* */ } }
+  E.hover.classList.add('why');
+  T.hover = setTimeout(hoverReady, 200);
+}
+function paPick(i) {
+  const c = PA.choices[i];
+  if (!PA.open || !c) return;
+  const btns = [...E.paBtns.querySelectorAll('.pa-b')], b = btns[i];
+  if (c.disabled) { if (b) { b.classList.remove('nudge'); void b.offsetWidth; b.classList.add('nudge'); } return; }
+  const now = performance.now();
+  if (now - PA.at < 350) return;   // 한 번 누른 게 두 번 들어가지 않게
+  PA.at = now;
+  btns.forEach(x => x.classList.toggle('picked', x === b));
+  E.pa.classList.remove('lamp'); void E.pa.offsetWidth; E.pa.classList.add('lamp');
+  E.say.textContent = ''; E.say.textContent = `${c.label} 스피커로 방송합니다.`;
+  try { PA.onPick && PA.onPick(c.id); } catch (e) { console.error(e); }
+}
+function paClose() {
+  PA.open = false;
+  if (!E.pa) return;
+  if (E.pa.contains(document.activeElement)) document.activeElement.blur();
+  E.pa.classList.remove('on', 'lamp'); E.pa.inert = true; E.pa.setAttribute('aria-hidden', 'true');
+  root.classList.remove('has-pa');
+}
+// 쪽지가 종이보다 길면 글씨를 조금씩 줄임(0.7배까지)
+function fitNote() {
+  const p = E.notePaper;
+  p.style.setProperty('--nf', '1');
+  for (let s = 1; s > 0.7 && p.scrollHeight > p.clientHeight + 1; s -= 0.06) p.style.setProperty('--nf', (s - 0.06).toFixed(2));
+}
+// '숨 참는 중' 안내: 이 기기에서 처음 숨을 참을 때 한 번만(2.8초)
+function breathHint() {
+  VIS.hint = true;
+  let seen = false;
+  try { seen = localStorage.getItem(BHINT_KEY) === '1'; localStorage.setItem(BHINT_KEY, '1'); } catch (e) { /* 저장소를 못 쓰면 이번 판에 한 번 */ }
+  if (seen) return;
+  E.bhint.classList.add('on');
+  clearTimeout(T.bhint);
+  T.bhint = setTimeout(() => E.bhint.classList.remove('on'), 2800);
+}
+// 버틴 시간: 초(숫자)면 m:ss(한 시간 넘으면 h:mm:ss), 글이면 그대로
+const fmtTime = t => {
+  if (typeof t === 'number' && Number.isFinite(t)) {
+    const s = Math.max(0, Math.round(t)), p2 = v => String(v).padStart(2, '0');
+    return s >= 3600 ? `${Math.floor(s / 3600)}:${p2(Math.floor(s / 60) % 60)}:${p2(s % 60)}` : `${Math.floor(s / 60)}:${p2(s % 60)}`;
+  }
+  return String(t ?? '');
+};
+// n/전체: 숫자, { n, of } 모두 받음. 없으면 null(그 줄을 안 씀)
+const fracOf = (v, of) => {
+  if (v == null || v === false) return null;
+  if (typeof v === 'object') return [Math.max(0, Math.floor(+(v.n ?? v.got ?? 0) || 0)), Math.floor(+(v.of ?? v.total ?? of) || of)];
+  return [Math.max(0, Math.floor(+v || 0)), of];
+};
+
 // ── 공개 API ──
 export const ui = {
   /** 추가(장 나누기): 장 데이터 { CCTV, RULEBOOK, SEVEN_LINES, REDPEN_OVER, ENDCARD, PROGRESS_KEY } — 채널 안내·수칙지 기본값·
@@ -1424,12 +1549,24 @@ export const ui = {
     if (d.REDPEN_OVER) REDPEN_OVER = d.REDPEN_OVER;
     if (d.ENDCARD) ENDCARD_TITLE = d.ENDCARD.title || null;
     if (typeof d.PROGRESS_KEY === 'string' && d.PROGRESS_KEY) PKEY = d.PROGRESS_KEY;
-    const guess = d.PHONE && d.TRAIN ? 2 : d.RULEBOOK || d.ENDCARD ? 1 : CHN;
-    const n = +(meta.n ?? meta.id ?? d.CHAPTER ?? guess);
-    if (COPY[n]) CHN = n;
+    // 장 번호: meta.n(game은 chapter.id를 넘김 — 「막차 이후」는 'hunt'). 없으면 데이터 모양으로 짐작하되, hunt 중엔 그대로(수칙지만 갈아 끼우는 부름 등)
+    const id = meta.n ?? meta.id ?? meta.mode ?? d.CHAPTER ?? d.MODE;
+    if (id === 'hunt') MODE = 'hunt';
+    else if (id != null && id !== '') { const n = +id; if (COPY[n]) { CHN = n; MODE = 'story'; } }
+    else if (MODE !== 'hunt') { const n = d.PHONE && d.TRAIN ? 2 : d.RULEBOOK || d.ENDCARD ? 1 : CHN; if (COPY[n]) CHN = n; }
     applyCopy(); syncContinue();
     return ui;
   },
+  /** 추가(막차 이후): 모드만 바꿈. 'hunt' = 「막차 이후」(시작 화면 부제·전제 한 줄·콘텐츠 안내·조작법 줄·키 설정 이름),
+   *  'story' = 이야기 장(마지막 useChapter의 장 번호, 기본 1장 — 예전 그대로). 데이터는 그대로 둠.
+   *  main.js가 로딩 문구 전에 부르면 페이지 글이 처음부터 맞게 나옴 */
+  useMode(mode) {
+    MODE = mode === 'hunt' ? 'hunt' : 'story';
+    applyCopy(); syncContinue();
+    return ui;
+  },
+  /** 지금 모드 'hunt' | 'story' */
+  mode: () => MODE,
   /** index.html의 #overlay(없으면 #screen 안에 만듦)에 오버레이를 만들고 페이지 설정 입력을 연결 */
   init() {
     if (root) return ui;
@@ -1462,16 +1599,28 @@ export const ui = {
       // 휴대폰
       phone: q('.u-phone'), phLcd: q('.ph-lcd'), phPhoto: q('.ph-photo'), phTime: q('.ph-time'), phDate: q('.ph-date'), phClk: q('.ph-clk'),
       phHead: q('.ph-head'), phTo: q('.ph-to'), phCnt: q('.ph-cnt'), phMsgs: q('.ph-msgs'), phClose: q('.u-phclose'),
+      // 「막차 이후」
+      vision: q('.u-vision'), hide: q('.u-hide'), hideCv: q('.u-hide canvas'), stam: q('.u-stam'), breath: q('.u-breath'), bhint: q('.u-bhint'),
+      items: q('.u-items'), itSr: q('.u-items .it-sr'), hand: q('.u-hand'),
+      note: q('.u-note'), notePaper: q('.u-note .n-paper'),
+      pa: q('.u-pa'), paBtns: q('.pa-btns'), paInfo: q('.pa-info'), paKeys: q('.pa-keys'),
+      hover: q('.u-hover'), hvRows: q('.hv-rows'), hvWhy: q('.hv-why'), hvTally: q('.hv-tally'), hvS: q('.hv-s'),
+      hend: q('.u-hend'), heRows: q('.he-rows'),
+      tSub: q('.t-sub'),
     };
     try { drawPhoto(E.phPhoto); } catch (e) { /* 캔버스를 못 쓰면 사진 없이 */ }
     E.phone.dataset.screen = 'lock';
     if (!seenLine.size) seedLines();
-    E.panels = { title: q('.u-title'), set: q('.u-set'), pause: q('.u-pause'), over: E.over, end: E.end };
+    E.panels = { title: q('.u-title'), set: q('.u-set'), pause: q('.u-pause'), over: E.over, end: E.end, hover: E.hover, hend: E.hend };
     root.addEventListener('click', e => {
       const b = e.target.closest('[data-act], [data-bind]');
-      if (!b) return;
+      if (!b) { if (isOn('hover') && E.hover.contains(e.target)) hoverSkip(); return; }   // 근무일지가 다 써지기 전 클릭 = 끝까지 보기
       if (b.dataset.bind) act('bind', b); else act(b.dataset.act, b);
     });
+    // 체크 메모 높이만큼 할 일 포스트잇을 아래로(둘이 겹치지 않게)
+    const itemsH = () => root.style.setProperty('--items-h', E.items.offsetHeight + 'px');
+    if (typeof ResizeObserver === 'function') new ResizeObserver(itemsH).observe(E.items);
+    E.itemsH = itemsH;
     addEventListener('keydown', onKey, true);
     try {
       if (matchMedia('(hover: none) and (pointer: coarse)').matches) document.documentElement.classList.add('touch');
@@ -1608,7 +1757,7 @@ export const ui = {
       ensure();
       clipOpen = false;
       E.clip.classList.remove('on'); E.clip.setAttribute('aria-hidden', 'true');
-      root.classList.toggle('has-sheet', journalOpen);
+      sheetSync();
     },
     isOpen: () => clipOpen,
     /** 추가: 닫힌 상태에서도 내용만 갱신(닫혀 있던 동안 바뀐 것은 다음에 열 때 움직임) */
@@ -1634,7 +1783,7 @@ export const ui = {
       ensure();
       journalOpen = false;
       E.journal.classList.remove('on'); E.journal.setAttribute('aria-hidden', 'true');
-      root.classList.toggle('has-sheet', clipOpen);
+      sheetSync();
     },
   },
 
@@ -1982,6 +2131,184 @@ export const ui = {
   hud(on) { ensure(); root.classList.toggle('hud-off', !on); },
   /** 추가: 캡처 모드(?capture)인가 */
   isCapture: () => capturing,
+
+  // ═══ 「막차 이후」(hunt) — docs/HUNT.md §7 'ui.js 추가' ═══
+  /** 왼쪽 위 손글씨 메모 "셔터 제어반 / 퓨즈 □ 열쇠 □ 사원증 □". 챙긴 것은 네모에 펜으로 체크(방금 챙긴 것만 그어지는 애니메이션).
+   *  { fuse, key, card } (참/거짓). null = 숨김. 할 일 포스트잇(ui.objective)이 같이 뜨면 그 아래로 내려감. CCTV를 보는 동안은 숨김 */
+  items(st) {
+    ensure();
+    if (!st) { IT.on = false; IT.have = {}; E.items.classList.remove('on'); root.classList.remove('has-items'); E.items.querySelectorAll('li').forEach(li => li.classList.remove('got', 'fresh')); return; }
+    const first = !IT.on;
+    for (const [k] of ITEMS) {
+      const li = E.items.querySelector(`[data-it="${k}"]`), got = !!st[k], was = li.classList.contains('got');
+      li.classList.toggle('got', got);
+      if (got && !was && !first) { li.classList.remove('fresh'); void li.offsetWidth; li.classList.add('fresh'); }
+      else if (!got) li.classList.remove('fresh');
+      IT.have[k] = got;
+    }
+    E.itSr.textContent = '셔터 제어반: ' + ITEMS.map(([k, n]) => `${n} ${IT.have[k] ? '챙김' : '아직'}`).join(', ');
+    IT.on = true;
+    E.items.classList.add('on'); root.classList.add('has-items');
+    E.itemsH();
+  },
+  /** 손에 든 것: 'can'(빈 캔) | 'bottle'(유리병) | null. 왼쪽 아래(손전등 표시 옆)에 왼손에 쥔 픽셀 그림 + "G 던지기"(지금 키 설정의 키) */
+  hand(kind) {
+    ensure();
+    const k = HAND_KINDS[kind] ? kind : null;
+    if (k && k !== VIS.hand) { E.say.textContent = ''; E.say.textContent = `${HAND_KINDS[k].name}을 들었습니다. ${K('throw')} 키로 던집니다.`; }
+    VIS.hand = k;
+    E.hand.dataset.kind = k || 'none';
+  },
+  /** 숨 참기 0..1(참은 시간 ÷ 최대). 화면 가장자리가 조여 들고 어두워짐(막대 없음), 0.6을 넘으면 가장자리가 맥박처럼 떨림.
+   *  null = 숨 쉼(풀림). 이 기기에서 처음 참을 때 한 번만 가운데 아래에 작게 "Space 숨 참는 중" */
+  breath(v) {
+    ensure();
+    const on = v != null && v !== false, x = on ? clamp(+v || 0, 0, 1) : 0;
+    E.breath.style.setProperty('--bv', x.toFixed(3));
+    E.breath.style.setProperty('--bp', clamp((x - 0.6) / 0.4, 0, 1).toFixed(3));
+    E.breath.classList.toggle('on', on);
+    root.classList.toggle('holding', on);
+    if (on && !VIS.breath && !VIS.hint) breathHint();
+    if (!on) { clearTimeout(T.bhint); E.bhint.classList.remove('on'); }
+    VIS.breath = on;
+  },
+  /** 뛰기 기운을 쓴 정도 0..1(1 = 다 씀, 헐떡임). 가장자리만 흐려지고 숨 쉬듯 어두워졌다 밝아짐(막대 없음). 0.25 아래는 거의 안 보임. null = 끔 */
+  stamina(v) {
+    ensure();
+    const on = v != null && v !== false, e = on ? sstep(0.25, 1, clamp(+v || 0, 0, 1)) : 0;
+    E.stam.style.setProperty('--se', e.toFixed(3));
+    E.stam.classList.toggle('on', e > 0.001);
+    E.stam.classList.toggle('blur', e > 0.3);
+  },
+  /** 숨은 시점 테두리: 'locker'(사물함 환기 틈) | 'stall'(화장실 칸 문틈) | 'under'(침대 밑) | 'niche'(터널 대피소) | 'behind'(상자 뒤) | null.
+   *  게임 화면 전체(16:9)를 덮는 240×135 픽셀 그림, 뚫린 곳으로만 보임. 클릭은 통과, 자막·E 안내·HUD 아래.
+   *  opts = { side: 'left'|'right' } — behind에서 상자가 있는 쪽(기본 왼쪽) */
+  hideView(kind, opts) {
+    ensure();
+    const k = HIDE_FN[kind] ? kind : null, side = opts && opts.side === 'right' ? 'right' : 'left';
+    if (k && (k !== VIS.hide || side !== VIS.side)) { drawHide(E.hideCv, k, side); E.hide.dataset.kind = k; }
+    if (k && k !== VIS.hide) { E.say.textContent = ''; E.say.textContent = `숨음: ${HIDE_NAMES[k]}.`; }
+    VIS.hide = k; VIS.side = side;
+    E.hide.classList.toggle('on', !!k);
+    root.classList.toggle('hiding', !!k);
+  },
+  /** 주운 종이 읽기: { title, body, font: 'typewriter'|'pen'|'print' } — body는 글(줄바꿈 \n) 또는 줄 배열. null = 닫기.
+   *  아래에서 올라오는 종이(수칙지처럼). 읽는 동안 게임은 계속됨. 닫기(E·Esc)는 game이 키를 받아 note(null) */
+  note(n) {
+    ensure();
+    if (!n) {
+      if (!NT.open) return;
+      NT.open = false; E.note.classList.remove('on'); E.note.setAttribute('aria-hidden', 'true'); sheetSync();
+      return;
+    }
+    const font = ['typewriter', 'pen', 'print'].includes(n.font) ? n.font : 'pen';
+    const title = n.title ? String(n.title) : '';
+    const lines = (Array.isArray(n.body) ? n.body.join('\n') : String(n.body ?? '')).split('\n');
+    const seed = hash(title + '|' + lines.join('|')), tw = font === 'typewriter';
+    const P = E.notePaper;
+    P.className = `n-paper n-${font}`;
+    P.style.setProperty('--nr', `${((seed % 9) - 4) * 0.25}deg`);
+    const ink = h('div', { class: 'n-ink', 'aria-hidden': 'true' });
+    if (title) ink.append(h('p', { class: 'n-title' }, tw ? typed(title, hash(title)) : title));
+    lines.forEach((l, i) => ink.append(l.trim()
+      ? h('p', { class: 'n-line', style: font === 'pen' ? `rotate:${(((hash(l + i) % 7) - 3) * 0.22).toFixed(2)}deg` : null }, tw ? typed(l, seed ^ (i * 977)) : l)
+      : h('p', { class: 'n-gap' })));
+    P.replaceChildren(sr([title, ...lines.filter(l => l.trim())].join(' ')), ink);
+    E.note.setAttribute('aria-label', title || '쪽지');
+    NT.open = true;
+    E.note.classList.add('on'); E.note.setAttribute('aria-hidden', 'false');
+    sheetSync();
+    fitNote();
+  },
+  /** 쪽지가 열려 있나 */
+  noteOpen: () => NT.open,
+  /** 방송 패널(역무실 벽): { open: true, choices: [{ id, label, disabled? }], onPick(id), info? } — 숫자 키 1~n 또는 클릭으로 고르면 onPick(id).
+   *  고른 단추는 눌린 채 램프가 잠깐 켜짐. 닫기는 game이 pa({ open: false }). 게임은 계속됨(대화상자 아님, 포커스를 뺏지 않음).
+   *  info = 패널 아래 작은 줄(예: '남은 방송 2'). 돌려주는 값 없음 */
+  pa(o) {
+    ensure();
+    if (!o || o.open === false) { paClose(); return; }
+    if (Array.isArray(o.choices)) PA.choices = o.choices.slice(0, 9).map(c => ({ id: c.id, label: String(c.label ?? c.id), disabled: !!c.disabled }));
+    if (typeof o.onPick === 'function') PA.onPick = o.onPick;
+    E.paBtns.replaceChildren(...PA.choices.map((c, i) => h('li', null,
+      h('button', { type: 'button', class: 'pa-b', 'data-act': 'pa', 'data-i': i, disabled: c.disabled, 'aria-keyshortcuts': String(i + 1) },
+        h('b', { class: 'pa-n' }, String(i + 1)), h('span', { class: 'pa-l' }, c.label)))));
+    E.paInfo.textContent = o.info ? String(o.info) : '';
+    E.paInfo.hidden = !o.info;
+    const n = PA.choices.length;
+    E.paKeys.innerHTML = n > 1 ? `<kbd>1</kbd>–<kbd>${n}</kbd>` : '<kbd>1</kbd>';
+    PA.open = true;
+    E.pa.classList.add('on'); E.pa.inert = false; E.pa.setAttribute('aria-hidden', 'false');
+    root.classList.add('has-pa');
+  },
+  /** 방송 패널이 열려 있나 */
+  paOpen: () => PA.open,
+  /** 죽음: 검은 화면 위 근무일지 한 장. runs = [{ name, from, to, got, cause }] (오래된 것 → 이번 판, 마지막이 이번 판).
+   *  앞 판 줄들은 이미 빨간 줄로 그어져 있고, 이번 줄이 써진 뒤 빨간 펜이 긋고, 여백의 바를 정(正)에 한 획(죽은 횟수 deaths).
+   *  이번 판 cause는 종이 아래 이유 줄로. scraps(모은 수칙 조각: 숫자 또는 { n, of })는 맨 아래 작은 줄.
+   *  다 써진 뒤 "다시 근무"(무전 키 R 또는 클릭) → onRetry. 그 전에 R·클릭이면 끝까지 건너뜀.
+   *  quick(기본: 두 번째 죽음부터)이면 짧게. null = 닫기. 포인터 락 풀기는 game이(gameOver와 같음) */
+  huntOver(info, onRetry) {
+    ensure();
+    clearTimeout(T.hover); clearTimeout(T.hoverWhy);
+    E.hover.classList.remove('ready', 'why');
+    if (info === null) { panel('hover', false); return; }
+    const { runs = [], deaths, scraps, quick } = info || {};
+    H.hretry = onRetry;
+    const all = (Array.isArray(runs) ? runs : []).map(r => ({
+      name: String(r?.name ?? '김지우'), from: String(r?.from ?? ''), to: String(r?.to ?? ''), got: gotText(r?.got), cause: r?.cause ? String(r.cause) : '',
+    }));
+    const nD = Number.isFinite(+deaths) && deaths !== null ? Math.max(0, Math.floor(+deaths)) : all.length;
+    const tm = HV_TM[(quick ?? nD >= 2) ? 'quick' : 'slow'];
+    for (const [k, v] of Object.entries(tm)) E.hover.style.setProperty('--hv-' + k, v + 'ms');
+    E.hover.classList.toggle('quick', tm === HV_TM.quick);
+    const shown = all.slice(-HV_MAX), more = all.length - shown.length;
+    const row = (r, cur) => h('li', { class: `hv-row ${cur ? 'cur' : 'old'}` },
+      sr(`${r.from}부터 ${r.to}까지 ${r.name}, ${r.got}${cur ? ' — 이번 근무' : ''} (빨간 줄로 그어짐)`),
+      h('span', { class: 'hv-t', 'aria-hidden': 'true' }, r.from && r.to ? `${r.from}~${r.to}` : r.from || r.to),
+      h('span', { class: 'hv-n', 'aria-hidden': 'true' }, r.name),
+      h('span', { class: 'hv-g', 'aria-hidden': 'true' }, r.got));
+    E.hvRows.replaceChildren(
+      ...(more > 0 ? [h('li', { class: 'hv-more' }, `앞장에 ${more}줄`)] : []),
+      ...shown.map((r, i) => row(r, i === shown.length - 1)));
+    const cur = all[all.length - 1];
+    E.hvWhy.textContent = cur && cur.cause ? cur.cause : '';
+    tallySVG(E.hvTally, nD);
+    E.hvTally.setAttribute('aria-hidden', 'true');
+    E.hover.querySelector('.hv-page').setAttribute('aria-label', `죽은 횟수 ${nD}`);
+    const sc = fracOf(scraps, 7);
+    E.hvS.textContent = sc ? `모은 수칙 조각 ${sc[0]}/${sc[1]}` : '';
+    // 다시 그리면 애니메이션이 처음부터
+    E.hover.querySelectorAll('.hv-page, .hv-row.cur, .hv-tally .new').forEach(w => { w.style.animation = 'none'; void w.offsetWidth; w.style.animation = ''; });
+    panel('hover', true);
+    T.hoverWhy = setTimeout(() => E.hover.classList.add('why'), tm.why);
+    T.hover = setTimeout(hoverReady, tm.ready);
+  },
+  /** 탈출 끝 카드(새벽의 찬 빛): '인수인계 완료' + 버틴 시간(초 숫자 또는 'm:ss' 글) · 근무 n번 만에(deaths + 1) · 수칙 조각 n/7 · 읽은 메모 n/6.
+   *  scraps·notes는 숫자 또는 { n, of }. 다 나온 뒤 "다시 근무"(R 또는 클릭) → onRestart. null = 닫기 */
+  huntEnd(info, onRestart) {
+    ensure();
+    clearTimeout(T.hend); E.hend.classList.remove('ready');
+    if (info === null) { panel('hend', false); return; }
+    const { time, deaths = 0, scraps, notes } = info || {};
+    H.hagain = onRestart;
+    const shifts = Math.max(1, Math.floor(+deaths || 0) + 1);
+    const frac = f => f && [h('span', { class: 'num' }, String(f[0])), ' / ', h('span', { class: 'num' }, String(f[1]))];
+    const rows = [
+      ['버틴 시간', time != null && time !== '' ? [h('span', { class: 'num' }, fmtTime(time))] : null],
+      ['근무', shifts === 1 ? ['한 번에'] : [h('span', { class: 'num' }, String(shifts)), '번 만에']],
+      ['수칙 조각', frac(fracOf(scraps, 7))],
+      ['읽은 메모', frac(fracOf(notes, 6))],
+    ].filter(r => r[1]);
+    E.heRows.replaceChildren(...rows.map(([dt, dd], i) => h('div', { class: 'he-r', style: `--i:${i}` }, h('dt', null, dt), h('dd', null, ...dd))));
+    E.hend.style.setProperty('--he-n', rows.length);
+    E.hend.querySelectorAll('.he-in, .he-in > *, .he-r').forEach(w => { w.style.animation = 'none'; void w.offsetWidth; w.style.animation = ''; });
+    panel('hend', true);
+    T.hend = setTimeout(() => {
+      E.hend.classList.add('ready');
+      try { E.hend.querySelector('.he-act .u-btn').focus({ preventScroll: true }); } catch (e) { /* */ }
+    }, 2600 + rows.length * 250);
+  },
   /** 추가: 체크포인트에서 다시 시작할 때 화면 위 것들을 전부 치움(설정은 유지) */
   reset() {
     ensure();
@@ -1993,13 +2320,18 @@ export const ui = {
     seedLines();   // 체크포인트에서 다시: 수칙지는 원본을 본 것으로(그 뒤 갈아 끼우면 다시 번짐)
     cancel(T.card0); cancel(T.card1); cancel(T.card2); endChapterCard(); clearTimeout(T.over); clearTimeout(T.why); clearTimeout(T.peek); clearTimeout(T.end);
     E.end.classList.remove('ready');
+    // 「막차 이후」: 메모·손·숨·기운·숨은 시점·쪽지·방송 패널·근무일지·끝 카드
+    ui.items(null); ui.hand(null); ui.breath(null); ui.stamina(null); ui.hideView(null); ui.note(null); paClose();
+    VIS.hint = false;   // '숨 참는 중'은 다음에 참을 때 기기 저장을 다시 봄(본 적 있으면 안 나옴)
+    clearTimeout(T.hover); clearTimeout(T.hoverWhy); clearTimeout(T.hend); clearTimeout(T.bhint);
+    E.hover.classList.remove('ready', 'why'); E.hend.classList.remove('ready'); E.bhint.classList.remove('on');
     E.peek.classList.remove('on');
     E.card.classList.remove('on'); E.cardP.classList.remove('on');
     E.black.style.transitionDuration = '0ms'; E.black.classList.remove('on');
     E.over.classList.remove('ready', 'why');
     stopCapture(); mountSettings('pause');
     for (const k of Object.keys(E.panels)) panel(k, false);
-    root.classList.remove('hud-off', 'is-cctv', 'has-sheet');
+    root.classList.remove('hud-off', 'is-cctv', 'has-sheet', 'has-items', 'has-pa', 'holding', 'hiding');
     E.dot.classList.remove('aim'); E.prompt.classList.remove('nudge');
     E.load.classList.remove('on'); root.classList.remove('loading');
   },
