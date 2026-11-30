@@ -31,6 +31,7 @@ const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 //   splitX, splitZ: [..]               축 정렬 면을 이 좌표에서 잘라 나눔(구역·반쪽 경계에서 채움이 갈리게)
 //   em: { fill, k }                     비상등 모드: 붉은 채움 배율, 라이트 배율
 //   background, fog: [색, 밀도], ambient: [색, 세기]   (기본 = 1장 역)
+//   chunk(x, y, z) → 문자열   (선택) 정적 면 버킷을 자리로도 나눔(긴 터널이 화면 밖에서 잘리게 — hunt)
 // }
 export function createKit(scene, o = {}) {
   const ZONES = o.zones || [];
@@ -152,6 +153,7 @@ export function createKit(scene, o = {}) {
   // ───────── 면 모으기 ─────────
   const occluders = [], colliders = [], interactables = new Map(), dynamicCols = [];
   let target = new Map(), forceZone = null;
+  const mainTarget = target;
   function bucket(key, makeMat, occl) {
     const k = key + (occl ? '|o' : '');
     let b = target.get(k);
@@ -169,11 +171,15 @@ export function createKit(scene, o = {}) {
     for (let i = 0; i < 4; i++) { b.pos.push(P[i][0], P[i][1], P[i][2]); b.nor.push(N[0], N[1], N[2]); b.uv.push(UV[i][0], UV[i][1]); }
     b.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
   }
+  // o.chunk(x, y, z) → 문자열(선택, hunt): 정적 면 버킷을 자리로도 나눔(같은 재질). 긴 터널이 한 메시면 경계 구가 커서 화면 밖이어도 늘 그려지므로.
+  // 따로 움직이는 물건(solo) 안에서는 나누지 않음
+  const chunkOf = (cx, cy, cz) => (o.chunk && target === mainTarget) ? (o.chunk(cx, cy, cz) || '') : '';
   function bucketFor(s, cx, cy, cz, occl) {
-    if (s.basic) return bucket('basic|' + s.t, () => bmat(s.t, s.basicK || 1), occl);
-    if (s.glow) return bucket('glow|' + s.t + '|' + s.glow, () => gmat(s.t, s.glow), occl);
+    const ck = chunkOf(cx, cy, cz), cs = ck ? '|@' + ck : '';
+    if (s.basic) return bucket('basic|' + s.t + cs, () => bmat(s.t, s.basicK || 1), occl);
+    if (s.glow) return bucket('glow|' + s.t + '|' + s.glow + cs, () => gmat(s.t, s.glow), occl);
     const [zn, part] = s.zone ? [s.zone, s.part || 0] : forceZone || zoneOf(cx, cy, cz);
-    return bucket(zn + '|' + part + '|' + s.t, () => zmat(zn, part, s.t), occl);
+    return bucket(zn + '|' + part + '|' + s.t + cs, () => zmat(zn, part, s.t), occl);
   }
   // 축 정렬 면: kind(px..ny), 상자 범위 lo/hi, 이 면을 spec으로
   function face(kind, lo, hi, s, o = {}) {
@@ -245,7 +251,7 @@ export function createKit(scene, o = {}) {
   }
   function buildBuckets(map, parent, o = {}) {
     const g = o.group || parent;
-    for (const b of map.values()) {
+    for (const [key, b] of map) {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
       geo.setAttribute('normal', new THREE.Float32BufferAttribute(b.nor, 3));
@@ -253,7 +259,7 @@ export function createKit(scene, o = {}) {
       geo.setIndex(b.idx);
       geo.computeBoundingSphere(); geo.computeBoundingBox();
       const m = new THREE.Mesh(geo, b.mat);
-      m.name = b.mat.name;
+      m.name = b.mat.name; m.userData.bucket = key;   // 버킷 키(구역|반쪽|텍스처[|@자리][|o]) — 장이 자리별로 숨길 때(hunt)
       m.castShadow = !b.mat.isMeshBasicMaterial && !(o.noShadow);
       m.receiveShadow = !b.mat.isMeshBasicMaterial;
       if (b.mat.alphaTest > 0) m.castShadow = false;
@@ -352,8 +358,11 @@ export function createKit(scene, o = {}) {
 
   // ───────── 구역 라이트 ─────────
   // L = { 구역: [위치, 세기, 거리, 감쇠, 채움] }. 비상등·절반 소등 때 옮길 자리는 kit.Z[구역].emPos·emDist·halfPos로
+  // 항목이 없거나 null인 구역은 라이트 없이(형광등 관 + 채움만) — 실시간 라이트 8개 한도를 넘기지 않으려고(hunt). 채움은 [null, 0,0,0, 채움]처럼 줄 수 있음
   function zoneLights(LIGHTS) {
     for (const zn of ZONES) {
+      if (!LIGHTS[zn]) continue;
+      if (!LIGHTS[zn][0]) { Z[zn].fill = LIGHTS[zn][4] ?? Z[zn].fill; continue; }
       const [p, I, dist, decay, fill] = LIGHTS[zn];
       const l = new THREE.PointLight(PALETTE.fluoro, I, dist, decay);
       l.position.set(...p); l.name = 'light:' + zn; l.castShadow = false;
@@ -484,7 +493,7 @@ export function createKit(scene, o = {}) {
       // 깜빡임 줄이기: 형광등 깜빡임 간격 0.18초 이상, 꺼지지 않고 얕게만 흔들림
       get reduceFlicker() { return opt.reduceFlicker; },
       set reduceFlicker(v) { opt.reduceFlicker = !!v; for (const n of ZONES) Z[n].apply(); },
-      lights: ZONES.map(n => Z[n].light),
+      lights: ZONES.map(n => Z[n].light).filter(Boolean),
     };
     if (mot) Object.assign(w, { floorAt: mot.floorAt, moveCircle: mot.moveCircle, isFree: (x, z, r = 0.28) => mot.free(x, z, r) });
     return Object.assign(w, extra);

@@ -12,7 +12,7 @@ from playwright.async_api import async_playwright
 import os
 CHROME = {'executable_path': '/usr/bin/google-chrome'} if os.path.exists('/usr/bin/google-chrome') else {}
 
-URL = next((a for a in sys.argv[1:] if a.startswith('http')), 'http://localhost:8100/')
+URL = next((a for a in sys.argv[1:] if a.startswith('http')), 'http://localhost:8100/?ch=1')   # 기본 게임이 hunt로 바뀜 → 1장 플레이스루는 ?ch=1
 WALK_TS = 2 if '--fast' in sys.argv else 1
 results, beat_times, fps_log = [], [], []
 

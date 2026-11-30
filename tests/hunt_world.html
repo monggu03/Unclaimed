@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><link rel="icon" href="data:,"><title>hunt world test — 막차 이후</title>
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.js" } }</script>
+<style>
+  body { margin: 0; background: #0b0a0d; color: #9a9; font: 12px monospace; }
+  #c { width: 1280px; height: 720px; image-rendering: pixelated; display: block; }
+  #map { position: absolute; left: 0; top: 0; display: none; image-rendering: pixelated; background: #111; }
+  #info { padding: 4px 8px; white-space: pre; }
+</style></head>
+<body>
+<canvas id="c" width="480" height="270"></canvas>
+<canvas id="map"></canvas>
+<div id="info"></div>
+<script type="module">
+// 「막차 이후」 지도(js/hunt/world.js) 검사 페이지 (World 담당)
+//   window.T.checks() → { ok, fails, … }  (a) 0.5m 격자 navFree(x,z,0.3) + 바닥 높이 이음(|Δy|<0.45)으로 playerStart에서 모든 구역·숨는 곳·물건·던질 것·메모·조각·제어반에 닿나
+//                                         (b) 걸을 수 있는 바닥 조각끼리 안 겹침  (c) 실시간 라이트 ≤ 8(손전등 포함)  (d) API 모양
+//   window.T.view(name) → 스크린샷 구도(VIEWS)  ·  window.T.map(scale) → 격자 지도 그림
+//   ?render → Render 담당 Renderer(160×90/480×270 합성)로 봄. 기본은 WebGLRenderer + 손전등 SpotLight
+import * as THREE from 'three';
+import { buildWorld } from '../js/hunt/world.js';
+import * as L from '../js/hunt/layout.js';
+import { fontsReady } from '../js/textures.js';
+
+const params = new URLSearchParams(location.search);
+const USE_R = params.has('render');
+const canvas = document.getElementById('c');
+const scene = new THREE.Scene();
+let R = null, renderer, cam, spot;
+if (USE_R) {
+  const { Renderer } = await import('../js/render.js');
+  R = new Renderer(canvas); renderer = R.renderer; cam = R.camera;
+  R.setScene(scene);
+} else {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+  renderer.setPixelRatio(1); renderer.setSize(480, 270, false);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.BasicShadowMap;
+  cam = new THREE.PerspectiveCamera(70, 16 / 9, 0.05, 80); cam.rotation.order = 'YXZ';
+  scene.add(cam);
+  spot = new THREE.SpotLight(0xffecd2, 33, 16, 0.494, 0.7, 2);
+  spot.castShadow = true; spot.shadow.mapSize.set(512, 512); spot.shadow.camera.near = 0.1; spot.shadow.camera.far = 16; spot.shadow.bias = -0.0008; spot.shadow.normalBias = 0.02;
+  spot.position.set(0.09, -0.11, 0); spot.target.position.set(0, 0, -6);
+  cam.add(spot, spot.target);
+}
+const t0 = performance.now();
+const world = buildWorld(scene);
+const tBuild = performance.now() - t0;
+if (R) { R.setOccluders(world.occluders); if (world.monitorMesh) R.setupCCTV(L.CCTV, world.monitorMesh); R.flashlight.on = true; }
+
+const D = Math.PI / 180;
+let flashOn = true, last = performance.now(), frames = 0, fpsT = last, fps = 0, cctvCam = null, frozen = false;
+const info = document.getElementById('info');
+function loop(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (!frozen) world.update(dt, now / 1000);
+  if (R) R.render(dt, now / 1000);
+  else { spot.intensity = flashOn ? 33 : 0; renderer.render(scene, cctvCam || cam); }
+  frames++; if (now - fpsT > 1000) { fps = frames * 1000 / (now - fpsT); frames = 0; fpsT = now; info.textContent = T.text(); }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// 게임 같은 밤 조명: 역무실만 켜짐, 나머지는 비상등이거나 낮게(rig가 실제로 정함 — 여기선 보기용)
+function nightLights(o = {}) {
+  const Zs = world.zones;
+  const lv = { office: 1, concourse: 0.45, gates: 0.4, paid: 0.35, stairs: 0.3, platform: 0.35, dorm: 0.5, restroom: 0.6, machine: 0.5, lounge: 0.6, storage: 0.45, tunnel: 1, binteo: 0.6 };
+  const em = new Set(o.em || ['tunnel']);
+  for (const k in Zs) { Zs[k].setOn(o.off && o.off.includes(k) ? false : true); Zs[k].setLevel(o.full ? 1 : (lv[k] ?? 0.5)); Zs[k].setEmergency(em.has(k)); }
+}
+function settle(n = 40) { for (let i = 0; i < n; i++) world.update(1 / 60, i / 60); }
+
+// 스크린샷 구도: [x, 눈 y, z, yaw°, pitch°] + 준비
+const VIEWS = {
+  office:      { cam: [1.2, 1.6, 0.9, -128, -8], prep() { world.hideSpots.find(h => h.id === 'officeLockerA').setOpen(1); } },
+  officeLocker:{ cam: [2.425, 1.55, 5.8, 0, -4], prep() { world.hideSpots.find(h => h.id === 'officeLockerA').setOpen(0); }, flash: false },
+  dorm:        { cam: [5.6, 1.6, 7.0, 150, -12], prep() { world.doors.dormDoor.open(); } },
+  concourse:   { cam: [21.5, 1.6, 4.4, -82, -2], prep() {} },
+  shutter:     { cam: [26.6, 1.55, 6.2, -118, 2], prep() { world.exitPanel.setSlot('fuse', true); world.exitPanel.setSlot('key', true); world.exitPanel.setLamp(true); world.shutter.beacon(true); world.shutter.set(0.35); } },
+  outside:     { cam: [28.2, 1.2, 4.0, -90, 8], prep() { world.shutter.set(1); } },
+  restroom:    { cam: [25.0, 1.6, 12.7, -128, -10], prep() { world.doors.stallA.open(); } },
+  stall:       { cam: [27.97, 1.2, 15.55, 0, -6], prep() { world.doors.stallA.close(); } },
+  stairs:      { cam: [16.0, -4.4, 29.0, 0, 18], prep() {} },
+  machine:     { cam: [11.6, -4.4, 25.0, 42, -14], prep() { world.doors.machineDoor.open(); } },
+  lounge:      { cam: [20.4, -4.4, 25.0, -40, -14], prep() { world.doors.loungeDoor.open(); } },
+  loungeUnder: { cam: [25.6, -5.83, 18.5, 180, 6], prep() {}, flash: true },
+  storage:     { cam: [36.2, -4.4, 25.0, 25, -12], prep() { world.doors.storageDoor.open(); } },
+  platform:    { cam: [38.5, -4.4, 28.0, 82, -4], prep() {} },
+  westway:     { cam: [4.0, -4.4, 31.0, 90, -4], prep() {} },
+  lair:        { cam: [-6.5, -4.4, 31.1, 90, -6], prep() { world.lair.open(); } },
+  stepsE:      { cam: [37.6, -4.4, 31.2, -90, -14], prep() {} },
+  tunnel:      { cam: [43.0, -5.6, 34.4, -88, -2], prep() {} },
+  niche:       { cam: [80.6, -5.6, 34.0, -128, -4], prep() {} },
+  nicheIn:     { cam: [84, -5.7, 37.3, 0, -4], prep() {}, flash: true },
+  cart:        { cam: [104.5, -5.6, 35.4, -105, -10], prep() {} },
+  binteo:      { cam: [186.8, -4.4, 31.3, -72, -4], prep() {} },
+  binteo2:     { cam: [214.0, -4.4, 30.6, 120, -6], prep() { world.doors.binteoDoor.open(); } },
+  binteoOffice:{ cam: [206.0, -4.4, 25.0, 25, -16], prep() { world.doors.binteoDoor.open(); } },
+  binteoStairs:{ cam: [218.0, -4.4, 29.5, 0, 16], prep() {} },
+};
+function look(x, y, z, yaw = 0, pitch = 0) { cctvCam = null; cam.position.set(x, y, z); cam.rotation.set(pitch * D, yaw * D, 0, 'YXZ'); cam.fov = 70; cam.updateProjectionMatrix(); cam.updateMatrixWorld(); if (R) R.snap && R.snap(); }
+
+window.T = {
+  world, scene, cam, R, THREE, L,
+  look, nightLights, settle,
+  light(on) { flashOn = !!on; if (R) R.flashlight.on = !!on; return flashOn; },
+  freeze(b) { frozen = !!b; return frozen; },
+  view(name, o = {}) {
+    const v = VIEWS[name]; if (!v) return 'unknown ' + name;
+    frozen = false;
+    // 상태 되돌리기
+    for (const k in world.doors) world.doors[k].close();
+    for (const h of world.hideSpots) if (h.setOpen && !h.door) h.setOpen(0);
+    world.shutter.set(0); world.shutter.beacon(false); world.lair.close();
+    for (const k of ['fuse', 'key', 'card']) world.exitPanel.setSlot(k, false); world.exitPanel.setLamp(false);
+    nightLights(o);
+    v.prep(); settle(60);
+    T.light(o.flash ?? v.flash ?? true);
+    look(...v.cam);
+    return name;
+  },
+  views: () => Object.keys(VIEWS),
+  cctv(ch) {
+    if (R) { R.cctvMode(ch); return 'R.cctv ' + ch; }
+    const c = L.CCTV.find(c => c.ch === ch); if (!c) { cctvCam = null; return 'none'; }
+    cctvCam = new THREE.PerspectiveCamera(c.fov, 16 / 9, 0.05, 70); cctvCam.position.set(...c.pos); cctvCam.lookAt(...c.target); return 'cctv ' + ch;
+  },
+  // 그리기 측정(지금 구도)
+  measure() {
+    const auto = renderer.info.autoReset; renderer.info.autoReset = false; renderer.info.reset(); renderer.setRenderTarget(null); renderer.render(scene, cam);
+    const calls = renderer.info.render.calls, tris = renderer.info.render.triangles; renderer.info.autoReset = auto;
+    return { calls, tris };
+  },
+  // ── 검사 ──
+  checks() {
+    const fails = [], rep = { build: Math.round(tBuild) };
+    const fail = m => fails.push(m);
+    // (d) API 모양
+    for (const k of ['floorAt', 'moveCircle', 'isFree', 'navFree', 'regionOf', 'update', 'zoneOf', 'zoneAt']) if (typeof world[k] !== 'function') fail('fn ' + k);
+    for (const k of ['occluders', 'zones', 'anchors', 'interactables', 'monitorMesh', 'doors', 'hideSpots', 'itemSpots', 'throwSpots', 'noteSpots', 'scrapSpots', 'exitPanel', 'shutter', 'paPanel', 'speakers', 'lair', 'exitZone']) if (world[k] == null) fail('missing ' + k);
+    const ZN = ['office', 'concourse', 'gates', 'paid', 'stairs', 'platform', 'machine', 'lounge', 'storage', 'restroom', 'dorm', 'tunnel', 'binteo'];
+    for (const z of ZN) for (const f of ['setOn', 'isOn', 'flicker', 'setEmergency', 'setLevel', 'bright']) if (!world.zones[z] || typeof world.zones[z][f] !== 'function') fail('zone ' + z + '.' + f);
+    for (const id of ['officeDoor', 'dormDoor', 'machineDoor', 'loungeDoor', 'storageDoor', 'binteoDoor', 'stallA', 'stallB']) {
+      const d = world.doors[id]; if (!d) { fail('door ' + id); continue; }
+      for (const f of ['open', 'close', 'isOpen', 'toggle']) if (typeof d[f] !== 'function') fail('door ' + id + '.' + f);
+      if (!d.pos || typeof d.pos.x !== 'number' || !(d.w > 0) || !d.mesh) fail('door ' + id + ' pos/w/mesh');
+      const iid = d.mesh.userData.interact && d.mesh.userData.interact.id;
+      if (iid !== (id === 'officeDoor' ? 'officeDoor' : 'door:' + id)) fail('door ' + id + ' interact ' + iid);
+      if (!world.interactables.get(iid)) fail('interactables ' + iid);
+    }
+    for (const h of world.hideSpots) {
+      if (!['locker', 'stall', 'under', 'niche', 'behind'].includes(h.kind)) fail('hide kind ' + h.id);
+      if (!h.at || !h.eye || typeof h.yaw !== 'number' || !h.out || !h.region) fail('hide shape ' + h.id);
+      if (!world.interactables.get('hide:' + h.id)) fail('hide interact ' + h.id);
+      if ((h.kind === 'locker' || h.kind === 'stall') && typeof h.setOpen !== 'function') fail('hide setOpen ' + h.id);
+      if (world.regionOf(h.at.x, h.at.z) !== h.region) fail(`hide region ${h.id} ${world.regionOf(h.at.x, h.at.z)} != ${h.region}`);
+    }
+    for (const id of ['exitPanel', 'paPanel', 'chair', 'monitor', 'lightSwitch']) if (!world.interactables.get(id)) fail('interact ' + id);
+    for (const id of ['clipboard', 'journal', 'radio', 'gateButton', 'emergencyGate']) if (world.interactables.get(id)) fail('남은 1장 E 대상 ' + id);
+    for (const [id, o] of world.interactables) if (!o.userData.interact || o.userData.interact.id !== id) fail('interact id ' + id);
+    if (world.itemSpots.length < 16) fail('itemSpots ' + world.itemSpots.length);
+    if (world.throwSpots.length < 10) fail('throwSpots ' + world.throwSpots.length);
+    if (world.noteSpots.length !== 6) fail('noteSpots ' + world.noteSpots.length);
+    if (world.scrapSpots.length < 10 || world.scrapSpots[0].id !== 'desk') fail('scrapSpots');
+    if (!world.itemSpots.some(s => s.far) || !world.itemSpots.some(s => s.b2)) fail('item far/b2');
+    for (const k of ['concourse', 'platform', 'tunnel', 'binteo']) if (!world.speakers[k]) fail('speaker ' + k);
+    for (const k of ['playerStart', 'itStart', 'deskNote', 'exitPanel', 'shutterIn', 'outsideStairs']) if (!world.anchors[k]) fail('anchor ' + k);
+    for (const f of ['setSlot', 'setLamp']) if (typeof world.exitPanel[f] !== 'function') fail('exitPanel.' + f);
+    for (const f of ['set', 'get', 'passable', 'beacon']) if (typeof world.shutter[f] !== 'function') fail('shutter.' + f);
+    if (typeof world.lair.open !== 'function' || !world.lair.pos) fail('lair');
+    // 셔터: 닫혀 있으면 바깥 바닥 없음, 0.6 넘으면 생김 / 문: 닫힌 문은 막고 열린 문은 지나감
+    world.shutter.set(0); if (world.floorAt(33, 4) != null || world.shutter.passable()) fail('셔터 닫힘인데 바깥 바닥');
+    world.shutter.set(0.59); if (world.floorAt(33, 4) != null) fail('셔터 0.59 바깥');
+    world.shutter.set(0.6); if (world.floorAt(33, 4) == null || !world.shutter.passable()) fail('셔터 0.6 바깥 없음');
+    { const p = { x: 29.3, y: 0, z: 4 }; for (let i = 0; i < 80; i++) world.moveCircle(p, 0.05, 0, 0.28); if (p.x < 32) fail('열린 셔터 못 지나감 ' + p.x.toFixed(2)); }
+    world.shutter.set(0);
+    { const p = { x: 29.3, y: 0, z: 4 }; for (let i = 0; i < 80; i++) world.moveCircle(p, 0.05, 0, 0.28); if (p.x > 29.9) fail('닫힌 셔터 통과 ' + p.x.toFixed(2)); }
+    const walk = (x, z, dx, dz, n = 120) => { const p = { x, y: world.floorAt(x, z) ?? 0, z }; for (let i = 0; i < n; i++) world.moveCircle(p, dx, dz, 0.28); return p; };
+    for (const [id, a, b] of [['machineDoor', [11.4, 27.0], [11.4, 24.0]], ['loungeDoor', [20.6, 27.0], [20.6, 24.0]], ['storageDoor', [36.0, 27.0], [36.0, 24.0]], ['binteoDoor', [206.0, 27.0], [206.0, 24.0]], ['dormDoor', [0.8, 5.35], [0.8, 8.0]]]) {
+      const d = world.doors[id]; d.close(); settle(30);
+      const dz = Math.sign(b[1] - a[1]) * 0.04;
+      let p = walk(a[0], a[1], 0, dz); if ((p.z - (a[1] + b[1]) / 2) * Math.sign(dz) > 0) fail(`닫힌 ${id} 통과 ${p.z.toFixed(2)}`);
+      d.open(); settle(60);
+      p = walk(a[0], a[1], 0, dz, 140); if ((p.z - b[1]) * Math.sign(dz) < -0.2) fail(`열린 ${id} 못 지나감 ${p.z.toFixed(2)}`);
+      d.close(); settle(30);
+    }
+    // 계단: 대합실 → 유료 구역(비상게이트·뜯은 개찰구) → 계단 → 승강장
+    { let p = walk(16.6, 6.5, 0, 0.04, 80); if (p.z < 9) fail('뜯은 개찰구 못 지나감 ' + p.z.toFixed(2)); p = walk(8.5, 6.5, 0, 0.04, 80); if (p.z < 9) fail('비상게이트 못 지나감 ' + p.z.toFixed(2)); p = walk(12.4, 6.5, 0, 0.04, 80); if (p.z > 7.9) fail('개찰구 날개 통과 ' + p.z.toFixed(2)); }
+    { const p = walk(16, 15, 0, 0.05, 400); if (p.z < 28 || Math.abs(p.y + 6) > 0.05) fail('계단 끝까지 ' + p.z.toFixed(2) + ',' + p.y.toFixed(2)); }
+    { const p = walk(16, 29, 0, -0.05, 400); if (p.z > 15.5 || Math.abs(p.y) > 0.05) fail('계단 올라가기 ' + p.z.toFixed(2) + ',' + p.y.toFixed(2)); }
+    { const p = walk(20, 30, 0, 0.05, 80); if (p.z > 31.75) fail('승강장 끝에서 떨어짐 ' + p.z.toFixed(3)); }
+    { const p = walk(38, 31.1, 0.04, 0, 200); if (p.x < 42 || Math.abs(p.y - L.TRACK_Y) > 0.05) fail('동쪽 작은 계단 ' + p.x.toFixed(2) + ',' + p.y.toFixed(2)); }
+    // (b) 바닥 조각 안 겹침
+    const F = world.floors;
+    for (let i = 0; i < F.length; i++) for (let j = i + 1; j < F.length; j++) {
+      const a = F[i], b = F[j], ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), oz = Math.min(a.z1, b.z1) - Math.max(a.z0, b.z0);
+      if (ox > 1e-6 && oz > 1e-6) fail(`바닥 겹침 ${a.id} × ${b.id}`);
+    }
+    // (c) 라이트
+    { let n = 0, pts = 0; scene.traverse(o => { if (o.isLight && !o.isAmbientLight) { n++; if (o.isPointLight) pts++; } }); const total = n + (R ? 0 : 0); rep.lights = { total, point: pts, withFlash: R ? total : total };
+      if (total > 8) fail('라이트 ' + total); }
+    // (a) 격자: world.navBounds 칸 정렬(가운데 .25/.75 — rig·nav.js가 쓰는 것)은 실패, 다른 정렬(.0/.5)은 경고만
+    rep.nav = {}; rep.warn = [];
+    const navOff = (((world.navBounds.x0 % 0.5) + 0.5) % 0.5) + 0.25;   // x0가 0.5의 배수면 가운데 .25/.75
+    for (const off of [navOff % 0.5, (navOff + 0.25) % 0.5]) {
+      const hard = off === navOff % 0.5;
+      const G = grid(off), r = reach(G, hard ? world.anchors.playerStart : world.anchors.shutterIn);   // 다른 정렬은 대합실에서(1장 역무실 문 1.0m가 r .3 경계에 딱 걸림)
+      const key = 'off' + off; rep.nav[key] = { free: G.freeN, reached: r.n, ms: G.ms };
+      const fail = hard ? (m => fails.push(m)) : (m => rep.warn.push(m));
+      const near = (x, z, maxR, y) => { let best = -1, bd = 1e9; const ci = Math.floor((x - G.x0) / 0.5), cj = Math.floor((z - G.z0) / 0.5), R2 = Math.ceil(maxR / 0.5) + 1;
+        for (let dj = -R2; dj <= R2; dj++) for (let di = -R2; di <= R2; di++) { const i = ci + di, j = cj + dj; if (i < 0 || j < 0 || i >= G.nx || j >= G.nz) continue; const k = j * G.nx + i; if (!G.free[k]) continue; const cx = G.x0 + (i + 0.5) * 0.5, cz = G.z0 + (j + 0.5) * 0.5; let d = Math.hypot(cx - x, cz - z); if (d > maxR) continue; if (y != null) d += Math.abs(G.Y[k] - y) * 2; if (d < bd) { bd = d; best = k; } }
+        return best; };
+      const ok = (what, x, z, maxR, y) => { const k = near(x, z, maxR, y); if (k < 0) { fail(`[${key}] ${what}: ${maxR}m 안에 빈 칸 없음 (${x.toFixed(1)},${z.toFixed(1)})`); return; } if (!r.seen[k]) fail(`[${key}] ${what}: 못 감 (${x.toFixed(1)},${z.toFixed(1)})`); };
+      // 구역
+      const regSeen = new Set(); for (let k = 0; k < G.free.length; k++) if (r.seen[k]) { const i = k % G.nx, j = (k - i) / G.nx; regSeen.add(world.regionOf(G.x0 + (i + 0.5) * 0.5, G.z0 + (j + 0.5) * 0.5)); }
+      rep.nav[key].regions = [...regSeen].sort();
+      for (const id of L.REGION_IDS) if (id !== 'outside' && !regSeen.has(id)) fail(`[${key}] 구역 못 감 ${id}`);
+      for (const h of world.hideSpots) ok('숨는 곳 ' + h.id, h.at.x, h.at.z, 0.6, h.y);
+      for (const s of world.itemSpots) ok('물건 ' + s.id, s.pos.x, s.pos.z, 1.2, null);
+      for (const s of world.throwSpots) ok('던질 것 ' + s.id, s.pos.x, s.pos.z, 1.2, s.pos.y);
+      for (const s of world.noteSpots) ok('메모 ' + s.id, s.pos.x, s.pos.z, 1.2, null);
+      for (const s of world.scrapSpots) ok('조각 ' + s.id, s.pos.x, s.pos.z, 1.2, null);
+      ok('제어반', world.exitPanel.pos.x, world.exitPanel.pos.z, 1.2, 0);
+      ok('방송 패널', 5.85, 5.94, 1.2, 0);
+      ok('그것 시작', world.anchors.itStart.x, world.anchors.itStart.z, 0.6, -6);
+      for (const id in world.doors) { const d = world.doors[id]; ok('문 ' + id, d.pos.x, d.pos.z, 0.8, null); }
+      // 셔터가 열리면 바깥(이기는 곳)까지
+      world.shutter.set(1); { const G2 = grid(off, true), r2 = reach(G2, hard ? world.anchors.playerStart : world.anchors.shutterIn); const ez = world.exitZone; let got = false; for (let k = 0; k < G2.free.length && !got; k++) if (r2.seen[k]) { const i = k % G2.nx, j = (k - i) / G2.nx, x = G2.x0 + (i + 0.5) * 0.5, z = G2.z0 + (j + 0.5) * 0.5; if (x >= ez.x0 && x <= ez.x1 && z >= ez.z0 && z <= ez.z1) got = true; } if (!got) fail(`[${key}] 셔터 열어도 바깥(exitZone) 못 감`); }
+      world.shutter.set(0);
+      T['_grid' + off] = { G, r };
+    }
+    rep.counts = { hide: world.hideSpots.length, item: world.itemSpots.length, throw: world.throwSpots.length, note: world.noteSpots.length, scrap: world.scrapSpots.length, doors: Object.keys(world.doors).length, colliders: world.colliders.length, occluders: world.occluders.length, interact: world.interactables.size };
+    rep.perRegion = {};
+    for (const [k, list] of [['hide', world.hideSpots.map(h => h.region)], ['item', world.itemSpots.map(s => s.region)], ['throw', world.throwSpots.map(s => s.region)], ['note', world.noteSpots.map(s => s.region)], ['scrap', world.scrapSpots.map(s => s.region)]]) for (const r of list) { rep.perRegion[r] = rep.perRegion[r] || {}; rep.perRegion[r][k] = (rep.perRegion[r][k] || 0) + 1; }
+    { let meshes = 0, tris = 0; scene.traverse(c => { if (c.isMesh) { meshes++; const g = c.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3 * (c.isInstancedMesh ? c.count : 1); } }); rep.meshes = meshes; rep.tris = Math.round(tris); }
+    rep.ok = !fails.length; rep.fails = fails;
+    return rep;
+  },
+  // 격자 지도 그림(구역 색 + 닿은 칸 + 숨는 곳·물건)
+  map(scale = 4, off = 0.25) {
+    const g = T['_grid' + off] || (() => { const G = grid(off); return { G, r: reach(G) }; })(), { G, r } = g;
+    const c = document.getElementById('map'); c.width = G.nx * scale / 2; c.height = G.nz * scale / 2;
+    const x = c.getContext('2d'); x.fillStyle = '#111'; x.fillRect(0, 0, c.width, c.height);
+    const col = { office: '#8a6', dorm: '#a86', concourse: '#68a', paid: '#58c', restroom: '#a6a', stairs: '#aa6', machine: '#a66', lounge: '#6aa', storage: '#a96', platform: '#69c', westway: '#c55', tunnel: '#777', binteo: '#b97', binteoOffice: '#c96', outside: '#6c6' };
+    for (let k = 0; k < G.free.length; k++) { if (!G.free[k]) continue; const i = k % G.nx, j = (k - i) / G.nx; const rg = world.regionOf(G.x0 + (i + 0.5) * 0.5, G.z0 + (j + 0.5) * 0.5); x.fillStyle = r.seen[k] ? (col[rg] || '#ccc') : '#f00'; x.fillRect(i * scale / 2, j * scale / 2, scale / 2, scale / 2); }
+    const dot = (px, pz, c2) => { x.fillStyle = c2; x.fillRect((px - G.x0) * scale - 2, (pz - G.z0) * scale - 2, 4, 4); };
+    for (const h of world.hideSpots) dot(h.at.x, h.at.z, '#fff');
+    for (const s of world.itemSpots) dot(s.pos.x, s.pos.z, '#ff0');
+    c.style.display = 'block'; c.style.width = c.width * 1 + 'px';
+    return [c.width, c.height];
+  },
+  text() { const p = cam.position; return `fps ${fps.toFixed(1)}  cam ${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)}  calls ${renderer.info.render.calls}  build ${tBuild.toFixed(0)}ms`; },
+};
+// 0.5m 칸 격자(nav.js와 같은 규칙: 칸 가운데에서 navFree(r .3) + floorAt, 이웃 높이 차 < 0.45, 대각선은 두 옆이 다 열릴 때)
+function grid(off = 0.25, withOutside = false) {
+  const t = performance.now(), b = world.bounds, x0 = b.x0 + off - 0.25, z0 = b.z0 + off - 0.25;   // off .25 → 가운데가 .25/.75
+  const nx = Math.ceil((b.x1 - x0) / 0.5), nz = Math.ceil((b.z1 - z0) / 0.5), free = new Uint8Array(nx * nz), Y = new Float32Array(nx * nz);
+  let freeN = 0;
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const x = x0 + (i + 0.5) * 0.5, z = z0 + (j + 0.5) * 0.5, k = j * nx + i;
+    const y = world.floorAt(x, z); if (y == null) continue;
+    let okc = world.navFree(x, z, 0.3);
+    if (!okc && withOutside && x > 29.0) okc = world.isFree(x, z, 0.3);
+    if (!okc) continue;
+    free[k] = 1; Y[k] = y; freeN++;
+  }
+  return { x0, z0, nx, nz, free, Y, freeN, ms: Math.round(performance.now() - t) };
+}
+function reach(G, s = world.anchors.playerStart) {
+  const si = Math.floor((s.x - G.x0) / 0.5), sj = Math.floor((s.z - G.z0) / 0.5);
+  const seen = new Uint8Array(G.free.length), q = [sj * G.nx + si];
+  if (!G.free[q[0]]) return { seen, n: 0 };
+  seen[q[0]] = 1; let n = 1;
+  const link = (a, b) => G.free[b] && Math.abs(G.Y[a] - G.Y[b]) < 0.45;
+  while (q.length) {
+    const k = q.pop(), i = k % G.nx, j = (k - i) / G.nx;
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= G.nx || jj >= G.nz) continue;
+      const b = jj * G.nx + ii; if (seen[b] || !link(k, b)) continue; seen[b] = 1; n++; q.push(b);
+    }
+  }
+  return { seen, n };
+}
+fontsReady.then(() => {});
+T.ready = true;
+T.view('office');
+</script></body></html>

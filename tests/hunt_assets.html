@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><link rel="icon" href="data:,"><title>hunt 인물·물건 테스트 — '그것'·makeItem</title>
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.js" } }</script>
+<style>
+  body { margin: 0; background: #0b0a0d; color: #9a9; font: 12px monospace; }
+  #c { width: 960px; height: 540px; image-rendering: pixelated; display: block; }
+  #info { padding: 4px 8px; white-space: pre; }
+</style></head>
+<body>
+<canvas id="c" width="480" height="270"></canvas>
+<div id="info"></div>
+<script type="module">
+// 「막차 이후」 props 테스트: makeFigure('it')(모델 + 절차적 대체)의 자세·걸음·달리기·귀 기울임, makeItem 7종.
+//   기본 = 맨 WebGLRenderer 960×540(모양 확인), ?render = 게임의 Renderer(160×90 / 480×270 합성 + 손전등) — 실제 저해상도 화면.
+//   ?procedural = 모델(figures.glb)을 안 불러옴(대체 모델만).
+// 조작: window.T — view(name, o), checks(), tris(), anim(on). tests/hunt_assets.py가 이걸로 스크린샷을 찍음.
+import * as THREE from 'three';
+import { makeFigure, makeItem, ITEM_KINDS, triCount, loadFigureAssets } from '../js/props.js';
+
+const Q = new URLSearchParams(location.search);
+const USE_R = Q.has('render'), PROC = Q.has('procedural');
+const loaded = PROC ? false : await loadFigureAssets();
+const canvas = document.getElementById('c'), info = document.getElementById('info');
+const scene = new THREE.Scene();
+let R = null, renderer, cam, spot;
+if (USE_R) {
+  const { Renderer } = await import('../js/render.js');
+  R = new Renderer(canvas); renderer = R.renderer; cam = R.camera; R.setScene(scene); R.flashlight.on = true;
+} else {
+  canvas.width = 960; canvas.height = 540;
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+  renderer.setPixelRatio(1); renderer.setSize(960, 540, false); renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.BasicShadowMap;
+  cam = new THREE.PerspectiveCamera(70, 16 / 9, 0.05, 80); cam.rotation.order = 'YXZ'; scene.add(cam);
+  spot = new THREE.SpotLight(0xffecd2, 33, 16, 0.494, 0.7, 2); spot.name = 'flashlight';   // render.js FLASH 값과 같게
+  spot.castShadow = true; spot.shadow.mapSize.set(512, 512); spot.shadow.bias = -0.0008; spot.shadow.normalBias = 0.02;
+  spot.position.set(0.09, -0.11, 0); spot.target.position.set(0, 0, -6); cam.add(spot, spot.target);
+}
+const D = Math.PI / 180;
+
+// ── 방: 타일 바닥·벽(밝은 회색 → 검은 '그것'이 구멍처럼 보이는지), 천장 ──
+function tileTex() {
+  const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d');
+  x.fillStyle = '#9b9d97'; x.fillRect(0, 0, 32, 32); x.fillStyle = '#7d7f7a'; for (let i = 0; i < 32; i += 8) { x.fillRect(i, 0, 1, 32); x.fillRect(0, i, 32, 1); }
+  const t = new THREE.CanvasTexture(c); t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
+}
+const tile = tileTex();
+const mat = (rep, col = 0xffffff) => { const t = tile.clone(); t.needsUpdate = true; t.repeat.set(...rep); return new THREE.MeshPhongMaterial({ map: t, color: col, shininess: 0, specular: 0 }); };
+const room = new THREE.Group(); scene.add(room);
+{
+  // 폭 10m, 앞뒤 z +4 ~ −12 (뒷벽은 '그것'을 세우는 자리 −1.5에서 −4, 먼 거리 확인 땐 −12)
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(10, 16).rotateX(-Math.PI / 2).translate(0, 0, -4), mat([20, 32], 0x8d8a84)); floor.receiveShadow = true;
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(10, 3.2).translate(0, 1.6, 0), mat([20, 6])); back.receiveShadow = true; back.name = 'back';
+  const left = new THREE.Mesh(new THREE.PlaneGeometry(16, 3.2).rotateY(Math.PI / 2).translate(-5, 1.6, -4), mat([32, 6])); left.receiveShadow = true;
+  const right = new THREE.Mesh(new THREE.PlaneGeometry(16, 3.2).rotateY(-Math.PI / 2).translate(5, 1.6, -4), mat([32, 6])); right.receiveShadow = true;
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(10, 16).rotateX(Math.PI / 2).translate(0, 3.2, -4), new THREE.MeshPhongMaterial({ color: 0x3b3a38, shininess: 0 }));
+  room.add(floor, back, left, right, ceil);
+}
+const amb = new THREE.AmbientLight(0xffffff, 0); scene.add(amb);
+const fill = new THREE.PointLight(0xdfe8ff, 0, 12, 2); fill.position.set(0, 3.0, 1.5); scene.add(fill);   // 형광등 하나 대신
+
+const figs = [];
+function backAt(z) { scene.getObjectByName('back').position.z = z; }
+function clear() { for (const o of figs) { scene.remove(o); o.userData.dispose && o.userData.dispose(); } figs.length = 0; }
+function put(o, x, z, yawDeg = 180, y = 0) { o.position.set(x, y, z); o.rotation.y = yawDeg * D; scene.add(o); figs.push(o); return o; }
+function look(x, y, z, yaw = 0, pitch = 0) { cam.position.set(x, y, z); cam.rotation.set(pitch * D, yaw * D, 0, 'YXZ'); cam.updateMatrixWorld(); if (R) R.snap(); }
+function lights(mode) {   // bright: 벽이 밝게(실루엣 확인) · dim: 형광등 하나 · dark: 손전등만
+  amb.intensity = mode === 'bright' ? 2.2 : mode === 'dim' ? 0.15 : 0.0;
+  fill.intensity = mode === 'bright' ? 30 : mode === 'dim' ? 6 : 0;
+}
+function flash(on) { if (R) R.flashlight.on = !!on; else spot.intensity = on ? 33 : 0; }
+
+// '그것' 자세들
+const POSE = {
+  stand: f => {},
+  walkL: f => f.userData.setWalk(Math.PI / 2),          // 왼발이 닿는 순간
+  walkMid: f => f.userData.setWalk(0.1),                 // 왼발이 앞으로 나가는 중
+  walkR: f => f.userData.setWalk(Math.PI * 1.5),         // 오른발(끄는 발)이 닿는 순간
+  runL: f => { f.userData.setRun(true, 0); f.userData.setWalk(Math.PI / 2); },
+  runMid: f => { f.userData.setRun(true, 0); f.userData.setWalk(0.2); },
+  runStand: f => f.userData.setRun(true, 0),
+  listen: f => f.userData.setListen(1),
+  listenHalf: f => f.userData.setListen(0.5, -1),
+};
+function it(pose, o = {}) { const f = makeFigure('it', o); (POSE[pose] || POSE.stand)(f); return f; }
+
+let animOn = false, animT = 0, animFig = null;
+const views = {
+  // 모양: 자세 줄(정면) — 손님과 비교
+  lineup(o) {
+    lights(o.light || 'bright'); flash(o.flash ?? false);
+    const list = o.poses || ['stand', 'walkL', 'walkR', 'runL', 'runMid', 'listen'];
+    put(makeFigure('guest'), -3.3, -1.5, 180);
+    list.forEach((p, i) => put(it(p, o), -2.2 + i * 1.05, -1.5, o.yaw ?? 180));
+    look(0, 1.25, 3.6, 0, -4);
+  },
+  side(o) { views.lineup(Object.assign({ yaw: 90 }, o)); },
+  // 얼굴: 1m 앞에서 손전등(눈·입이 안 읽혀야 함)
+  face(o) {
+    lights(o.light || 'dark'); flash(true);
+    const f = put(it(o.pose || 'stand', o), 0, -1.0, o.yaw ?? 180); f.updateMatrixWorld(true); const h = f.userData.headAt();
+    look(h.x * 0.3, h.y + (o.dy ?? 0), h.z + (o.dist ?? 1), 0, o.pitch ?? 0);   // 머리 판정점에서 dist m 앞
+  },
+  // 복도 끝에 선 '그것'(손전등): dist m
+  far(o) {
+    lights(o.light || 'dim'); flash(o.flash ?? true);
+    put(it(o.pose || 'stand', o), o.x ?? 0.2, -(o.dist ?? 4), o.yaw ?? 180);
+    look(0, 1.6, 0, 0, o.pitch ?? -3);
+  },
+  // 물건: 바닥에 한 줄(위에서 비스듬히) / 멀리
+  items(o) {
+    lights(o.light || 'dark'); flash(true);
+    const xs = ITEM_KINDS.map((k, i) => -0.51 + i * 0.17);
+    ITEM_KINDS.forEach((k, i) => put(makeItem(k), xs[i], -0.95, o.yaw ?? 0));
+    if (o.lying) { put(makeItem('can', { lying: true, seed: 1 }), -0.3, -0.62, 20); put(makeItem('bottle', { lying: true }), 0.3, -0.62, -30); }
+    look(0, o.h ?? 0.75, o.camZ ?? 0, 0, o.pitch ?? -38);
+  },
+  itemsFar(o) {
+    lights(o.light || 'dark'); flash(true);
+    ITEM_KINDS.forEach((k, i) => put(makeItem(k), -0.75 + i * 0.25, -(o.dist ?? 2.5), 0));
+    look(0, 1.6, 0, 0, o.pitch ?? -30);
+  },
+};
+window.T = {
+  THREE, scene, cam, R, figs, loaded, ready: true,
+  view(name, o = {}) {
+    clear(); animFig = null; backAt(name === 'far' ? -12 : -4); views[name](o || {});
+    if (o && o.grey) for (const f of figs) f.traverse(c => { if (c.isSkinnedMesh) c.material = new THREE.MeshPhongMaterial({ color: 0x9a9a9a, shininess: 0 }); });   // 모양 확인용 회색
+    if (o && o.sheen) for (const f of figs) if (f.userData.setSheen) f.userData.setSheen(o.sheen);
+    return name + (loaded ? ' (model)' : ' (procedural)');
+  },
+  // 걷기·달리기 애니메이션(스크린샷 연속용): phase를 t초로 진행
+  anim(run = false, speed = 1.1) { clear(); lights('dim'); flash(true); animFig = put(makeFigure('it'), 0, -3, 180); animFig.userData.setRun(run, 0); animOn = { run, speed, ph: 0 }; look(0, 1.6, 0, 0, -4); return 'anim'; },
+  step(sec) { if (!animFig) return; const a = animOn; const st = animFig.userData.stride[a.run ? 'run' : 'walk']; a.ph += a.speed * sec / st * Math.PI * 2; animFig.userData.setWalk(a.ph); return +a.ph.toFixed(3); },
+  tris() { const o = {}; o.guest = Math.round(triCount(makeFigure('guest'))); o.it = Math.round(triCount(makeFigure('it'))); o.itProc = Math.round(triCount(makeFigure('it', { procedural: true }))); for (const k of ITEM_KINDS) o[k] = Math.round(triCount(makeItem(k))); return o; },
+  // 자동 검사: 계약(이름·자세 함수·headY 변화·dispose), 물건(원점이 바닥, 크기, 반짝임), NaN 없음
+  checks() {
+    const out = [], ok = (name, cond, extra) => out.push({ name, ok: !!cond, extra });
+    for (const proc of [false, true]) {
+      const tag = proc ? '대체' : (loaded ? '모델' : '대체(모델 없음)');
+      const f = makeFigure('it', { procedural: proc }), u = f.userData;
+      ok(`${tag}: kind/dispose/setLayer`, u.kind === 'it' && typeof u.dispose === 'function' && typeof u.setLayer === 'function');
+      ok(`${tag}: setWalk/setRun/setListen/headAt`, ['setWalk', 'setRun', 'setListen', 'headAt'].every(k => typeof u[k] === 'function'));
+      ok(`${tag}: hasEyes false`, u.hasEyes === false && !!u.face);
+      const h0 = u.headY; ok(`${tag}: headY 1.6~1.95 (${h0 && h0.toFixed(3)})`, h0 > 1.6 && h0 < 1.95);
+      ok(`${tag}: height 1.85~2.05 (${u.height && u.height.toFixed(3)})`, u.height > 1.85 && u.height < 2.05);
+      u.setRun(true, 0); const hr = u.headY; ok(`${tag}: run lowers head (${hr.toFixed(3)} < ${h0.toFixed(3)})`, hr < h0 - 0.05);
+      ok(`${tag}: run leans forward (headFwd ${u.headFwd.toFixed(3)})`, u.headFwd > 0.15);
+      u.setRun(false, 0); ok(`${tag}: run off returns`, Math.abs(u.headY - h0) < 0.005);
+      u.setListen(1); const side = u.headSide; u.setListen(1, -1); const side2 = u.headSide;
+      ok(`${tag}: listen tilts sideways both ways (${side.toFixed(3)}, ${side2.toFixed(3)})`, side < -0.04 && side2 > 0.04);
+      u.setListen(0); ok(`${tag}: listen 0 returns`, Math.abs(u.headY - h0) < 0.005);
+      // 걷기: 한 주기 동안 발이 바닥 아래로 많이 빠지지 않음, 판정점이 출렁임
+      let minY = Infinity, hs = [];
+      const m = f.getObjectByProperty('isSkinnedMesh', true); scene.add(f); f.updateMatrixWorld(true);
+      for (let i = 0; i < 16; i++) { u.setWalk(i / 16 * Math.PI * 2); hs.push(u.headY); f.updateMatrixWorld(true); const p = m.geometry.attributes.position, v = new THREE.Vector3(); for (let j = 0; j < p.count; j += 3) { m.getVertexPosition(j, v); m.localToWorld(v); minY = Math.min(minY, v.y); } }
+      scene.remove(f);
+      ok(`${tag}: walk feet stay near floor (min y ${minY.toFixed(3)})`, minY > -0.06 && minY < 0.05);
+      ok(`${tag}: walk bobs head`, Math.max(...hs) - Math.min(...hs) > 0.01 && hs.every(isFinite));
+      u.setWalk(null); ok(`${tag}: walk null returns`, Math.abs(u.headY - h0) < 0.005 && u.walking === false);
+      const tri = triCount(f); ok(`${tag}: tris ${Math.round(tri)} (≤ 2600)`, tri > 200 && tri <= 2600);
+      u.dispose(); u.dispose(); ok(`${tag}: dispose twice ok`, true);
+    }
+    // 공용 지오메트리는 dispose로 안 지워짐: 둘째 '그것'도 그대로
+    { const a = makeFigure('it'), b = makeFigure('it'); a.userData.dispose(); const g = b.getObjectByProperty('isSkinnedMesh', true).geometry; ok('shared body geometry survives dispose', g.attributes.position.count > 0 && g.userData.shared === true); }
+    for (const k of ITEM_KINDS) {
+      for (const lying of k === 'can' || k === 'bottle' ? [false, true] : [false]) {
+        const o = makeItem(k, { lying }), b = new THREE.Box3().setFromObject(o), sz = b.getSize(new THREE.Vector3()), tag = k + (lying ? ' lying' : '');
+        let nan = false; o.traverse(c => { if (c.isMesh) { const a = c.geometry.attributes.position.array; for (const v of a) if (!Number.isFinite(v)) nan = true; } });
+        ok(`item ${tag}: origin on surface (min y ${b.min.y.toFixed(4)})`, Math.abs(b.min.y) < 0.002);
+        ok(`item ${tag}: small (${sz.x.toFixed(3)}×${sz.y.toFixed(3)}×${sz.z.toFixed(3)})`, Math.max(sz.x, sz.y, sz.z) < 0.4 && sz.y < 0.25);
+        ok(`item ${tag}: userData`, o.userData.kind === k && Array.isArray(o.userData.size) && Array.isArray(o.userData.center) && typeof o.userData.dispose === 'function');
+        ok(`item ${tag}: no NaN`, !nan);
+        ok(`item ${tag}: Phong`, (() => { let p = true; o.traverse(c => { if (c.isMesh && !(c.material.isMeshPhongMaterial || c.material.isMeshBasicMaterial)) p = false; }); return p; })());
+        o.userData.dispose(); o.userData.dispose();
+      }
+    }
+    ok('glint on metal items', ['fuse', 'key', 'card', 'can', 'bottle'].every(k => makeItem(k).userData.glint));
+    let threw = false; try { makeItem('nope'); } catch (e) { threw = true; } ok('unknown item throws', threw);
+    const items2 = makeItem('can'); const geoA = items2.children[0].children[0].geometry; items2.userData.dispose(); ok('item geometry shared survives', makeItem('can').children[0].children[0].geometry === geoA);
+    return out;
+  },
+};
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (R) R.render(dt, now / 1000); else renderer.render(scene, cam);
+  const i = renderer.info; info.textContent = `${loaded ? 'model' : 'procedural'} · calls ${i.render.calls} tris ${i.render.triangles}`;
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

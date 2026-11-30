@@ -14,6 +14,9 @@
 //  2장 「회송」: train(state) = 계속 도는 열차 소리 → 환경음 버스(amb)로(그래서 hush·손님 duck·silence·게임오버를 같이 따름, 대사 중엔 −3dB).
 //  열차 안 소리(문·차임·방송)는 객실 울림(_car: 0.8초 금속 상자, fx.gate)으로 보냄. 방송 voice(…, { pa })는 천장 작은 스피커(400~3000Hz),
 //  1985년 테이프(히스·wow·'툭'), 손님 방송은 깨끗하고 마르게. 1장 소리는 이 길을 하나도 안 탐(1장 결과 그대로).
+//  「막차 이후」(hunt): play 이름 HUNT_NAMES(itStep·itClick·…·radioCrackle — 전부 { pos, volume, muffle }), 계속 도는 층 heart(v)·chase(v)·tunnel(on).
+//  역 환경음 층은 ambSt(1장·2장에선 늘 1)를 거쳐 amb로 → tunnel(on)이 이것만 줄이고 터널 층을 올림. 심장 = 효과음 버스, 추격·터널 = 환경음 버스.
+//  stopAll은 심장·추격 층도 끄고(터널은 남음), gameover는 셋 다 끔. 조각이 많은 소리(캔·병·북·심장·물방울·셔터 살·체인·찢김)는 JS로 한 번 합성한 버퍼(HBUF).
 
 // ── 보정값 (tests/audio.html의 T.check()로 잰 결과에 맞춤) ───────────────────
 const MAKEUP = 0.406;      // 컴프레서 자동 메이크업 게인 상쇄 (작은 신호가 볼륨 그대로 나오게)
@@ -84,12 +87,136 @@ export function trainHits() { // [{ t, v(m/s), a(크기), g(묶음: 앞 차 뒤 
   return out.sort((a, b) => a.t - b.t);
 }
 
+// ── 「막차 이후」(hunt): '그것'·숨기·물건·셔터 소리 + 계속 도는 층(심장·추격·터널) (보정값은 tests/audio.html T.checkHunt()의 표) ──
+// 크기 배율(LV3)과 HRTF 거리 감쇠 기준(REF3, m: 이 거리까지는 그대로, 그 뒤로 기준/거리). '그것'의 소리는 위치를 알려 주는 단서라
+// 멀리까지 들리게(발소리 5m에서 환경음보다 +10dB 넘게, 15m에서도 환경음 위), 숨·혀 차는 소리는 가까이(3~6m)에서만 또렷하게.
+// 플레이어 쪽 소리(gasp·pant·throwWhoosh·pickup·kill·radioCrackle)는 pos가 없으면 머리 안(방향 없음).
+const LV3 = { itStep: 0.86, itRun: 1.5, itClick: 1.98, itBreath: 0.31, itShriek: 0.22, itBang: 0.52, lockerOpen: 0.49, lockerClose: 0.28, stall: 0.61, pickup: 3.0,
+  fuseIn: 0.9, keyTurn: 1.11, cardBeep: 0.74, shutterMotor: 0.59, shutterStop: 0.49, throwWhoosh: 1.0, canLand: 0.68, bottleBreak: 2.0, gasp: 0.85, pant: 0.95,
+  grate: 0.4, kill: 1.8, radioCrackle: 0.33, heart: 0.156, chase: 0.108 };
+// '그것'의 위치 단서(발소리·혀 차기·비명·문·쇠창살)는 감쇠 기울기를 조금 눕혀(ROLL3 < 1) 멀리까지: 걷는 발소리 5m → 15m가 약 −8dB
+const ROLL3 = { itStep: 0.75, itRun: 0.75, itClick: 0.8, itShriek: 0.7, itBang: 0.75, grate: 0.7 };
+const REF3 = { itStep: 4, itRun: 4.5, itClick: 4, itBreath: 2.5, itShriek: 8, itBang: 6, lockerOpen: 2, lockerClose: 2, stall: 2, pickup: 1, fuseIn: 2,
+  keyTurn: 1.5, cardBeep: 2, shutterMotor: 6, shutterStop: 6, throwWhoosh: 1, canLand: 4, bottleBreak: 5, gasp: 1, pant: 1, grate: 8, kill: 1, radioCrackle: 1 };
+// 터널 환경음(tunnel): 역 환경음(팬·웅웅·에스컬레이터)은 station배로 줄고 이 층이 올라옴. 물방울은 0.2~3초마다, 먼 쇠 삐걱은 14~32초마다
+const TUN = { station: 0.22, wind: 0.024, whistle: 0.004, rumble: 0.03, drip: 0.05, creak: 0.05, fade: 2.0 };
+// 심장: v 0..1 → 분당 62~150번, 크기 v^0.7. 추격 층: v → 북(8분음표 칸, 분당 78~134) · 긁는 현(v 0.25부터) · 아주 낮은 깔림
+const HEART = { bpm0: 62, bpm1: 150, gap0: 0.3, gap1: 0.22, end: 1.5 };
+const CHASE = { bpm0: 78, bpm1: 134, end: 2.5, tau: 0.35 };
+
+// ── hunt 버퍼: JS로 한 번 합성해 BufferSource 하나로 재생(조각이 많은 소리 — 캔·병·북·물방울·체인 — 를 노드 몇 개로) ──
+function hbuf(c, sec, seed, fill, pk = 0.9) {
+  const sr = c.sampleRate, n = Math.max(2, Math.floor(sr * sec)), b = c.createBuffer(1, n, sr), x = b.getChannelData(0), R = lcg(seed);
+  fill(x, sr, R);
+  const F = Math.min(n, 96); for (let i = n - F; i < n; i++) x[i] *= (n - i) / F;
+  return normPeak(b, pk);
+}
+// 감쇠 사인(쇠·유리 울림 한 갈래): t0초부터 a·sin(2πft + φ)·exp(−t/dk)
+function hMode(x, sr, t0, f, a, dk, ph = 0) {
+  const i0 = Math.floor(t0 * sr); if (i0 < 0 || i0 >= x.length) return;
+  const n = Math.min(x.length - i0, Math.floor(dk * 7 * sr)), w = 2 * Math.PI * f / sr;
+  for (let i = 0; i < n; i++) x[i0 + i] += a * Math.sin(w * i + ph) * Math.exp(-i / (dk * sr));
+}
+// 대역 잡음 알갱이: t0초부터 dur초, RMS a, 포락 env(u 0..1)
+function hGrain(x, sr, t0, dur, a, coef, R, env = (u) => Math.exp(-5 * u)) {
+  const i0 = Math.floor(t0 * sr), n = Math.min(x.length - i0, Math.floor(dur * sr)); if (n <= 1 || i0 < 0) return;
+  const w = new Float32Array(n); for (let i = 0; i < n; i++) w[i] = R() * 2 - 1;
+  const y = coef ? runRbj(w, coef) : w; let m = 0; for (let i = 0; i < n; i++) m += y[i] * y[i];
+  const g = a / Math.sqrt(m / n || 1); for (let i = 0; i < n; i++) x[i0 + i] += y[i] * g * env(i / n);
+}
+// 음높이가 f0에서 f1로 미끄러지는 감쇠 사인(쿵·방울): f(t) = f1 + (f0 − f1)·exp(−t/ft)
+function hSweep(x, sr, t0, f0, f1, ft, a, dk, atk = 0.002) {
+  const i0 = Math.floor(t0 * sr); if (i0 < 0 || i0 >= x.length) return;
+  const n = Math.min(x.length - i0, Math.floor(dk * 7 * sr)); let ph = 0;
+  for (let i = 0; i < n; i++) { const t = i / sr; ph += 2 * Math.PI * (f1 + (f0 - f1) * Math.exp(-t / ft)) / sr; x[i0 + i] += a * Math.sin(ph) * Math.exp(-t / dk) * (1 - Math.exp(-t / atk)); }
+}
+const HBUF = {
+  // 캔(얇은 알루미늄)이 타일에 떨어져 튐: 비조화 울림 + 속 빈 몸통, 튈 때마다 간격 0.6배·세기 0.55배 → 굴러가며 거친 쇳소리 알갱이가 잦아듦
+  can: (c) => [0, 1, 2].map((v) => hbuf(c, 1.7, 301 + v * 97, (x, sr, R) => {
+    let t = 0.004, a = 1, gap = 0.19 + 0.07 * R();
+    const f0 = 1500 + 300 * R(), modes = [[1, 1, 0.05], [1.73, 0.6, 0.035], [2.61, 0.45, 0.026], [3.47, 0.3, 0.018], [0.27, 0.5, 0.03]];
+    const nb = 3 + (R() < 0.5 ? 1 : 0);
+    for (let k = 0; k < nb; k++) {
+      for (const [r, g, dk] of modes) hMode(x, sr, t, f0 * r * (1 + (R() - 0.5) * 0.02), a * g * (0.7 + 0.6 * R()), dk, R() * 6);
+      hGrain(x, sr, t, 0.004, a * 0.9, rbj('hp', 2000, 0.7, sr), R);
+      hSweep(x, sr, t, 220, 140, 0.01, a * 0.35, 0.02);
+      t += gap; gap *= 0.6; a *= 0.55;
+    }
+    const tr = t - gap / 0.6 * 0.4, dur = 0.5 + 0.4 * R();
+    for (let u = 0; u < dur; u += 0.006 + 0.01 * R()) {
+      const k = 1 - u / dur;
+      if (R() < 0.7) hGrain(x, sr, tr + u, 0.006, 0.12 * k * k * R(), rbj('bp', 2200 + 2600 * R(), 2, sr), R);
+      if (R() < 0.08) hMode(x, sr, tr + u, f0 * (1 + R()), 0.06 * k, 0.012, R() * 6);
+    }
+  })),
+  // 유리병이 깨짐: '짱'(넓은 대역) + 병 몸통 '쿵' + 조각 70개(앞에 몰려 높고 짧은 '찡') + 흩어지는 조각
+  glass: (c) => [0, 1].map((v) => hbuf(c, 1.8, 911 + v * 131, (x, sr, R) => {
+    hGrain(x, sr, 0.002, 0.02, 1.0, rbj('bp', 2800, 0.6, sr), R);
+    hGrain(x, sr, 0.002, 0.006, 1.2, rbj('hp', 3000, 0.7, sr), R);
+    hSweep(x, sr, 0.002, 260, 150, 0.015, 0.4, 0.03);
+    for (const [f, a, dk] of [[1870, 0.3, 0.06], [3120, 0.2, 0.05]]) hMode(x, sr, 0.002, f * (0.95 + 0.1 * R()), a, dk, R() * 6);
+    for (let k = 0; k < 70; k++) {
+      const t = 0.004 + (-Math.log(1 - R() * 0.995)) * 0.11, a = (0.08 + 0.35 * R() * R()) * Math.exp(-t / 0.5), f = 2600 + 6400 * R();
+      hMode(x, sr, t, f, a, 0.004 + 0.018 * R(), R() * 6);
+      if (R() < 0.6) hMode(x, sr, t, f * (1.5 + R()), a * 0.5, 0.004 + 0.01 * R(), R() * 6);
+      if (R() < 0.4) hGrain(x, sr, t, 0.003, a * 0.8, rbj('hp', 3500, 0.7, sr), R);
+    }
+    for (let k = 0; k < 14; k++) { const t = 0.35 + 1.0 * R(); hGrain(x, sr, t, 0.004, 0.06 * R() * Math.exp(-(t - 0.35) / 0.6), rbj('bp', 3000 + 3000 * R(), 2, sr), R); }
+  })),
+  // 심장 '쿵'(lub)·'쿵'(dub, 짧고 조금 높게): 가슴 안이라 낮은 사인 미끄럼 + 아주 낮은 잡음
+  lub: (c) => hbuf(c, 0.2, 51, (x, sr, R) => { hSweep(x, sr, 0, 66, 40, 0.035, 1, 0.055, 0.006); hGrain(x, sr, 0, 0.07, 0.25, rbj('lp', 180, 0.7, sr), R, (u) => Math.sin(Math.PI * Math.min(1, u * 3)) * Math.exp(-3 * u)); }),
+  dub: (c) => hbuf(c, 0.15, 52, (x, sr, R) => { hSweep(x, sr, 0, 82, 52, 0.03, 1, 0.04, 0.005); hGrain(x, sr, 0, 0.05, 0.2, rbj('lp', 220, 0.7, sr), R, (u) => Math.sin(Math.PI * Math.min(1, u * 3)) * Math.exp(-3 * u)); }),
+  // 추격 북: 큰북(낮고 길게) / 작은 북(테두리 '탁')
+  drum: (c) => hbuf(c, 0.7, 71, (x, sr, R) => { hSweep(x, sr, 0, 72, 44, 0.06, 1, 0.22, 0.003); hSweep(x, sr, 0, 118, 90, 0.04, 0.35, 0.09, 0.002); hGrain(x, sr, 0, 0.06, 0.5, rbj('lp', 600, 0.7, sr), R); }),
+  tom: (c) => hbuf(c, 0.3, 72, (x, sr, R) => { hSweep(x, sr, 0, 190, 150, 0.03, 0.6, 0.06, 0.001); hGrain(x, sr, 0, 0.03, 0.6, rbj('bp', 1700, 1.2, sr), R); }),
+  // 터널 물방울 '똑': 물에 닿는 작은 딸깍 + 올라가는 거품 울림
+  drip: (c) => [0, 1, 2, 3].map((v) => hbuf(c, 0.3, 401 + v * 7, (x, sr, R) => {
+    hGrain(x, sr, 0, 0.0015, 0.4, rbj('hp', 3000, 0.7, sr), R);
+    const f0 = 700 + 700 * R(); hSweep(x, sr, 0.001, f0, f0 * (1.6 + 0.6 * R()), 0.012, 1, 0.03 + 0.02 * R(), 0.0008);
+  })),
+  // 먼 쇠 삐걱: 끈적-미끄럼 펄스열(초당 22~75번, 들쭉날쭉) × 쇠 공명 둘
+  creak: (c) => [0, 1].map((v) => hbuf(c, 2.2, 1201 + v * 13, (x, sr, R) => {
+    const D = 1.4 + 0.6 * R(), fa = 620 + 300 * R(), fb = fa * (1.47 + 0.1 * R()); let t = 0.05, rate = 35 + 15 * R();
+    while (t < D) { const env = Math.pow(Math.sin(Math.PI * t / D), 0.7); hMode(x, sr, t, fa, 0.4 * env * (0.6 + 0.4 * R()), 0.012); hMode(x, sr, t, fb, 0.2 * env * R(), 0.008); t += 1 / rate; rate = clamp(rate + (R() - 0.48) * 9, 22, 75); }
+  })),
+  // 셔터 살이 드럼을 넘어가는 '착'(0.168초 간격) — 반복 재생
+  slats: (c) => hbuf(c, 0.168 * 8, 555, (x, sr, R) => {
+    for (let k = 0; k < 8; k++) {
+      const t = k * 0.168 + 0.012 + (R() - 0.5) * 0.02, a = 0.6 + 0.4 * R();
+      hGrain(x, sr, t, 0.01, a, rbj('bp', 900 + 300 * R(), 3, sr), R);
+      hMode(x, sr, t, 1340 * (0.96 + 0.08 * R()), 0.25 * a, 0.02); hMode(x, sr, t, 2100 * (0.96 + 0.08 * R()), 0.12 * a, 0.012);
+      hSweep(x, sr, t, 160, 110, 0.01, 0.3 * a, 0.03);
+    }
+  }),
+  // 체인 '짤그랑' — 반복 재생
+  chain: (c) => hbuf(c, 1.6, 777, (x, sr, R) => {
+    for (let t = 0.002; t < 1.58; t += 0.012 + 0.05 * R()) {
+      const a = 0.15 + 0.5 * R() * R(), f = 2400 + 2600 * R();
+      hMode(x, sr, t, f, a, 0.004 + 0.008 * R(), R() * 6); hMode(x, sr, t, f * 1.58, a * 0.5, 0.004, R() * 6);
+      if (R() < 0.3) hGrain(x, sr, t, 0.003, a, rbj('hp', 3000, 0.7, sr), R);
+    }
+  }),
+  // 잡힘(kill)의 찢김: 거칠고 젖은 마찰 알갱이(2~14ms마다)가 두 대역에서 들쭉날쭉, 앞이 가장 셈
+  tear: (c) => hbuf(c, 1.1, 666, (x, sr, R) => {
+    for (let t = 0; t < 1.0; t += 0.002 + 0.012 * R()) {
+      const env = Math.exp(-t / 0.45) * (t < 0.02 ? t / 0.02 : 1), a = env * (R() < 0.75 ? 0.4 + 0.6 * R() : 0.1 * R());
+      hGrain(x, sr, t, 0.004 + 0.01 * R(), a, rbj('bp', 1200 + 2600 * R(), 1.4, sr), R, (u) => 1 - u);
+      if (R() < 0.5) hGrain(x, sr, t, 0.008 + 0.012 * R(), a * 0.8, rbj('bp', 350 + 450 * R(), 1.2, sr), R, (u) => Math.sin(Math.PI * u));
+    }
+  }),
+};
+
 // 소리 이름 표: 이름 → Engine의 s_<이름>(t, o) → 길이(초). play·has는 이 표만 본다.
 // 새 소리 = s_<이름> 메서드 하나 + 아래 목록에 이름 하나 (tests/audio.html이 메서드와 목록이 맞는지 검사)
 export const PLAY_NAMES = ['knock', 'beep', 'chime', 'switch', 'door', 'gate', 'radioIn', 'radioOut', 'static', 'footstep',
   'stepOther', 'paper', 'flicker', 'phoneRing', 'phoneHang', 'stinger', 'gameover', 'decide', 'breath', 'chain', 'handset', 'handle', 'trainFar',
   // 2장 「회송」 (열차 안)
-  'doorChime', 'doorOpen', 'doorClose', 'doorBounce', 'gangway', 'brake', 'paChime', 'phoneBuzz', 'glare', 'fog', 'cushion'];
+  'doorChime', 'doorOpen', 'doorClose', 'doorBounce', 'gangway', 'brake', 'paChime', 'phoneBuzz', 'glare', 'fog', 'cushion',
+  // 「막차 이후」(hunt): '그것' · 숨기·문 · 물건·제어반·셔터 · 던지기 · 플레이어 숨 · 사건
+  'itStep', 'itClick', 'itBreath', 'itShriek', 'itBang', 'lockerOpen', 'lockerClose', 'stall', 'pickup', 'fuseIn', 'keyTurn', 'cardBeep',
+  'shutterMotor', 'shutterStop', 'throwWhoosh', 'canLand', 'bottleBreak', 'gasp', 'pant', 'grate', 'kill', 'radioCrackle'];
+// hunt 소리 이름(검사·문서용)
+export const HUNT_NAMES = PLAY_NAMES.slice(PLAY_NAMES.indexOf('itStep'));
 // warn: 1.5초 경고 저음(그림자가 부풀 때), clunk: 먼 에스컬레이터 덜컥 한 번, flashlight: 손전등 딸깍(= pos 없는 switch)
 export const EXTRA_NAMES = ['warn', 'clunk', 'flashlight'];
 const NAMES = new Set([...PLAY_NAMES, ...EXTRA_NAMES]);
@@ -406,6 +533,7 @@ export class Engine {
     this.hushFloor = clamp(Number.isFinite(+o.hushFloor) ? +o.hushFloor : HUSH_FLOOR, 0, 1);
     this.ambTrim = gn(c, 1); this.ambDuck = gn(c, 1); this.ambHush = gn(c, o.hush ? this.hushFloor : 1); this.hushed = !!o.hush;
     this.amb.connect(this.ambTrim); this.ambTrim.connect(this.ambDuck); this.ambDuck.connect(this.ambHush);
+    this.ambSt = gn(c, 1); this.ambSt.connect(this.amb);   // 역 환경음(ambience) 층만: hunt 터널(tunnel)에 들어가면 줄어듦. 1장·2장에선 늘 1
     for (const b of [this.sfx, this.vbus, this.ambHush]) b.connect(this.world);
     this.revIn = gn(c, 1); this.echoIn = gn(c, 1);
     this._buildFx();
@@ -469,18 +597,18 @@ export class Engine {
     p.setValueAtTime(pts[0][1], t + pts[0][0]);
     for (let i = 1; i < pts.length; i++) { const [dt, v, m] = pts[i]; if (m === 'e') p.exponentialRampToValueAtTime(Math.max(v, 1e-5), t + dt); else p.linearRampToValueAtTime(v, t + dt); }
   }
-  _panner(p, ref = 1.5) {
+  _panner(p, ref = 1.5, roll = 1) {
     const pn = this.ctx.createPanner();
-    pn.panningModel = 'HRTF'; pn.distanceModel = 'inverse'; pn.refDistance = ref; pn.rolloffFactor = 1; pn.maxDistance = 80;
+    pn.panningModel = 'HRTF'; pn.distanceModel = 'inverse'; pn.refDistance = ref; pn.rolloffFactor = roll; pn.maxDistance = 80;
     if (pn.positionX) { pn.positionX.value = p.x; pn.positionY.value = p.y; pn.positionZ.value = p.z; } else pn.setPosition(p.x, p.y, p.z);
     return pn;
   }
   // 소리 하나의 출구: 볼륨 → (pos면 HRTF) → 버스, 리버브 송신은 거리만큼 줄임.
-  // x = { ref: 거리 감쇠 기준(m), fall: 리버브 송신이 거리에 따라 줄어드는 정도 }
+  // x = { ref: 거리 감쇠 기준(m), roll: 감쇠 기울기(기본 1 = 기준/거리), fall: 리버브 송신이 거리에 따라 줄어드는 정도 }
   _dest(o, def, send = 0, k = 1, bus = this.sfx, x = {}) {
     const c = this.ctx, g = gn(c, (o.volume ?? 1) * k), p = o.pos === undefined ? def : xyz(o.pos);
     let dist = 0;
-    if (p) { const pn = this._panner(p, x.ref); g.connect(pn); pn.connect(bus); dist = this._dist(p); }
+    if (p) { const pn = this._panner(p, x.ref, x.roll); g.connect(pn); pn.connect(bus); dist = this._dist(p); }
     else g.connect(bus);
     if (send > 0) { const s = gn(c, send / (1 + dist * (x.fall ?? 0.06))); g.connect(s); s.connect(this.revIn); }
     if (this._gs) this._gs.push(g);
@@ -566,10 +694,12 @@ export class Engine {
     const f = NAMES.has(name) ? this['s_' + name] : null; if (typeof f !== 'function') return null;
     o = o || {};
     const t = this.now() + (o.delay || 0);
-    this._col = []; this._gs = [];
+    this._col = []; this._gs = []; this._onH = null;
     let dur = 0;
-    try { dur = f.call(this, t, o) || 0; } catch (e) { this._col = this._gs = null; throw e; }
-    return this._handle(name, t, t + dur);
+    try { dur = f.call(this, t, o) || 0; } catch (e) { this._col = this._gs = this._onH = null; throw e; }
+    const h = this._handle(name, t, t + dur), post = this._onH; this._onH = null;
+    if (post) post(h);   // (hunt) 소리 정의가 핸들을 손봄: shutterMotor의 stop(fade) = 감속하며 멈춤
+    return h;
   }
   _handle(name, t0, t1) {
     const h = { name, t0, t1, srcs: this._col || [], gs: this._gs || [], stop: (fade) => this._stopH(h, fade) };
@@ -586,7 +716,7 @@ export class Engine {
     for (const s of h.srcs) { try { s.stop(t + fade + 0.01); } catch (e) { /* 이미 멈춤 */ } }
     this.active.delete(h);
   }
-  stopAll(fade = 0.05) { for (const h of [...this.active]) this._stopH(h, fade); }
+  stopAll(fade = 0.05) { for (const h of [...this.active]) this._stopH(h, fade); this._heartEnd(fade); this._chaseEnd(fade); } // (hunt) 심장·추격 층도
 
   s_knock(t, o) { // 나무 문을 손등으로 세 번: 관절 '똑' + 문판 울림 + 낮은 쿵
     const d = this._dest(o, this.at.knock, 0.3, LV.knock);
@@ -776,6 +906,7 @@ export class Engine {
     this.active.clear();
     this._killAmb(t + D * 0.4, end);
     if (this.tr) this._trainStop(t + D * 0.4, D * 0.6); // 2장 열차 소리도 함께(다시 하기 때 game이 train(state)를 다시 부름)
+    this._heartEnd(D * 0.6); this._chaseEnd(D * 0.6); this._tunnelEnd(D * 0.6, true); // hunt 층도(다시 하기 때 rig가 heart·chase·tunnel을 다시 부름)
     this.fx.gate.gain.setValueAtTime(0, end);
     lp.setValueAtTime(20000, end + 0.15);
     w.setValueAtTime(0, end + 0.12); w.linearRampToValueAtTime(1, end + 0.2);
@@ -1394,13 +1525,521 @@ export class Engine {
     for (const s of R.srcs) { try { s.stop(t + fade + 0.05); } catch (e) { /* 이미 멈춤 */ } }
   }
 
+  // ════ 「막차 이후」(hunt) ════════════════════════════════════════════════════════
+  // 모든 소리는 { pos }(HRTF 방향 + REF3 거리 감쇠), { volume }, { muffle: 0..1 }(벽 너머처럼 고역을 깎고 조금 줄임 — 부르는 쪽이 경로·가림으로 정함)을 받음.
+  // pos 없이 부르면 '그것'·물건 소리는 정면(위치 없음), 플레이어 소리(gasp·pant·throwWhoosh·pickup·kill·radioCrackle)는 머리 안.
+  _hdest(o, name, send = 0.2) {
+    const d = this._dest(o, null, send, LV3[name], this.sfx, { ref: REF3[name] ?? 1.5, roll: ROLL3[name] ?? 1, fall: 0.05 }), mu = clamp(+o.muffle || 0, 0, 1);
+    if (!(mu > 0)) return d;
+    const f = biq(this.ctx, 'lowpass', 16000 * Math.pow(450 / 16000, mu), 0.6), k = gn(this.ctx, 1 - 0.55 * mu);
+    f.connect(k); k.connect(d);
+    return f;
+  }
+  _hbuf(name) { const B = this._hb || (this._hb = {}); return B[name] || (B[name] = HBUF[name](this.ctx)); }
+  _bufPlay(dest, buf, t, rate = 1, gain = 1) {
+    const s = this.ctx.createBufferSource(); s.buffer = buf; s.playbackRate.value = rate;
+    const g = gn(this.ctx, gain); s.connect(g); g.connect(dest); s.start(t); this._reg(s);
+    return s;
+  }
+  _scrape(d, t, dur, v, f, q = 1.3) { // 거친 마찰(끈적-미끄럼): 대역 잡음을 불규칙한 계단 곡선으로 끊음
+    const n = Math.max(6, Math.round(dur / 0.012)), cv = new Float32Array(n), g = gn(this.ctx, 0);
+    for (let i = 0; i < n; i++) cv[i] = (Math.random() < 0.55 ? rnd(0.5, 1) : rnd(0, 0.25)) * Math.sin(Math.PI * (i + 0.5) / n);
+    g.gain.setValueCurveAtTime(cv, t, dur); g.connect(d);
+    this._noise(g, t, dur, { f: [{ type: 'bandpass', f, q }], env: [[0, v], [dur, v]] });
+  }
+  _creakHi(d, t, dur, v = 1) { // 작은 경첩 '끽': 높고 짧은 끈적-미끄럼
+    const c = this.ctx, o = c.createOscillator(), n = 12, cv = new Float32Array(n); o.type = 'sawtooth';
+    let f = rnd(170, 230); for (let i = 0; i < n; i++) { f = clamp(f + rnd(-25, 30), 120, 320); cv[i] = f; }
+    o.frequency.setValueCurveAtTime(cv, t, dur);
+    const bp = biq(c, 'bandpass', rnd(2100, 2600), 6), g = gn(c, 0);
+    this._env(g.gain, t, [[0, 0], [0.03, 0.22 * v], [dur * 0.7, 0.15 * v], [dur, 0]]);
+    o.connect(bp); bp.connect(g); g.connect(d); o.start(t); o.stop(t + dur + 0.02); this._reg(o);
+  }
+  _sheet(d, t, v, k = 1) { // 얇은 철판 '웅—': 비조화 울림 + 살짝 맥놀이(사물함 문짝)
+    for (const [f, g, dk] of [[148, 0.2, 0.35], [151.5, 0.14, 0.35], [292, 0.13, 0.28], [447, 0.1, 0.22], [683, 0.07, 0.16], [1041, 0.04, 0.1], [1630, 0.025, 0.06]]) this._osc(d, t, dk + 0.05, { f: f * k, env: perc(g * v, 0.0015, dk) });
+  }
+  _tick(d, t, v, f) { // 혀가 입천장에서 떨어지는 마른 '딱'
+    this._noise(d, t, 0.004, { f: [{ type: 'highpass', f: 1800 }], env: perc(0.55 * v, 0.0002, 0.0035) });
+    this._osc(d, t, 0.026, { f, f2: f * 0.9, env: perc(0.3 * v, 0.0003, 0.02) });
+    this._noise(d, t, 0.018, { f: [{ type: 'bandpass', f: f * 0.55, q: 4 }], env: perc(0.3 * v, 0.0003, 0.013) });
+  }
+
+  // '그것' 발소리: 맨발이 타일을 '철썩'(둔하고 젖음) + 몸무게 '쿵'(타일 밑 콘크리트) + 발바닥이 떨어지는 '쩍'. 매번 조금씩 다르고(세기·대역),
+  // 걸을 때는 반쯤 발가락·발톱이 타일을 긁으며 끌려오다 디딤(디딤이 0.12~0.2초 늦어짐). { run } = 더 크고 짧게, 뒤꿈치-앞꿈치 두 번 + 짧은 미끄럼
+  s_itStep(t, o) {
+    const run = !!o.run, d = this._hdest(o, run ? 'itRun' : 'itStep', run ? 0.24 : 0.2), v = rnd(0.82, 1.1);
+    let ti = t;
+    if (!run && Math.random() < 0.45) { const dd = rnd(0.12, 0.2); this._scrape(d, t, dd + 0.02, 0.07 * v, rnd(2200, 3200)); ti = t + dd; }
+    this._osc(d, ti, 0.18, { f: rnd(68, 82), f2: 40, env: perc(0.55 * v, 0.003, 0.16) });
+    this._noise(d, ti, 0.13, { buf: 'brown', f: [{ type: 'lowpass', f: 420 }], env: perc(0.6 * v, 0.002, 0.11) });
+    this._noise(d, ti + 0.002, 0.055, { f: [{ type: 'bandpass', f: rnd(850, 1350), q: 1.0 }], env: perc(0.5 * v, 0.0007, 0.045) });
+    this._noise(d, ti + 0.003, 0.02, { f: [{ type: 'bandpass', f: rnd(2400, 3200), q: 1.4 }], env: perc(0.12 * v, 0.0005, 0.016) });
+    this._noise(d, ti + rnd(0.11, 0.17), 0.035, { f: [{ type: 'bandpass', f: rnd(1600, 2300), q: 3 }], env: perc(0.1 * v, 0.004, 0.028) });
+    if (run) {
+      const t2 = ti + rnd(0.035, 0.06);
+      this._noise(d, t2, 0.045, { f: [{ type: 'bandpass', f: rnd(1000, 1600), q: 1.1 }], env: perc(0.35 * v, 0.0008, 0.04) });
+      this._osc(d, t2, 0.1, { f: 92, f2: 52, env: perc(0.3 * v, 0.002, 0.09) });
+      this._scrape(d, t2 + 0.02, 0.09, 0.05 * v, 2600);
+    }
+    return ti - t + 0.4;
+  }
+  // 혀 차는 '딱…딱'(반향정위): 마르고 짧은 입천장 딸깍 count번(기본 2, 0.5~0.85초 간격, 뒤는 조금 낮고 작게) + 주변 벽에서 돌아오는 작은 되울림 둘
+  s_itClick(t, o) {
+    const d = this._hdest(o, 'itClick', 0.4), n = Math.max(1, Math.min(6, (o.count ?? 2) | 0)), lp = biq(this.ctx, 'lowpass', 2600, 0.7);
+    lp.connect(d);
+    let tt = t;
+    for (let i = 0; i < n; i++) {
+      const v = i ? rnd(0.7, 0.9) : 1, f = rnd(2200, 2700) * (i ? rnd(0.9, 0.96) : 1);
+      this._tick(d, tt, v, f);
+      this._tick(lp, tt + rnd(0.05, 0.08), 0.22 * v, f * 0.97); this._tick(lp, tt + rnd(0.11, 0.16), 0.12 * v, f * 0.95);
+      tt += rnd(0.5, 0.85);
+    }
+    return tt - t + 0.3;
+  }
+  // 낮고 젖은 느린 숨: 길게 들이쉼(목 안이 25~30Hz로 그르렁 — 음높이가 아니라 떨림) → 멈춤 → 길게 내쉼 + 젖은 거품 '뽀글'. 사람 목소리 아님
+  s_itBreath(t, o) {
+    const c = this.ctx, d0 = this._hdest(o, 'itBreath', 0.12), di = rnd(1.2, 1.6), te = t + di + rnd(0.3, 0.5), de = rnd(1.6, 2.1), end = te + de;
+    const d = biq(c, 'lowpass', 1700, 0.6); d.connect(d0);   // 낮게: 쉬익 고역을 덜어 냄(크고 젖은 목 안)
+    const am = gn(c, 0.55); am.connect(d); this._lfo(rnd(24, 30), 0.45, am.gain, t, end + 0.1, 'triangle');
+    this._noise(am, t, di, { buf: 'pink', f: [{ type: 'bandpass', f: 300, f2: 560, q: 0.9 }], env: [[0, 0], [di * 0.75, 0.42], [di, 0]] });
+    this._noise(d, t, di, { buf: 'pink', f: [{ type: 'bandpass', f: 1200, f2: 1600, q: 1.2 }, { type: 'highpass', f: 500 }], env: [[0, 0], [di * 0.8, 0.06], [di, 0]] });
+    this._noise(am, te, de, { buf: 'pink', f: [{ type: 'bandpass', f: 460, f2: 260, q: 0.8 }], env: [[0, 0], [0.15, 0.5], [de * 0.5, 0.3], [de, 1e-4, 'e']] });
+    this._noise(d, te, de * 0.8, { buf: 'brown', f: [{ type: 'lowpass', f: 300 }], env: [[0, 0], [0.12, 0.3], [de * 0.8, 1e-4, 'e']] });
+    for (let i = 0, nb = 4 + Math.floor(Math.random() * 4); i < nb; i++) { const f = rnd(380, 900); this._osc(d, te + rnd(0.05, de * 0.7), 0.03, { f, f2: f * rnd(1.4, 1.9), ft: 0.02, env: perc(rnd(0.02, 0.05), 0.002, 0.025) }); }
+    return end - t + 0.2;
+  }
+  // 추격 시작 비명(사람 비명 아님): 비조화 음 셋(1 : √2 : 2.13, 톱니·사각)이 빠르게 떨리며(37·53·71Hz) 치솟았다 갈리며 내려감,
+  // 113Hz 링 변조(쇳소리 같은 옆띠) + 거친 잡음 → 세게 찌그러뜨림. 앞에 몸이 덮치는 낮은 '훅'. 약 1초, 울림 많이
+  s_itShriek(t, o) {
+    const c = this.ctx, d = this._hdest(o, 'itShriek', 0.45), D = rnd(0.95, 1.2), end = t + D, f0 = rnd(560, 680);
+    if (!this.shriekCurve) this.shriekCurve = driveCurve(5);
+    const pre = gn(c, 0), sh = c.createWaveShaper(), hp = biq(c, 'highpass', 450, 0.7), pk = biq(c, 'peaking', 2800, 1.1, 6), lp = biq(c, 'lowpass', 6500, 0.7), post = gn(c, 0.5);
+    sh.curve = this.shriekCurve; sh.oversample = '2x';
+    pre.connect(sh); sh.connect(hp); hp.connect(pk); pk.connect(lp); lp.connect(post); post.connect(d);
+    this._env(pre.gain, t, [[0, 0], [0.02, 1], [0.12, 0.85], [D * 0.6, 0.6], [D, 0]]);
+    const ring = gn(c, 0), dry = gn(c, 0.35), mix = gn(c, 1); mix.connect(ring); mix.connect(dry); ring.connect(pre); dry.connect(pre);
+    const rm = c.createOscillator(); rm.frequency.value = 113; rm.connect(ring.gain); rm.start(t); rm.stop(end + 0.05); this._reg(rm);
+    for (const [r, type, g, jf] of [[1, 'sawtooth', 0.4, 37], [1.414, 'square', 0.22, 53], [2.13, 'sawtooth', 0.18, 71]]) {
+      const s = c.createOscillator(), f = f0 * r; s.type = type;
+      s.frequency.setValueAtTime(f * 0.75, t); s.frequency.exponentialRampToValueAtTime(f * 1.3, t + 0.07);
+      s.frequency.exponentialRampToValueAtTime(f * 1.12, t + 0.3); s.frequency.exponentialRampToValueAtTime(f * 0.6, end);
+      this._lfo(jf * rnd(0.9, 1.1), f * 0.045, s.frequency, t, end + 0.05, 'square');
+      const gg = gn(c, g); s.connect(gg); gg.connect(mix); s.start(t); s.stop(end + 0.05); this._reg(s);
+    }
+    const ra = gn(c, 0.6); ra.connect(pre); this._lfo(61, 0.4, ra.gain, t, end + 0.05);
+    this._noise(ra, t, D, { f: [{ type: 'bandpass', f: 3200, q: 1.2 }], env: [[0, 0], [0.02, 0.5], [D * 0.5, 0.35], [D, 0]] });
+    this._osc(d, t, 0.4, { f: 70, f2: 35, env: perc(0.5, 0.004, 0.36) });
+    this._noise(d, t, 0.25, { buf: 'brown', f: [{ type: 'lowpass', f: 400 }], env: perc(0.4, 0.004, 0.22) });
+    return D + 0.5;
+  }
+  // 문을 세게 열어젖힘: 걸쇠가 뜯기듯 '철컥' → 문짝이 휙 → 벽·문받이에 '쾅'(낮은 쿵 + 문짝 몸통 + 날카로운 터짐) → 쇠 문틀이 덜덜 + 쇳소리 울림 → 되튐
+  s_itBang(t, o) {
+    const c = this.ctx, d = this._hdest(o, 'itBang', 0.45), tb = t + rnd(0.1, 0.14);
+    this._latch(d, t, 1.4);
+    this._noise(d, t + 0.01, 0.03, { f: [{ type: 'bandpass', f: 1250, q: 5 }], env: perc(0.5, 0.0006, 0.028) });
+    this._noise(d, t + 0.02, tb - t, { buf: 'pink', f: [{ type: 'bandpass', f: 380, f2: 900, q: 0.8 }], env: [[0, 0], [tb - t - 0.03, 0.25], [tb - t - 0.02, 0]] });
+    this._osc(d, tb, 0.45, { f: 74, f2: 38, env: perc(0.9, 0.002, 0.42) });
+    this._noise(d, tb, 0.3, { buf: 'brown', f: [{ type: 'lowpass', f: 650 }], env: perc(1.1, 0.0015, 0.26) });
+    this._noise(d, tb, 0.1, { f: [{ type: 'bandpass', f: 420, q: 1.4 }], env: perc(0.9, 0.001, 0.09) });
+    this._noise(d, tb, 0.025, { f: [{ type: 'highpass', f: 1800 }], env: perc(0.5, 0.0004, 0.02) });
+    const am = gn(c, 0.5); am.connect(d); this._lfo(rnd(17, 23), 0.5, am.gain, tb, tb + 0.7);
+    this._noise(am, tb + 0.02, 0.6, { f: [{ type: 'bandpass', f: 900, q: 2 }], env: [[0, 0], [0.02, 0.25], [0.6, 1e-4, 'e']] });
+    for (const [f, g, dk] of [[211, 0.12, 0.5], [347, 0.08, 0.35], [523, 0.06, 0.28], [812, 0.035, 0.2]]) this._osc(d, tb, dk + 0.05, { f: f * rnd(0.97, 1.03), env: perc(g, 0.002, dk) });
+    const tr = tb + rnd(0.28, 0.36);
+    this._osc(d, tr, 0.15, { f: 90, f2: 55, env: perc(0.25, 0.002, 0.13) });
+    this._noise(d, tr, 0.06, { f: [{ type: 'bandpass', f: 500, q: 2 }], env: perc(0.25, 0.001, 0.05) });
+    return tb - t + 1.0;
+  }
+  // 얇은 철판 사물함 열기: 손잡이를 들어 걸쇠가 빠짐 '딸-깍' → 문짝이 틀에서 떨어지며 '퉁'(철판이 휘었다 풀림) + 경첩 '끽' → 덜렁
+  s_lockerOpen(t, o) {
+    const d = this._hdest(o, 'lockerOpen', 0.25), tp = t + 0.09;
+    this._noise(d, t, 0.012, { f: [{ type: 'bandpass', f: 2900, q: 6 }], env: perc(0.35, 0.0006, 0.01) });
+    this._noise(d, t + 0.05, 0.025, { f: [{ type: 'bandpass', f: 1900, q: 5 }], env: perc(0.4, 0.0006, 0.022) });
+    this._sheet(d, tp, 0.8, rnd(0.97, 1.04));
+    this._noise(d, tp, 0.03, { f: [{ type: 'bandpass', f: 600, q: 2 }], env: perc(0.3, 0.001, 0.028) });
+    this._creakHi(d, tp + 0.05, rnd(0.22, 0.3));
+    this._noise(d, tp + 0.05, 0.4, { f: [{ type: 'bandpass', f: 1300, q: 2.5 }], env: [[0, 0], [0.05, 0.05], [0.4, 1e-4, 'e']] });
+    return 0.8;
+  }
+  // 사물함 닫기: 문짝이 휙 → 철판 '쾅-웅'(맥놀이) + 걸쇠 '철컥' → 문짝이 덜덜 떨림
+  s_lockerClose(t, o) {
+    const d = this._hdest(o, 'lockerClose', 0.25), tb = t + 0.12;
+    this._noise(d, t, 0.12, { buf: 'pink', f: [{ type: 'bandpass', f: 500, q: 0.8 }], env: [[0, 0], [0.1, 0.12], [0.12, 0]] });
+    this._sheet(d, tb, 1.3, rnd(0.97, 1.04));
+    this._osc(d, tb, 0.12, { f: 110, f2: 70, env: perc(0.35, 0.002, 0.1) });
+    this._noise(d, tb, 0.05, { f: [{ type: 'bandpass', f: 900, q: 1.5 }], env: perc(0.45, 0.001, 0.045) });
+    this._latch(d, tb + 0.015, 1.1);
+    const am = gn(this.ctx, 0.5); am.connect(d); this._lfo(rnd(26, 34), 0.5, am.gain, tb, tb + 0.4);
+    this._noise(am, tb + 0.01, 0.35, { f: [{ type: 'bandpass', f: 1500, q: 2.5 }], env: [[0, 0], [0.01, 0.12], [0.35, 1e-4, 'e']] });
+    return 0.8;
+  }
+  // 화장실 칸 문(합판 문짝 + 쇠 경첩) + 미닫이 빗장. 기본 = 닫고 잠금(경첩 '끽' → 문틀에 '툭' → 빗장 '스륵-딱'), { open:true } = 빗장을 풀고 엶
+  s_stall(t, o) {
+    const d = this._hdest(o, 'stall', 0.25);
+    const bolt = (tt) => {
+      this._scrape(d, tt, 0.09, 0.12, 3100);
+      this._noise(d, tt + 0.09, 0.02, { f: [{ type: 'bandpass', f: 1800, q: 6 }], env: perc(0.45, 0.0006, 0.018) });
+      this._osc(d, tt + 0.09, 0.04, { f: 380, f2: 260, env: perc(0.12, 0.001, 0.035) });
+    };
+    const bump = (tt, v) => {
+      this._osc(d, tt, 0.12, { f: 150, f2: 95, env: perc(0.4 * v, 0.002, 0.1) });
+      this._noise(d, tt, 0.07, { f: [{ type: 'bandpass', f: 260, q: 2 }], env: perc(0.6 * v, 0.001, 0.06) });
+      this._noise(d, tt, 0.025, { f: [{ type: 'bandpass', f: 1100, q: 2 }], env: perc(0.25 * v, 0.0008, 0.02) });
+    };
+    const swing = (tt) => this._noise(d, tt, 0.28, { buf: 'pink', f: [{ type: 'bandpass', f: 450, q: 0.8 }], env: [[0, 0], [0.15, 0.08], [0.28, 0]] });
+    if (o.open) { bolt(t); this._creakHi(d, t + 0.18, 0.35, 1.4); swing(t + 0.2); bump(t + 0.55, 0.8); return 0.95; }
+    this._creakHi(d, t, 0.3); swing(t); bump(t + 0.3, 1); bolt(t + 0.45);
+    return 0.85;
+  }
+  // 물건 줍기: 손이 스치는 옷 소리 → 물건이 손에 닿는 작은 소리({ kind: 'metal'(기본) | 'paper' | 'glass' }) → 주머니에 넣음. 기본 머리 안
+  s_pickup(t, o) {
+    const d = this._hdest({ ...o, pos: o.pos ?? null }, 'pickup', 0.08), k = o.kind || 'metal', tk = t + 0.08;
+    this._rustle(d, t, 0.22, 0.9);
+    if (k === 'paper') { for (let i = 0; i < 8; i++) this._noise(d, t + 0.05 + Math.random() * 0.25, 0.03, { f: [{ type: 'bandpass', f: rnd(2000, 5500), q: rnd(0.8, 2) }], env: perc(rnd(0.04, 0.12), 0.001, rnd(0.008, 0.02)) }); }
+    else if (k === 'glass') { const f = rnd(2400, 3200); this._osc(d, tk, 0.15, { f, env: perc(0.03, 0.001, 0.12) }); this._osc(d, tk, 0.1, { f: f * 2.71, env: perc(0.015, 0.001, 0.07) }); this._noise(d, tk, 0.01, { f: [{ type: 'highpass', f: 3000 }], env: perc(0.15, 0.0005, 0.008) }); }
+    else { this._noise(d, tk, 0.012, { f: [{ type: 'bandpass', f: rnd(2600, 3400), q: 4 }], env: perc(0.3, 0.0005, 0.01) }); this._osc(d, tk, 0.05, { f: rnd(1800, 2300), env: perc(0.04, 0.001, 0.04) }); }
+    this._rustle(d, t + 0.3, 0.25, 0.7);
+    return 0.65;
+  }
+  // 제어반에 퓨즈: 쇠 집게에 밀려 들어가는 마찰 → 세라믹 '똑'(단단하고 짧음) + 집게 '찰칵' → 계전기 '탁' → 전기 웅웅(120Hz)이 켜졌다 가라앉음
+  s_fuseIn(t, o) {
+    const d = this._hdest(o, 'fuseIn', 0.18), tk = t + 0.12, tr = tk + rnd(0.28, 0.36), th = tr + 0.02, hd = 1.9;
+    this._scrape(d, t, 0.12, 0.08, 2400);
+    this._osc(d, tk, 0.03, { f: 1850, env: perc(0.25, 0.0005, 0.022) }); this._osc(d, tk, 0.02, { f: 3300, env: perc(0.12, 0.0005, 0.014) });
+    this._noise(d, tk, 0.02, { f: [{ type: 'bandpass', f: 1300, q: 3 }], env: perc(0.5, 0.0005, 0.016) });
+    this._noise(d, tk + 0.006, 0.01, { f: [{ type: 'bandpass', f: 4200, q: 8 }], env: perc(0.3, 0.0004, 0.008) });
+    this._noise(d, tr, 0.012, { f: [{ type: 'bandpass', f: 2200, q: 5 }], env: perc(0.4, 0.0005, 0.01) }); this._osc(d, tr, 0.05, { f: 240, f2: 150, env: perc(0.2, 0.001, 0.045) });
+    this._osc(d, th, hd, { wave: this.humWave, f: 120, env: [[0, 0], [0.35, 0.04], [1.2, 0.03], [hd, 0]] });
+    this._osc(d, th, hd, { type: 'sawtooth', f: 120, lp: 1800, env: [[0, 0], [0.05, 0.014], [0.3, 0.006], [hd, 0]] });
+    return th - t + hd + 0.1;
+  }
+  // 셔터 열쇠: 꽂으며 핀이 톡톡 → 돌리는 마찰 → 캠이 넘어가는 '철컥'
+  s_keyTurn(t, o) {
+    const d = this._hdest(o, 'keyTurn', 0.12), tt = t + 0.28, tc = tt + 0.13;
+    this._scrape(d, t, 0.16, 0.05, 3300);
+    for (let i = 0; i < 5; i++) this._noise(d, t + 0.02 + i * rnd(0.022, 0.032), 0.006, { f: [{ type: 'bandpass', f: rnd(3200, 4600), q: 6 }], env: perc(0.2, 0.0004, 0.005) });
+    this._noise(d, tt, 0.14, { f: [{ type: 'bandpass', f: 1500, q: 1.5 }], env: [[0, 0], [0.04, 0.05], [0.14, 0]] });
+    this._noise(d, tc, 0.03, { f: [{ type: 'bandpass', f: 1100, q: 5 }], env: perc(0.6, 0.0006, 0.028) });
+    this._noise(d, tc, 0.006, { f: [{ type: 'highpass', f: 3000 }], env: perc(0.35, 0.0003, 0.005) });
+    this._osc(d, tc, 0.07, { f: 260, f2: 150, env: perc(0.25, 0.001, 0.06) });
+    return tc - t + 0.3;
+  }
+  // 사원증 인증(제어반 단말기): 교통카드 '삑'(beep)과 같은 사각파 음색으로 짧게 올라가는 '삐빅'. { deny:true } = 낮게 두 번(안 됨)
+  s_cardBeep(t, o) {
+    const d = this._hdest(o, 'cardBeep', 0.18);
+    for (const [dt, f, len] of o.deny ? [[0, 520, 0.11], [0.16, 520, 0.11]] : [[0, 1040, 0.065], [0.085, 1560, 0.11]]) {
+      const env = [[0, 0], [0.002, 0.2], [len - 0.006, 0.2], [len, 0]];
+      this._osc(d, t + dt, len, { type: 'square', f, lp: 5200, env }); this._osc(d, t + dt, len, { f: f * 3, env: scl(env, 0.12) });
+    }
+    return 0.4;
+  }
+  // 셔터 모터 { dur(기본 15초) }: 계전기 '탁' → 모터가 0.6초에 걸쳐 돌기 시작(60Hz 계열 으르렁 + 기어 윙) + 기어·드럼 갈림(거칠게 떨림)
+  //  + 셔터 살이 드럼을 넘어가는 '착착'(0.17초) + 체인 '짤그랑'(반복 버퍼). dur초에 감속하며 '덜컥' 멈춤.
+  //  반환 핸들의 stop(fade = 0.6) = 그 자리에서 감속하며 멈춤('덜컥' 포함). stopAll은 바로 끊음
+  s_shutterMotor(t, o) {
+    const c = this.ctx, dur = clamp(+(o.dur ?? 15) || 15, 1, 120), d = this._hdest(o, 'shutterMotor', 0.35), end = t + dur;
+    this._noise(d, t, 0.012, { f: [{ type: 'bandpass', f: 2000, q: 5 }], env: perc(0.5, 0.0005, 0.01) });
+    this._osc(d, t, 0.08, { f: 150, f2: 90, env: perc(0.35, 0.001, 0.07) });
+    const body = gn(c, 0); body.connect(d); body.gain.setValueAtTime(0, t); body.gain.linearRampToValueAtTime(1, t + 0.5);
+    const M = { d, body, oscs: [], end, stopped: false };
+    for (const [f, type, lp, g] of [[59, 'sawtooth', 520, 0.16], [118.5, 'square', 900, 0.05], [742, 'triangle', 0, 0.012]]) {
+      const s = c.createOscillator(); s.type = type; s.frequency.setValueAtTime(f * 0.35, t); s.frequency.exponentialRampToValueAtTime(f, t + 0.6);
+      let n = s; if (lp) { const b = biq(c, 'lowpass', lp, 0.8); s.connect(b); n = b; }
+      const gg = gn(c, g); n.connect(gg); gg.connect(body);
+      if (f > 700) this._lfo(3.1, f * 0.01, s.frequency, t, end + 0.8);
+      s.start(t); s.stop(end + 0.8); this._reg(s); M.oscs.push([s, f]);
+    }
+    const rough = gn(c, 0.7); rough.connect(body); this._lfo(9, 0.25, rough.gain, t, end + 0.8); this._lfo(23, 0.15, rough.gain, t, end + 0.8);
+    this._noise(rough, t + 0.1, dur + 0.6, { buf: 'brown', f: [{ type: 'bandpass', f: 280, q: 1.1 }], env: [[0, 0], [0.5, 0.55], [dur + 0.6, 0.55]] });
+    this._noise(rough, t + 0.1, dur + 0.6, { buf: 'pink', f: [{ type: 'bandpass', f: 1500, q: 1.4 }], env: [[0, 0], [0.5, 0.08], [dur + 0.6, 0.08]] });
+    for (const [buf, g, rate] of [[this._hbuf('slats'), 0.32, 1], [this._hbuf('chain'), 0.16, rnd(0.95, 1.05)]]) {
+      const s = c.createBufferSource(); s.buffer = buf; s.loop = true; s.playbackRate.value = rate;
+      const gg = gn(c, 0); gg.gain.setValueAtTime(0, t); gg.gain.linearRampToValueAtTime(g, t + 0.8);
+      s.connect(gg); gg.connect(body); s.start(t + 0.2, Math.random() * buf.duration); s.stop(end + 0.8); this._reg(s);
+    }
+    this._motorWind(M, end, 0.6);
+    this._onH = (h) => { h.motor = M; h.stop = (fade = 0.6) => this._motorStop(h, fade); };
+    return dur + 1.2;
+  }
+  _motorWind(M, at, fade) { // 감속: 몸통 게인·모터 주파수를 내리고 '덜컥'
+    const p = M.body.gain; hold(p, at); p.linearRampToValueAtTime(0, at + fade);
+    for (const [s, f0] of M.oscs) { const f = s.frequency; hold(f, at); f.exponentialRampToValueAtTime(f0 * 0.4, at + fade); }
+    const d = M.d, tc = at + fade * 0.75;
+    this._osc(d, tc, 0.3, { f: 70, f2: 40, env: perc(0.45, 0.002, 0.28) });
+    this._noise(d, tc, 0.05, { f: [{ type: 'bandpass', f: 1000, q: 3 }], env: perc(0.4, 0.0008, 0.045) });
+  }
+  _motorStop(h, fade) {
+    const M = h.motor, t = this.now(); if (!M || M.stopped || t >= M.end) return;
+    M.stopped = true;
+    const prev = this._col; this._col = null; this._motorWind(M, t, Math.max(0.05, fade)); this._col = prev;   // 새 '덜컥'은 핸들 밖(아래 소스 정리에 안 걸리게)
+    for (const s of h.srcs) { try { s.stop(t + fade + 0.05); } catch (e) { /* 이미 멈춤 */ } }   // 예약해 둔 끝 '덜컥'(end)도 안 남
+    h.t1 = t + fade + 0.4; this.active.delete(h);
+  }
+  // 셔터가 끝까지 올라가(또는 멈춰) 섬: 모터가 끊기는 '덜컥' + 살들이 차례로 내려앉는 '착착착' + 쇠 울림
+  s_shutterStop(t, o) {
+    const d = this._hdest(o, 'shutterStop', 0.4);
+    this._osc(d, t, 0.5, { f: 64, f2: 36, env: perc(0.8, 0.002, 0.45) });
+    this._noise(d, t, 0.25, { buf: 'brown', f: [{ type: 'lowpass', f: 500 }], env: perc(0.8, 0.0015, 0.22) });
+    this._noise(d, t, 0.04, { f: [{ type: 'bandpass', f: 1200, q: 3 }], env: perc(0.5, 0.0006, 0.035) });
+    let tt = t + 0.06;
+    for (let i = 0; i < 7; i++) {
+      const v = 0.55 * Math.pow(0.78, i) * rnd(0.85, 1.1);
+      this._noise(d, tt, 0.03, { f: [{ type: 'bandpass', f: rnd(800, 1100), q: 4 }], env: perc(v, 0.0006, 0.026) });
+      this._osc(d, tt, 0.05, { f: rnd(130, 160), f2: 100, env: perc(v * 0.4, 0.001, 0.045) });
+      tt += rnd(0.045, 0.075) * (1 + i * 0.12);
+    }
+    for (const [f, g, dk] of [[96, 0.12, 0.9], [233, 0.06, 0.6], [389, 0.04, 0.45], [611, 0.03, 0.3]]) this._osc(d, t, dk + 0.05, { f: f * rnd(0.98, 1.02), env: perc(g, 0.003, dk) });
+    return 1.5;
+  }
+  // 던짐: 팔을 휘두르는 '휙'(대역이 올라갔다 사라짐) + 옷 스침. 기본 머리 안
+  s_throwWhoosh(t, o) {
+    const d = this._hdest({ ...o, pos: o.pos ?? null }, 'throwWhoosh', 0.05), D = rnd(0.24, 0.32);
+    this._noise(d, t, D, { buf: 'pink', f: [{ type: 'bandpass', f: 300, f2: 1300, ft: D * 0.6, q: 1.1 }], env: [[0, 0], [D * 0.55, 0.4], [D, 1e-4, 'e']] });
+    this._noise(d, t + D * 0.3, D * 0.7, { f: [{ type: 'bandpass', f: 2200, f2: 3400, q: 1.5 }], env: [[0, 0], [D * 0.3, 0.05], [D * 0.7, 1e-4, 'e']] });
+    this._rustle(d, t, 0.25, 0.6);
+    return D + 0.2;
+  }
+  s_canLand(t, o) { // 빈 캔이 타일에 떨어져 '땡-땡-땡' 튀고 굴러감(합성 버퍼 3가지 중 하나)
+    const d = this._hdest(o, 'canLand', 0.35), B = this._hbuf('can'), b = B[Math.floor(Math.random() * B.length)];
+    this._bufPlay(d, b, t, rnd(0.94, 1.06));
+    return b.duration + 0.3;
+  }
+  s_bottleBreak(t, o) { // 유리병이 깨짐 '쨍그랑' + 조각이 흩어짐(합성 버퍼 2가지 중 하나) + 바닥 '쿵'
+    const d = this._hdest(o, 'bottleBreak', 0.45), B = this._hbuf('glass'), b = B[Math.floor(Math.random() * B.length)];
+    this._bufPlay(d, b, t, rnd(0.95, 1.05));
+    this._osc(d, t, 0.12, { f: 120, f2: 70, env: perc(0.3, 0.002, 0.1) });
+    return b.duration + 0.4;
+  }
+  // 참던 숨이 터짐(숨소리만, 목소리 없음): 입술이 터지는 '푸' + 세게 내쉼 → 급히 들이쉼 '헉' → 거친 숨 세 번이 잦아듦. 기본 머리 안
+  s_gasp(t, o) {
+    const d = this._hdest({ ...o, pos: o.pos ?? null }, 'gasp', 0.06), ti = t + 0.4, di = 0.38;
+    this._noise(d, t, 0.012, { buf: 'brown', f: [{ type: 'lowpass', f: 900 }], env: perc(0.5, 0.001, 0.01) });
+    this._noise(d, t + 0.005, 0.34, { buf: 'pink', f: [{ type: 'bandpass', f: 1000, f2: 600, q: 0.8 }], env: [[0, 0], [0.02, 0.5], [0.1, 0.32], [0.34, 1e-4, 'e']] });
+    this._noise(d, t + 0.005, 0.25, { buf: 'brown', f: [{ type: 'lowpass', f: 350 }], env: [[0, 0], [0.02, 0.35], [0.25, 1e-4, 'e']] });
+    this._noise(d, ti, di, { buf: 'pink', f: [{ type: 'bandpass', f: 1300, f2: 2200, q: 1.1 }, { type: 'highpass', f: 500 }], env: [[0, 0], [0.06, 0.4], [di * 0.6, 0.3], [di, 0]] });
+    let tt = ti + di + 0.08;
+    for (let i = 0; i < 3; i++) {
+      const v = 0.55 * Math.pow(0.7, i), ex = rnd(0.28, 0.36), inn = rnd(0.24, 0.3);
+      this._noise(d, tt, ex, { buf: 'pink', f: [{ type: 'bandpass', f: 800, f2: 520, q: 0.8 }], env: [[0, 0], [0.04, 0.4 * v], [ex, 1e-4, 'e']] });
+      this._noise(d, tt + ex + 0.03, inn, { buf: 'pink', f: [{ type: 'bandpass', f: 1250, f2: 1700, q: 1 }, { type: 'highpass', f: 450 }], env: [[0, 0], [inn * 0.6, 0.26 * v], [inn, 0]] });
+      tt += ex + inn + 0.07;
+    }
+    return tt - t + 0.1;
+  }
+  // 뛰고 난 헐떡임(숨소리만) { dur = 4 }: 빠른 날숨·들숨이 점점 느려지고 잦아듦. 기본 머리 안
+  s_pant(t, o) {
+    const d = this._hdest({ ...o, pos: o.pos ?? null }, 'pant', 0.05), D = clamp(+(o.dur ?? 4) || 4, 0.6, 12);
+    let tt = t;
+    while (tt < t + D - 0.3) {
+      const u = (tt - t) / D, k = 1 - 0.55 * u, per = 0.42 + 0.18 * u, ex = per * 0.52 * rnd(0.9, 1.1), inn = per * 0.4 * rnd(0.9, 1.1);
+      this._noise(d, tt, ex, { buf: 'pink', f: [{ type: 'bandpass', f: rnd(700, 850), f2: 520, q: 0.8 }], env: [[0, 0], [0.03, 0.42 * k], [ex, 1e-4, 'e']] });
+      this._noise(d, tt + ex + 0.02, inn, { buf: 'pink', f: [{ type: 'bandpass', f: rnd(1150, 1350), f2: 1650, q: 1 }, { type: 'highpass', f: 450 }], env: [[0, 0], [inn * 0.7, 0.3 * k], [inn, 0]] });
+      tt += per * rnd(0.95, 1.08);
+    }
+    return tt - t + 0.2;
+  }
+  // 무거운 쇠창살이 콘크리트에 끌림 { dur = 2.2 }: 들릴 때 '철컹' → '끄으윽' 긁힘(끈적-미끄럼, 가끔 높은 쇳소리 '끼익') → 놓일 때 '철컹'. 울림 많이(먼 막다른 통로)
+  s_grate(t, o) {
+    const c = this.ctx, d = this._hdest(o, 'grate', 0.5), D = clamp(+(o.dur ?? 2.2) || 2.2, 0.8, 6), ts = t + 0.18;
+    const clank = (tt, v) => {
+      for (const [f, g, dk] of [[383, 0.14, 0.55], [611, 0.1, 0.4], [1147, 0.06, 0.25], [1723, 0.04, 0.18]]) this._osc(d, tt, dk + 0.05, { f: f * rnd(0.98, 1.02), env: perc(g * v, 0.001, dk) });
+      this._noise(d, tt, 0.05, { f: [{ type: 'bandpass', f: 900, q: 1.5 }], env: perc(0.5 * v, 0.0008, 0.045) });
+      this._osc(d, tt, 0.2, { f: 85, f2: 50, env: perc(0.5 * v, 0.002, 0.18) });
+    };
+    clank(t, 1);
+    const sl = gn(c, 0), n = Math.max(8, Math.round(D / 0.018)), cv = new Float32Array(n);
+    for (let i = 0; i < n; i++) cv[i] = Math.min(1, i / 6) * Math.min(1, (n - i) / 8) * (Math.random() < 0.6 ? rnd(0.55, 1) : rnd(0.05, 0.3));
+    sl.gain.setValueCurveAtTime(cv, ts, D); sl.connect(d);
+    this._noise(sl, ts, D, { buf: 'brown', f: [{ type: 'bandpass', f: 230, q: 0.9 }], env: [[0, 0.9], [D, 0.9]] });
+    this._noise(sl, ts, D, { f: [{ type: 'bandpass', f: 1500, q: 1.3 }], env: [[0, 0.12], [D, 0.12]] });
+    const sq = gn(c, 0), m = Math.max(4, Math.round(D / 0.05)), cq = new Float32Array(m);
+    for (let i = 0; i < m; i++) cq[i] = Math.random() < 0.22 ? rnd(0.3, 1) : 0;
+    sq.gain.setValueCurveAtTime(cq, ts, D); sq.connect(d);
+    for (const [f, g] of [[2870, 0.025], [4120, 0.015]]) this._osc(sq, ts, D, { f: f * rnd(0.97, 1.03), env: [[0, g], [D, g]] });
+    clank(ts + D + 0.02, 0.8);
+    return D + 0.9;
+  }
+  // 잡힘: 덮치는 낮은 충격(서브 '쿵' + 찌그러진 덩어리 + 터짐) → 0.12초 뒤 찢기는 소리(젖은 마찰, 불규칙 — 합성 버퍼) → 낮은 울림. 기본 머리 안
+  s_kill(t, o) {
+    const c = this.ctx, d = this._hdest({ ...o, pos: o.pos ?? null }, 'kill', 0.3);
+    if (!this.killCurve) this.killCurve = driveCurve(3.5);
+    const pre = gn(c, 1), sh = c.createWaveShaper(), post = gn(c, 0.6); sh.curve = this.killCurve; pre.connect(sh); sh.connect(post); post.connect(d);
+    this._osc(pre, t, 1.2, { f: 46, f2: 24, ft: 0.9, env: [[0, 0], [0.004, 0.9], [1.2, 1e-4, 'e']] });
+    this._noise(pre, t, 0.5, { buf: 'brown', f: [{ type: 'lowpass', f: 700, f2: 120, ft: 0.4 }], env: [[0, 0], [0.003, 1.0], [0.5, 1e-4, 'e']] });
+    this._noise(d, t, 0.05, { f: [{ type: 'bandpass', f: 1800, q: 0.7 }], env: perc(0.6, 0.0005, 0.045) });
+    this._bufPlay(d, this._hbuf('tear'), t + 0.12, rnd(0.95, 1.05), 0.9);
+    this._noise(d, t + 0.3, 1.6, { buf: 'brown', f: [{ type: 'lowpass', f: 160 }], env: [[0, 0], [0.1, 0.4], [1.6, 1e-4, 'e']] });
+    return 2.1;
+  }
+  // 무전기 잡음 한 번(크게): '칙' → 0.6~1.2초 거친 잡음(지지직이 7~13Hz로 끊기고 탁탁 튐) → 닫히는 '칙'. 무전 대역. 기본 머리 안(허리춤 무전기)
+  s_radioCrackle(t, o) {
+    const c = this.ctx, D = rnd(0.6, 1.2), r = this._radioChain(this._hdest({ ...o, pos: o.pos ?? null }, 'radioCrackle', 0.1));
+    this._squelch(r, t, false);
+    const s = c.createBufferSource(); s.buffer = this.staticBuf; s.loop = true; s.playbackRate.value = rnd(0.9, 1.15);
+    const g = gn(c, 0); this._env(g.gain, t + 0.04, [[0, 0], [0.02, 0.55], [D * 0.5, 0.42], [D - 0.05, 0.5], [D, 0]]);
+    const am = gn(c, 0.7); this._lfo(rnd(7, 13), 0.3, am.gain, t, t + D + 0.1, 'square');
+    s.connect(am); am.connect(g); g.connect(r); s.start(t + 0.04, Math.random()); s.stop(t + D + 0.1); this._reg(s);
+    for (let i = 0; i < 6; i++) this._noise(r, t + 0.06 + Math.random() * (D - 0.1), 0.006, { f: [{ type: 'highpass', f: 1500 }], env: perc(rnd(0.4, 0.9), 0.0004, 0.005) });
+    this._squelch(r, t + D + 0.04, true);
+    return D + 0.35;
+  }
+
+  // ── 계속 도는 층(hunt): heart(v) · chase(v) · tunnel(on) ──
+  // 실제 재생은 50ms 타이머 하나가 0.3초 앞까지 예약(_huntPump), 오프라인 검사는 검사 쪽이 _huntPump를 부름. 층이 하나도 없으면 타이머도 없음.
+  // 매 프레임 불러도 됨(값이 바뀔 때만 게인을 움직이고, 노드는 층을 켤 때 한 번 만듦 — 북·심장 박·물방울만 그때그때 BufferSource 하나씩).
+  _huntTick() {
+    if (!this.rt || this._htimer || !(this.hb || this.ch || this.tun)) return;
+    this._htimer = setInterval(() => {
+      if (!(this.hb || this.ch || this.tun)) { clearInterval(this._htimer); this._htimer = null; return; }
+      if (this.running) this._huntPump(this.ctx.currentTime + 0.3);
+    }, 50);
+  }
+  _huntPump(until) { if (this.hb) this._heartPump(until); if (this.ch) this._chasePump(until); if (this.tun) this._tunnelPump(until); }
+  _layerSrc(L, s) { L.srcs.push(s); s.onended = () => { const i = L.srcs.indexOf(s); if (i >= 0) L.srcs.splice(i, 1); }; }
+  _layerEnd(L, fade) { // 층 하나 끄기: 출력 게인을 fade초에 0으로, 그 뒤 소스 정리
+    const t = this.now(), p = L.out.gain; hold(p, t); p.linearRampToValueAtTime(0, t + Math.max(0.01, fade));
+    for (const s of L.srcs) { try { s.stop(t + fade + 0.03); } catch (e) { /* 이미 멈춤 */ } }
+  }
+  // 심장(플레이어 몸 안, 방향 없음): v 0..1 → 분당 62~150번, 크기 v^0.7, 'lub-dub' 간격 0.30→0.22초. 0이면 박이 멎고 1.5초 뒤 층을 정리.
+  // 효과음 버스로(환경음 hush의 영향 없음 — '그것'이 가까이 있다는 단서)
+  heart(v) {
+    v = clamp(+v || 0, 0, 1);
+    const t = this.now(); let H = this.hb;
+    if (!H) { if (!(v > 0)) return; H = this.hb = this._heartStart(t); }
+    H.v = v; if (v > 0) H.zeroAt = null; else if (H.zeroAt == null) H.zeroAt = t;
+    this._heartPump(this.ctx.currentTime + 0.3); this._huntTick();
+  }
+  _heartStart(t) {
+    const c = this.ctx, H = { v: 0, srcs: [], next: t + 0.03, zeroAt: null, lub: this._hbuf('lub'), dub: this._hbuf('dub'), beats: [] };
+    H.out = gn(c, LV3.heart); const lp = biq(c, 'lowpass', 420, 0.7); H.out.connect(lp); lp.connect(this.sfx);
+    return H;
+  }
+  _heartPump(until) {
+    const H = this.hb; if (!H) return;
+    const now = this.ctx.currentTime;
+    if (H.zeroAt != null && now > H.zeroAt + HEART.end) { this._heartEnd(0.05); return; }
+    if (H.next < now) H.next = now + 0.01;
+    while (H.next < until) {
+      if (!(H.v > 0)) { H.next = until; break; }
+      const v = H.v, per = 60 / (HEART.bpm0 + (HEART.bpm1 - HEART.bpm0) * v), a = Math.pow(v, 0.7), gap = HEART.gap0 + (HEART.gap1 - HEART.gap0) * v;
+      for (const [buf, k, dt] of [[H.lub, 1, 0], [H.dub, 0.62, gap]]) {
+        const s = this.ctx.createBufferSource(), g = gn(this.ctx, a * k); s.buffer = buf; s.connect(g); g.connect(H.out); s.start(H.next + dt); this._layerSrc(H, s);
+      }
+      if (H.beats.length > 64) H.beats.splice(0, 32);
+      H.beats.push(H.next); H.next += per * rnd(0.97, 1.03);
+    }
+  }
+  _heartEnd(fade = 0.1) { const H = this.hb; if (!H) return; this.hb = null; this._layerEnd(H, fade); }
+  // 추격 층: 낮은 북(8분음표 칸, 분당 78~134 — v < 0.5면 '쿵 … 쿵', 높으면 엇박 작은 북까지) + 긁는 현(반음씩 붙은 톱니 넷, 브리지 가까이 긁는 밝은 대역,
+  // 7·11Hz 떨림, 송진 잡음, 아주 느린 음높이 흔들림) + 41Hz 깔림. 세 묶음의 크기가 v를 0.35초 시상수로 따라감. 환경음 버스로(hush를 따름)
+  chase(v) {
+    v = clamp(+v || 0, 0, 1);
+    const t = this.now(); let C = this.ch;
+    if (!C) { if (!(v > 0)) return; C = this.ch = this._chaseStart(t); }
+    if (Math.abs(v - C.v) > 0.004 || (v === 0) !== (C.v === 0)) { C.v = v; this._chaseMix(C, t); }
+    if (v > 0) C.zeroAt = null; else if (C.zeroAt == null) C.zeroAt = t;
+    this._chasePump(this.ctx.currentTime + 0.3); this._huntTick();
+  }
+  _chaseStart(t) {
+    const c = this.ctx, C = { v: 0, srcs: [], next: t + 0.05, step: 0, zeroAt: null, drumBuf: this._hbuf('drum'), tomBuf: this._hbuf('tom') }, prev = this._col;
+    this._col = C.srcs;
+    C.out = gn(c, LV3.chase); C.out.connect(this.amb);
+    C.drum = gn(c, 0); C.drum.connect(C.out);
+    C.str = gn(c, 0); C.str.connect(C.out);
+    const trem = gn(c, 0.75), hp = biq(c, 'highpass', 140, 0.7), pk = biq(c, 'peaking', 2600, 1.2, 7), lp = biq(c, 'lowpass', 5200, 0.6);
+    trem.connect(hp); hp.connect(pk); pk.connect(lp); lp.connect(C.str);
+    this._lfo(7.3, 0.25, trem.gain, t); this._lfo(11.1, 0.12, trem.gain, t);
+    const dl = c.createOscillator(), dg = gn(c, 22); dl.frequency.value = 0.07; dl.connect(dg); dl.start(t); this._reg(dl);   // 느린 음높이 흔들림(±22센트)
+    for (const [f, g] of [[98.0, 0.07], [103.83, 0.06], [146.83, 0.05], [155.56, 0.045]]) {
+      const s = c.createOscillator(), gg = gn(c, g); s.type = 'sawtooth'; s.frequency.value = f; s.detune.value = rnd(-8, 8); dg.connect(s.detune);
+      s.connect(gg); gg.connect(trem); s.start(t); this._reg(s);
+    }
+    const bow = this._loopSrc('pink', t), bb = biq(c, 'bandpass', 2300, 1.6), bg = gn(c, 0.05); bow.connect(bb); bb.connect(bg); bg.connect(trem); this._lfo(13.7, 0.03, bg.gain, t);
+    C.low = gn(c, 0); const lo = c.createOscillator(); lo.frequency.value = 41.2; lo.connect(C.low); C.low.connect(C.out); lo.start(t); this._reg(lo);
+    this._col = prev;
+    return C;
+  }
+  _chaseMix(C, t) {
+    const v = C.v, sm = (a, b) => { const x = clamp((v - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+    for (const [g, val] of [[C.drum, (0.35 + 0.65 * v) * sm(0.02, 0.3)], [C.str, 0.9 * sm(0.25, 0.95)], [C.low, 0.12 * sm(0, 0.5)]]) { hold(g.gain, t); g.gain.setTargetAtTime(val, t, CHASE.tau); }
+  }
+  _chasePump(until) {
+    const C = this.ch; if (!C) return;
+    const now = this.ctx.currentTime;
+    if (C.zeroAt != null && now > C.zeroAt + CHASE.end) { this._chaseEnd(0.2); return; }
+    if (C.next < now) C.next = now + 0.01;
+    while (C.next < until) {
+      const v = C.v, e = 60 / (CHASE.bpm0 + (CHASE.bpm1 - CHASE.bpm0) * v) / 2, k = C.step % 8;
+      const a = (v < 0.5 ? [1, 0, 0, 0, 0.55, 0, 0, 0] : [1, 0, 0.45, 0, 0.8, 0, 0.45, 0.3])[k];
+      if (a > 0 && v > 0) {
+        const s = this.ctx.createBufferSource(), g = gn(this.ctx, a); s.buffer = k === 0 || k === 4 ? C.drumBuf : C.tomBuf; s.playbackRate.value = rnd(0.97, 1.03);
+        s.connect(g); g.connect(C.drum); s.start(C.next); this._layerSrc(C, s);
+      }
+      C.step++; C.next += e;
+    }
+  }
+  _chaseEnd(fade = 0.2) { const C = this.ch; if (!C) return; this.ch = null; this._layerEnd(C, fade); }
+  // 터널 환경음: 역 환경음(ambience 층)을 TUN.station배로 내리고 이 층을 올림(fade초, 기본 2초). 먼 바람(좌우로 흐르는 낮은 쉬이 + 아주 작은 휘이),
+  // 바닥 우르릉, 물방울 '똑'(0.2~3초마다, 좌우 아무 데나, 긴 울림), 먼 쇠 삐걱(14~32초마다, 거의 울림만). 환경음 버스로(hush·silence·게임오버를 따름)
+  tunnel(on, o = {}) {
+    const t = this.now(), fade = Math.max(0.05, +(o.fade ?? TUN.fade) || TUN.fade), st = this.ambSt.gain;
+    hold(st, t); st.setTargetAtTime(on ? TUN.station : 1, t, fade / 3);
+    let U = this.tun;
+    if (on) {
+      if (!U) U = this.tun = this._tunnelStart(t);
+      U.on = true; U.offAt = null; hold(U.out.gain, t); U.out.gain.setTargetAtTime(1, t, fade / 3);
+      this._huntTick();
+    } else if (U) { U.on = false; U.offAt = t + fade * 1.6; hold(U.out.gain, t); U.out.gain.setTargetAtTime(0, t, fade / 3); }
+  }
+  _tunnelStart(t) {
+    const c = this.ctx, U = { srcs: [], on: true, offAt: null, nextDrip: t + rnd(0.3, 1.0), nextCreak: t + rnd(5, 12), drips: this._hbuf('drip'), creaks: this._hbuf('creak') }, prev = this._col;
+    this._col = U.srcs;
+    U.out = gn(c, 0); U.out.connect(this.amb);
+    if (!this.farIR) this.farIR = makeFarIR(c, 3.6);
+    U.rev = c.createConvolver(); U.rev.buffer = this.farIR; const rg = gn(c, 0.9); U.rev.connect(rg); rg.connect(U.out);
+    const w = this._loopSrc('pink', t), wb = biq(c, 'bandpass', 230, 0.9), wg = gn(c, TUN.wind), wp = c.createStereoPanner();
+    w.connect(wb); wb.connect(wg); wg.connect(wp); wp.connect(U.out);
+    this._lfo(0.05, 60, wb.frequency, t); this._lfo(0.031, TUN.wind * 0.5, wg.gain, t); this._lfo(0.083, TUN.wind * 0.2, wg.gain, t); this._lfo(0.021, 0.6, wp.pan, t);
+    const w2 = this._loopSrc('pink', t), w2b = biq(c, 'bandpass', 620, 1.4), w2g = gn(c, TUN.whistle); w2.connect(w2b); w2b.connect(w2g); w2g.connect(U.out); this._lfo(0.043, TUN.whistle * 0.7, w2g.gain, t);
+    const r = this._loopSrc('brown', t), rl = biq(c, 'lowpass', 75, 0.7), rgn = gn(c, TUN.rumble); r.connect(rl); rl.connect(rgn); rgn.connect(U.out); this._lfo(0.017, TUN.rumble * 0.4, rgn.gain, t);
+    this._col = prev;
+    return U;
+  }
+  _tunnelPump(until) {
+    const U = this.tun; if (!U) return;
+    const now = this.ctx.currentTime, c = this.ctx;
+    if (!U.on && U.offAt != null && now > U.offAt) { this._tunnelEnd(0.05); return; }
+    if (U.nextDrip < now) U.nextDrip = now + rnd(0.1, 0.6);
+    while (U.nextDrip < until) {
+      if (U.on) { // 물방울: 좌우 아무 데나, 마른 소리 조금 + 긴 울림
+        const s = c.createBufferSource(), g = gn(c, TUN.drip * rnd(0.3, 1)), p = c.createStereoPanner(), sg = gn(c, 0.9);
+        s.buffer = U.drips[Math.floor(Math.random() * U.drips.length)]; s.playbackRate.value = rnd(0.85, 1.2); p.pan.value = rnd(-0.9, 0.9);
+        s.connect(g); g.connect(p); p.connect(U.out); g.connect(sg); sg.connect(U.rev); s.start(U.nextDrip); this._layerSrc(U, s); U.nDrip = (U.nDrip || 0) + 1;
+      }
+      U.nextDrip += Math.random() < 0.25 ? rnd(0.15, 0.4) : rnd(0.8, 3.0);
+    }
+    if (U.nextCreak < now) U.nextCreak = now + rnd(3, 8);
+    if (U.nextCreak < until) {
+      if (U.on) { // 먼 쇠 삐걱: 어둡게, 거의 울림만
+        const s = c.createBufferSource(), lp = biq(c, 'lowpass', 1500, 0.7), g = gn(c, TUN.creak), p = c.createStereoPanner(), dry = gn(c, 0.25);
+        s.buffer = U.creaks[Math.floor(Math.random() * U.creaks.length)]; s.playbackRate.value = rnd(0.8, 1.1); p.pan.value = rnd(-0.8, 0.8);
+        s.connect(lp); lp.connect(g); g.connect(U.rev); g.connect(dry); dry.connect(p); p.connect(U.out); s.start(U.nextCreak); this._layerSrc(U, s);
+      }
+      U.nextCreak += rnd(14, 32);
+    }
+  }
+  _tunnelEnd(fade = 0.1, station = false) { // station: 역 환경음 배율도 1로 되돌림(게임오버)
+    if (station) { const st = this.ambSt.gain, t = this.now(); hold(st, t); st.setTargetAtTime(1, t, Math.max(0.01, fade) / 3); }
+    const U = this.tun; if (!U) return; this.tun = null; this._layerEnd(U, fade);
+  }
+
   // ── 환경음 ──
   ambience(on, o = {}) {
     const t = this.now();
     if (!on) { this._killAmb(t, t + (o.fade ?? 0.8)); return; }
     if (this.layers) return;
     const c = this.ctx, g = {};
-    for (const k of ['fan', 'hum', 'tunnel', 'esc']) { g[k] = gn(c, 0); g[k].connect(this.amb); }
+    for (const k of ['fan', 'hum', 'tunnel', 'esc']) { g[k] = gn(c, 0); g[k].connect(this.ambSt); }
     const Ly = this.layers = { g, srcs: [], humOsc: null }, prev = this._col;
     this._col = Ly.srcs;
     // 환기 팬: 브라운 노이즈 저역 + 날개 웅(47Hz) + 덕트 바람 쉬익
@@ -1629,7 +2268,7 @@ export class Engine {
 
 // ── 게임이 쓰는 싱글턴 ─────────────────────────────────────────────────────────
 let E = null;
-const S = { volume: 0.8, violation: 0, amb: false, L: null, hush: false, hushFloor: HUSH_FLOOR, boost: false, paused: false, warned: new Set(), places: null, train: null };
+const S = { volume: 0.8, violation: 0, amb: false, L: null, hush: false, hushFloor: HUSH_FLOOR, boost: false, paused: false, warned: new Set(), places: null, train: null, heart: 0, chase: 0, tunnel: false };
 const wait = (sec) => new Promise((res) => setTimeout(res, Math.max(0, sec) * 1000));
 
 export const audio = {
@@ -1644,6 +2283,9 @@ export const audio = {
     if (S.L) E.setListener(S.L[0], S.L[1]);
     if (S.amb) E.ambience(true);
     if (S.train) E.train(S.train);
+    if (S.tunnel) E.tunnel(true, { fade: 0.3 });
+    if (S.heart) E.heart(S.heart);
+    if (S.chase) E.chase(S.chase);
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     return true;
   },
@@ -1671,7 +2313,7 @@ export const audio = {
   play(name, opts = {}) { // 반환: { stop(fade) } 또는 null(init 전·모르는 이름)
     if (!E) return null;
     if (!audio.has(name)) { if (!S.warned.has(name)) { S.warned.add(name); console.warn('[audio] 모르는 소리:', name); } return null; }
-    if (name === 'gameover') { S.amb = false; S.train = null; } // 게임오버는 환경음·열차 소리를 끔 → 다시 하기 때 ambience(true)·train(state)
+    if (name === 'gameover') { S.amb = false; S.train = null; S.heart = 0; S.chase = 0; S.tunnel = false; } // 게임오버는 환경음·열차·hunt 층을 끔 → 다시 하기 때 ambience(true)·train(state)·tunnel·heart·chase
     try { return E.play(name, opts || {}); } catch (e) { console.warn('[audio] play 실패', name, e); return null; }
   },
   voice(speaker, text, opts = {}) { // 끝날 때 resolve. init 전이면 소리 없이 같은 길이만큼 기다렸다 resolve
@@ -1685,7 +2327,15 @@ export const audio = {
   silence(seconds) { if (E) E.silence(seconds); },
   setViolation(n) { S.violation = clamp(Math.round(+n || 0), 0, 2); if (E) E.setViolation(S.violation); },
   setVolume(v) { S.volume = clamp(+v || 0, 0, 1); if (E) E.setVolume(S.volume); },
-  stopAll() { if (E) E.stopAll(); },
+  stopAll() { S.heart = 0; S.chase = 0; if (E) E.stopAll(); },   // (hunt) 심장·추격 층도 끔(다시 heart(v)·chase(v)를 부르면 다시 켜짐). 터널 환경음은 남음
+  // ── 「막차 이후」(hunt) 계속 도는 층. 매 프레임 불러도 됨. init 전이면 기억했다가 init 때 ──
+  // heart(v 0..1): 플레이어 심장 소리(0 = 끔, 1 = 분당 150번·가장 큼). 효과음 버스(hush 영향 없음)
+  heart(v) { S.heart = clamp(+v || 0, 0, 1); if (E) { try { E.heart(S.heart); } catch (e) { console.warn('[audio] heart 실패', e); } } },
+  // chase(v 0..1): 추격 긴장 층(낮은 북 + 긁는 현), v를 0.35초 시상수로 따라감, 0이면 2.5초 뒤 정리. 환경음 버스(hush를 따름)
+  chase(v) { S.chase = clamp(+v || 0, 0, 1); if (E) { try { E.chase(S.chase); } catch (e) { console.warn('[audio] chase 실패', e); } } },
+  // tunnel(on): 터널 환경음(물방울·먼 바람·먼 쇠 삐걱)으로 2초에 걸쳐 넘어감(역 환경음은 0.22배로). false면 되돌림
+  tunnel(on) { S.tunnel = !!on; if (E) { try { E.tunnel(S.tunnel); } catch (e) { console.warn('[audio] tunnel 실패', e); } } },
+  get huntState() { return { heart: S.heart, chase: S.chase, tunnel: S.tunnel }; },
   // 환경음 바닥만 서서히 floor(기본 0.12)까지 낮춤(on=true) / 되돌림. 효과음·대사는 그대로. init 전이면 기억했다가 적용
   // fade·floor는 생략·undefined·null이면 기본값(0.6초, 0.12) → 부르는 쪽은 hush(on, fade, floor) 한 줄로 넘기면 됨
   hush(on, fade, floor) { S.hush = !!on; if (on) S.hushFloor = floor ?? HUSH_FLOOR; if (E) E.hush(S.hush, fade, floor); },

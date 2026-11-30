@@ -1027,4 +1027,157 @@ def('city', 256, 64, { alpha: true }, (x, W, H) => {
 // 밤하늘(구 UV: 위 = 천정, 가운데 = 지평선). 불빛 없는 도시라 지평선만 아주 조금 밝음(실루엣이 읽히게)
 def('sky', 4, 32, {}, (x, W, H) => { for (let j = 0; j < H; j++) { const t = j / (H - 1), h = Math.max(0, 1 - Math.abs(t - 0.52) / 0.5); F(x, 0, j, W, 1, mixc('#040509', '#121620', Math.pow(h, 2.2))); } });
 def('signalY', 4, 4, {}, (x, W, H) => { F(x, 0, 0, W, H, '#1a1508'); F(x, 1, 1, 2, 2, '#ffc838'); });
+
+// ─────────────────────────────────────────────
+// 「막차 이후」(hunt, js/hunt/world.js): 숙직실·화장실·지하 2층 방·터널·빈터역(공사 중)·셔터 제어반·방송 패널
+// 숙직실 장판(누런 비닐 장판, 이음매와 눌린 자국)
+def('jangpan', 32, 32, { rep: [0.9, 0.9] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#a2823f'); speck(x, 0, 0, W, H, '#a2823f', 160, 0.07);
+  for (let i = 0; i < 6; i++) blot(x, RI(4, W - 4), RI(4, H - 4), RI(2, 5), RI(2, 4), '#8e7036', 0.5);
+  F(x, 0, 0, W, 1, '#7d6230'); for (let i = 0; i < W; i += 3) P(x, i, 1, '#b6954e');
+});
+// 화장실 벽 흰 타일(20cm) + 줄눈 때 / 바닥 작은 타일
+def('tileWhite', 32, 32, { rep: [0.8, 0.8] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#cfcdc2');
+  for (let j = 0; j < H; j += 8) for (let i = 0; i < W; i += 8) { F(x, i + 1, j + 1, 6, 6, sh('#d8d6cb', 1 + R(-0.03, 0.03))); P(x, i + 2, j + 2, '#e6e4da'); }
+  for (let i = 0; i < W; i += 8) { F(x, i, 0, 1, H, '#9a978a'); F(x, 0, i, W, 1, '#9a978a'); }
+  streaks(x, W, 0, 4, 28, '#8a7c58');
+});
+def('tileSmall', 32, 32, { rep: [0.6, 0.6] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#6f777a');
+  for (let j = 0; j < H; j += 4) for (let i = 0; i < W; i += 4) F(x, i, j, 3, 3, pick(['#8a9396', '#7f888b', '#959ea0', '#858d90']));
+  for (let i = 0; i < 5; i++) blot(x, RI(4, W - 4), RI(4, H - 4), RI(2, 5), RI(2, 4), '#4f5552', 0.4);
+});
+// 화장실 칸막이(베이지 합판) / 칸 문(잠금 표시·옷걸이·낙서)
+def('stallPanel', 16, 16, { rep: [1.0, 1.0] }, (x, W, H) => { F(x, 0, 0, W, H, '#ab9f80'); speck(x, 0, 0, W, H, '#ab9f80', 30, 0.06); line(x, 3, 9, 7, 8, '#7c735c'); });
+def('stallDoor', 24, 48, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#ab9f80'); speck(x, 0, 0, W, H, '#ab9f80', 50, 0.06);
+  F(x, 1, 1, W - 2, 1, '#bdb193'); F(x, 19, 22, 3, 3, '#7a7a74'); F(x, 20, 23, 1, 1, '#2f8a44');
+  F(x, 10, 6, 4, 2, '#6f6d66'); for (let i = 0; i < 3; i++) line(x, RI(3, 10), RI(28, 40), RI(8, 18), RI(28, 42), 'rgba(40,40,60,0.55)');
+  F(x, 0, H - 3, W, 3, '#8a7f64');
+});
+// 지하 2층 철문(회청색 페인트, 발차기 판, '관계자외 출입금지' 스티커)
+def('metalDoor', 32, 64, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#5b676b'); speck(x, 0, 0, W, H, '#5b676b', 70, 0.07);
+  F(x, 0, 0, W, 1, '#6d797d'); F(x, 0, 0, 1, H, '#4a5558');
+  F(x, 4, 9, 24, 12, '#e4e0d2'); F(x, 4, 9, 24, 1, '#b0302a');
+  text(x, '관계자외', 16, 9, 10, '#a8281f', { align: 'center', font: 'Galmuri9', maxW: 23 });
+  text(x, '출입금지', 16, 15, 10, '#2a2a2a', { align: 'center', font: 'Galmuri9', maxW: 23, sy: 0.6 });
+  F(x, 24, 31, 5, 2, '#b8bab4'); F(x, 26, 34, 2, 2, '#8f918b');
+  F(x, 0, 54, W, 10, '#4d585b'); for (let i = 0; i < 30; i++) P(x, rnd() * W, R(52, 64), sh('#3a4244', 1, 0.7));
+  streaks(x, W, 22, 4, 30, '#4a3e2c');
+});
+// 셔터 제어반(벽에 붙은 철함): 퓨즈 · 열쇠 · 카드 세 칸과 아래 표시등 자리, '셔터 올림' 단추
+def('exitPanel', 64, 80, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#4d524f'); speck(x, 0, 0, W, H, '#4d524f', 90, 0.08); F(x, 0, 0, W, 1, '#6a706c'); F(x, 0, H - 1, W, 1, '#2c302e');
+  F(x, 3, 3, W - 6, 12, '#23304a'); text(x, '셔터 제어반', W / 2, 3, 10, '#e9ebe4', { align: 'center', font: 'Galmuri9', maxW: W - 10 });
+  const cell = (y, label) => { F(x, 4, y, W - 8, 15, '#3a3e3c'); F(x, 4, y, W - 8, 1, '#5e6461'); text(x, label, 7, y + 3, 10, '#d8d4c4', { font: 'Galmuri9' }); };
+  cell(19, '퓨즈'); F(x, 34, 22, 22, 9, '#151615'); F(x, 36, 24, 18, 5, '#0a0a0a'); F(x, 34, 22, 22, 1, '#6f7470');
+  cell(37, '열쇠'); disc(x, 45, 44, 4.5, '#9a9c96'); disc(x, 45, 44, 3, '#2a2b2a'); F(x, 44, 42, 2, 5, '#0a0a0a');
+  cell(55, '카드'); F(x, 34, 57, 22, 11, '#1a1c1b'); F(x, 36, 59, 18, 4, '#28402e'); F(x, 37, 64, 16, 2, '#0c0c0c');
+  disc(x, 12, 75, 2.5, '#141414'); disc(x, 52, 75, 2.6, '#6a1a16'); text(x, '올림', 32, 70, 10, '#c9c5b6', { align: 'center', font: 'Galmuri9', maxW: 24 });
+  streaks(x, W, 16, 5, 40, '#2e2a22');
+});
+// 역무실 구내 방송 패널: 스피커 망 + 구역 단추 넷 + 마이크 자리
+def('paPanel', 64, 48, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#b8b09a'); speck(x, 0, 0, W, H, '#b8b09a', 60, 0.06); F(x, 0, H - 2, W, 2, '#8a8370');
+  F(x, 2, 2, W - 4, 11, '#5a3a2c'); text(x, '구내 방송', W / 2, 2, 10, '#efe8d6', { align: 'center', font: 'Galmuri9', maxW: W - 8 });
+  for (let j = 16; j < 30; j += 2) for (let i = 4; i < 22; i += 2) P(x, i, j, '#3e3a32');
+  ['대합실', '승강장', '터널', '빈터역'].forEach((s, k) => { const bx = 26 + (k % 2) * 19, by = 15 + (k >> 1) * 15; F(x, bx, by, 17, 6, '#ece6d2'); F(x, bx, by + 6, 17, 1, '#6a6452'); text(x, s, bx + 8.5, by + 6, 10, '#2a2a2a', { align: 'center', font: 'Galmuri9', maxW: 17, sy: 0.7 }); });
+  disc(x, 12, 39, 4, '#2a2a28'); disc(x, 12, 39, 2, '#5a5a56'); F(x, 26, 44, 34, 1, '#6a6452');
+});
+// 공사장: 파란 방수포 · 시멘트 포대 · '공사 중' 판 · 노랑검정 줄 · 상자 · 고압 배전반 · 공조기 · 쇠창살 · 대피소 표지
+def('tarp', 16, 16, { rep: [1.0, 1.0] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#2c548e'); for (let j = 0; j < H; j += 4) F(x, 0, j, W, 1, '#24467a');
+  for (let i = 0; i < W; i += 4) F(x, i, 0, 1, H, '#3361a2'); line(x, 2, 3, 13, 11, '#1f3d6a'); P(x, 1, 1, '#c8c8c0');
+});
+def('cementBag', 24, 16, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#b49b6c'); speck(x, 0, 0, W, H, '#b49b6c', 40, 0.08); F(x, 0, 0, W, 2, '#9a8456');
+  text(x, '시멘트', W / 2, 2, 10, '#a3281f', { align: 'center', font: 'Galmuri9', maxW: W - 2, sy: 0.8 });
+  text(x, '40kg', W / 2, 9, 10, '#2a2a2a', { align: 'center', font: 'Galmuri9', maxW: 14, sy: 0.6 });
+  for (let i = 0; i < 6; i++) P(x, rnd() * W, rnd() * H, '#d8d6cc');
+});
+def('gongsaBoard', 64, 32, { text: true }, (x, W, H) => {
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) F(x, i, j, 1, 1, ((i + j) >> 2) % 2 ? '#d6ae2c' : '#1c1b18');
+  F(x, 4, 4, W - 8, H - 8, '#ece8da'); speck(x, 4, 4, W - 8, H - 8, '#ece8da', 40, 0.05);
+  text(x, '공사 중', W / 2, 5, 12, '#b0221a', { align: 'center' });
+  text(x, '출입금지', W / 2, 17, 10, '#2a2a2a', { align: 'center', font: 'Galmuri9' });
+  streaks(x, W, 0, 6, 30, '#6a5a34');
+});
+def('hazard', 16, 16, { rep: [0.5, 0.5] }, (x, W, H) => { for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) F(x, i, j, 1, 1, ((i + j) >> 2) % 2 ? '#c99f28' : '#1f1e1a'); speck(x, 0, 0, W, H, '#7a6a3a', 20, 0.3); });
+def('cardboard', 16, 16, { rep: [0.5, 0.5] }, (x, W, H) => { F(x, 0, 0, W, H, '#866541'); speck(x, 0, 0, W, H, '#866541', 30, 0.08); F(x, 7, 0, 2, H, '#a48a5c'); F(x, 0, 15, W, 1, '#6a4f32'); });
+def('elecPanel', 32, 48, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#7a8176'); speck(x, 0, 0, W, H, '#7a8176', 60, 0.06);
+  F(x, 15, 0, 2, H, '#5a6056'); F(x, 12, 22, 2, 5, '#c9cbc4'); F(x, 18, 22, 2, 5, '#c9cbc4');
+  for (let j = 36; j < 44; j += 2) { F(x, 3, j, 10, 1, '#4c5249'); F(x, 19, j, 10, 1, '#4c5249'); }
+  F(x, 4, 4, 9, 8, '#d9b62c'); for (let k = 0; k < 4; k++) P(x, 8 - (k >> 1), 6 + k, '#1a1a1a');
+  text(x, '고압', 24, 3, 10, '#a8281f', { align: 'center', font: 'Galmuri9', maxW: 12 });
+  disc(x, 8, 17, 2.5, '#e2e0d6'); P(x, 8, 16, '#a8281f'); disc(x, 24, 17, 2.5, '#e2e0d6'); P(x, 25, 17, '#1a1a1a');
+  streaks(x, W, 0, 5, 40, '#4a4230');
+});
+def('ahu', 32, 32, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#6f7774'); speck(x, 0, 0, W, H, '#6f7774', 60, 0.07);
+  disc(x, 16, 15, 11, '#2c302e'); for (let a = 0; a < 6; a++) line(x, 16, 15, 16 + Math.cos(a) * 10, 15 + Math.sin(a) * 10, '#4a504d'); disc(x, 16, 15, 2, '#6f7774');
+  ring(x, 16, 15, 11, '#545b58'); F(x, 3, 28, 12, 3, '#e2e0d6'); text(x, 'AHU-1', 9, 26, 10, '#222', { align: 'center', font: 'Galmuri9', maxW: 12, sy: 0.6 });
+});
+def('grate', 32, 32, { rep: [1.2, 1.2], alpha: true }, (x, W, H) => {
+  for (let i = 1; i < W; i += 5) { F(x, i, 0, 2, H, '#3a332c'); F(x, i, 0, 1, H, '#5a4a38'); }
+  for (const j of [1, 15, 29]) { F(x, 0, j, W, 2, '#3a332c'); F(x, 0, j, W, 1, '#5e4c38'); }
+  for (let k = 0; k < 14; k++) P(x, RI(0, W - 1), RI(0, H - 1), '#6a3e22');
+});
+def('nicheSign', 40, 16, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, SIGNG); F(x, 0, 0, W, 1, '#3fb56a'); F(x, 0, H - 1, W, 1, '#22783f');
+  text(x, '대피소', 24, 2, 12, '#f1f7ee', { align: 'center', maxW: 28 });
+  F(x, 3, 4, 2, 2, '#f1f7ee'); line(x, 4, 7, 3, 11, '#f1f7ee', 2); line(x, 4, 8, 7, 9, '#f1f7ee');
+});
+// 이불(분홍 꽃무늬) · 매트리스 천
+def('blanket', 16, 16, { rep: [0.8, 0.8] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#9a4652'); speck(x, 0, 0, W, H, '#9a4652', 30, 0.1);
+  for (const [cx, cy] of [[4, 4], [12, 6], [7, 12], [14, 14]]) { disc(x, cx, cy, 1.6, '#d68a8e'); P(x, cx, cy, '#f0d27a'); }
+  for (let j = 0; j < H; j += 8) F(x, 0, j, W, 1, '#7e3842');
+});
+def('sheet', 8, 8, { rep: [0.5, 0.5] }, (x, W, H) => { F(x, 0, 0, W, H, '#b9b4a4'); speck(x, 0, 0, W, H, '#b9b4a4', 12, 0.08); });
+// 빈터역: 마감 안 된 콘크리트(거푸집 이음·폼타이 구멍) · 미장 안 된 바닥 · 자갈 더미
+def('rawConcrete', 32, 32, { rep: [2.4, 1.2] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#6b6861'); speck(x, 0, 0, W, H, '#6b6861', 260, 0.12);
+  F(x, 0, 0, W, 1, '#55524c'); F(x, 0, 0, 1, H, '#5a5751');
+  for (const fx of [8, 24]) for (const fy of [8, 24]) { P(x, fx, fy, '#45433e'); P(x, fx + 1, fy, '#504e48'); P(x, fx - 1, fy - 1, '#76736c'); }
+  streaks(x, W, 0, 7, 30, '#4a4740');
+});
+def('screed', 32, 32, { rep: [2, 2] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#5f5c55'); speck(x, 0, 0, W, H, '#5f5c55', 240, 0.12);
+  for (let i = 0; i < 5; i++) { const cx = RI(4, W - 4), cy = RI(4, H - 4); for (let a = 0; a < 10; a++) P(x, cx + Math.cos(a * 0.6) * 4, cy + Math.sin(a * 0.6) * 2, '#6c6962'); }
+  for (let i = 0; i < 4; i++) blot(x, RI(4, W - 4), RI(4, H - 4), RI(2, 5), RI(2, 4), '#4e4b45', 0.45);
+});
+def('rubble', 16, 16, { rep: [0.8, 0.8] }, (x, W, H) => { F(x, 0, 0, W, H, '#4a4640'); for (let i = 0; i < 90; i++) P(x, rnd() * W, rnd() * H, pick(['#5e5a52', '#3a3631', '#6a665e', '#2e2b27', '#7a7062'])); });
+// 보선 작업차(노란 페인트, 녹) · 경광등 · 바깥 계단 화강석 벽 · 기계실 배관
+def('cartBody', 8, 8, { rep: [0.5, 0.5] }, (x, W, H) => { F(x, 0, 0, W, H, '#a8832a'); speck(x, 0, 0, W, H, '#a8832a', 14, 0.12); P(x, 2, 5, '#6a3e1e'); P(x, 6, 2, '#6a3e1e'); });
+def('beacon', 8, 8, {}, (x, W, H) => { F(x, 0, 0, W, H, '#c8501c'); F(x, 2, 1, 4, 3, '#ff9a4a'); P(x, 3, 2, '#ffe0b0'); });
+def('outWall', 32, 32, { rep: [1.2, 0.6] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#67655f'); speck(x, 0, 0, W, H, '#67655f', 160, 0.12);
+  F(x, 0, 0, W, 1, '#4c4a45'); F(x, 0, 16, W, 1, '#4c4a45'); F(x, 0, 0, 1, 16, '#4c4a45'); F(x, 16, 16, 1, 16, '#4c4a45');
+  streaks(x, W, 0, 5, 30, '#3e3c37');
+});
+def('pipePaint', 8, 8, { rep: [0.4, 0.4] }, (x, W, H) => { F(x, 0, 0, W, H, '#4f6352'); speck(x, 0, 0, W, H, '#4f6352', 12, 0.1); P(x, 3, 4, '#6a4a2a'); F(x, 0, 0, W, 1, '#62786a'); });
+// 사물함 문(위쪽 환기 틈 = 투명): 숨어서 틈으로 밖이 보이게. 양면(알파) 재질
+def('lockerVent', 16, 32, { alpha: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#717a71'); F(x, 0, 0, 1, H, '#4c534c'); F(x, W - 1, 0, 1, H, '#5a625a');
+  for (let j = 3; j < 10; j += 2) { x.clearRect(3, j, 10, 1); F(x, 3, j + 1, 10, 1, '#3e443e'); }
+  F(x, 4, 13, 6, 2, '#d8d4c4'); F(x, 12, 16, 1, 4, '#c0c2bc');
+  speck(x, 0, 11, W, H - 11, '#717a71', 16, 0.08); F(x, 0, H - 2, W, 2, '#3c403b');
+});
+// 화장실 거울(어둡게 비침)
+def('mirror', 16, 16, {}, (x, W, H) => { F(x, 0, 0, W, H, '#2f383b'); line(x, 2, 12, 9, 3, '#4a5559'); line(x, 5, 14, 12, 5, '#3e484b'); F(x, 0, 0, W, 1, '#8a8e8a'); F(x, 0, H - 1, W, 1, '#8a8e8a'); for (let i = 0; i < 6; i++) P(x, rnd() * W, rnd() * H, '#5a6266'); });
+
+// 글씨 판(방 이름·터널 거리 안내 등): 같은 틀에 글씨만 다르게. 이름 = 'plate:' + key
+export function plateTex(key, label, o = {}) {
+  const name = 'plate:' + key;
+  if (!DEFS[name]) def(name, o.w || 40, 12, { text: true }, (x, W, H) => {
+    const bg = o.bg || '#25334c';
+    F(x, 0, 0, W, H, bg); F(x, 0, 0, W, 1, sh(bg, 1.3)); F(x, 0, H - 1, W, 1, sh(bg, 0.7));
+    text(x, label, W / 2, 1, 10, o.fg || '#e9ebe4', { align: 'center', font: 'Galmuri9', maxW: W - 3 });
+    if (o.wear) for (let i = 0; i < o.wear; i++) P(x, rnd() * W, rnd() * H, sh(bg, 1.15));
+  });
+  return name;
+}
 export { hexOf };

@@ -3,7 +3,7 @@
 // 조명: 구역마다 PointLight 1개 + 형광등 인스턴스 + 재질 emissive '채움'(긴 대합실이 한쪽만 밝지 않게).
 // 1장 전용 API: officeDoor·emergencyGate·chain·monitorMesh·setClock·wallClock·zoneOf (SPEC world 계약 + 1장)
 import * as THREE from 'three';
-import { AREAS, CEILING, CHAIN_Z, OFFICE, GATES, SHUTTER, ELEVATOR, ANCHORS, CCTV } from './data.js';
+import { AREAS, CEILING, CHAIN_Z, CHAIN_Z as CHAIN_Z0, OFFICE, GATES, SHUTTER, ELEVATOR, ANCHORS, CCTV } from './data.js';
 import { IDS, PALETTE } from '../const.js';
 import { tex, OFFICE_ATLAS } from '../textures.js';
 import { createKit } from '../worldkit.js';
@@ -52,6 +52,11 @@ export function stairFloor(z) {
   if (z <= S2.z1) return S2.yTop + (S2.yBottom - S2.yTop) * (z - S2.z0) / (S2.z1 - S2.z0);
   return AREAS.platform.y;
 }
+// hunt: 계단 모양을 따로(위 계단 · 계단참 · 아래 계단). P = { z: [z0, 참 시작, 참 끝, z1], y: [y0, 참 y, 참 y, y1], n: [위 칸 수, 아래 칸 수] } → (z) → 바닥 높이
+export function stairProfile(P) {
+  const [z0, z1, z2, z3] = P.z, [y0, y1, y2, y3] = P.y;
+  return z => z <= z0 ? y0 : z <= z1 ? y0 + (y1 - y0) * (z - z0) / (z1 - z0) : z <= z2 ? y1 : z <= z3 ? y2 + (y3 - y2) * (z - z2) / (z3 - z2) : y3;
+}
 
 // ════════════════════════════════════════════
 // 승강장 블록: 위 계단 · 계단참(체인) · 아래 계단 · 승강장 · 선로 · 양 끝 터널 (예전 buildWorld §3·§4를 그대로 옮김)
@@ -62,7 +67,15 @@ export function stairFloor(z) {
 //         parent: kit.root       따로 만드는 메시(손잡이·체인)를 붙일 곳
 //         zones: { stairs, platform }   구역 이름(1장 = 'stairs'·'platform', 2장 = 둘 다 'platform')
 //         chain: 'hung'|'fallen' 계단참 체인(1장 = 걸려 있음 + shake, 2장 = 바닥에 풀려 있음, 충돌 없음)
-//         tunnelEnds: true }     양 끝 터널 막음 면(x -20·60). 2장은 터널이 계속 이어지므로 false
+//         tunnelEnds: true       양 끝 터널 막음 면(x -20·60). 2장은 터널이 계속 이어지므로 false
+//         ── hunt(js/hunt/world.js)가 더한 것 (기본값은 예전 그대로) ──
+//         tunnels: true          양 끝 터널 구간(x -20..0, 40..60)과 깊은 곳 신호등. false면 안 지음(장이 따로)
+//         trackX: [-20, 60]      선로 바닥·레일·전차선 x 범위
+//         topShutter: true       walkable일 때 위 계단 꼭대기에 내려진 셔터(false = 계단이 유료 구역으로 열려 있음)
+//         backDoors: [[x0, x1, h]]  뒷벽(z 26)에 뚫는 문 자리(바닥에서 h 높이까지 비움, 위는 같은 타일로 인방)
+//         endGaps: { 0: [z0, z1, h], 40: [z0, z1, h] }  양 끝 벽(x 0·40)에 뚫는 통로 자리 + 끝 난간을 그 앞에서 끊음
+//         risersBoth: false      계단 챌판을 양면으로(아래에서 올려다볼 때도 보이게)
+//         stairs: null           계단 모양(stairProfile의 P). 없으면 1장 그대로(위 0.6 경사 · 참 z 21..23 · 아래 45°) }
 // → { chain, tick(dt), cols }   tick = world.update에서 매 프레임(체인 흔들림)
 export function buildPlatformBlock(kit, o = {}) {
   const { root, zmat, face, box, plate, quad, halo, colliders } = kit;
@@ -76,15 +89,24 @@ export function buildPlatformBlock(kit, o = {}) {
       const za = z0 + i * run, zb = za + run, yt = y0 - (i + 1) * rise, yr = y0 - i * rise;
       quad([[SX0, yt, zb], [SX1, yt, zb], [SX1, yt, za], [SX0, yt, za]], [[0, 1], [4, 1], [4, 0], [0, 0]], 'stepTread');
       quad([[SX1, yt, za], [SX0, yt, za], [SX0, yr, za], [SX1, yr, za]], [[0, 0], [4, 0], [4, 1], [0, 1]], 'stepRiser');
+      // hunt: 아래(승강장)에서 올려다봐도 디딤판 앞면이 보이게(1장 챌판은 위에서 보는 쪽만)
+      if (o.risersBoth) quad([[SX0, yt, za], [SX1, yt, za], [SX1, yr, za], [SX0, yr, za]], [[0, 0], [4, 0], [4, 1], [0, 1]], 'stepRiser');
     }
   }
-  steps(16, 21, 0, -3, 20);
-  box(SX0, -3, 21, SX1, -3, 23, { top: 'floorStone' });
-  steps(23, 26, -3, -6, 18);
+  const PR = o.stairs || null, SF = PR ? stairProfile(PR) : stairFloor;
+  if (PR) {
+    steps(PR.z[0], PR.z[1], PR.y[0], PR.y[1], PR.n[0]);
+    box(SX0, PR.y[1], PR.z[1], SX1, PR.y[1], PR.z[2], { top: 'floorStone' });
+    steps(PR.z[2], PR.z[3], PR.y[2], PR.y[3], PR.n[1]);
+  } else {
+    steps(16, 21, 0, -3, 20);
+    box(SX0, -3, 21, SX1, -3, 23, { top: 'floorStone' });
+    steps(23, 26, -3, -6, 18);
+  }
   // 옆벽(경사를 따라 띠가 내려감)과 천장
-  const SZ = [16, 21, 23, 26];
+  const SZ = PR ? PR.z : [16, 21, 23, 26];
   for (let i = 0; i + 1 < SZ.length; i++) {
-    const za = SZ[i], zb = SZ[i + 1], fa = stairFloor(za), fb = stairFloor(zb);
+    const za = SZ[i], zb = SZ[i + 1], fa = SF(za), fb = SF(zb);
     const uv = (z, y, f) => [z / 4, (y - f) / 3];
     // 서쪽 벽 안쪽(+x): 오른쪽 = -z
     quad([[SX0, fb - 0.3, zb], [SX0, fa - 0.3, za], [SX0, fa + 3, za], [SX0, fb + 3, zb]], [uv(-zb, fb - 0.3, fb), uv(-za, fa - 0.3, fa), uv(-za, fa + 3, fa), uv(-zb, fb + 3, fb)], WT);
@@ -95,13 +117,13 @@ export function buildPlatformBlock(kit, o = {}) {
   // 손잡이(벽 따라 경사)
   const railMat = zmat(ZS, 0, 'metal');
   for (let i = 0; i + 1 < SZ.length; i++) for (const x of [SX0 + 0.07, SX1 - 0.07]) {
-    const za = SZ[i] + (i === 0 ? 0.3 : 0), zb = SZ[i + 1], ya = stairFloor(za) + 0.88, yb = stairFloor(zb) + 0.88;
+    const za = SZ[i] + (i === 0 ? 0.3 : 0), zb = SZ[i + 1], ya = SF(za) + 0.88, yb = SF(zb) + 0.88;
     const len = Math.hypot(zb - za, yb - ya), m = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, len), railMat);
     m.position.set(x, (ya + yb) / 2, (za + zb) / 2); m.rotation.x = Math.atan2(ya - yb, zb - za); m.castShadow = m.receiveShadow = true; P.add(m);
   }
   // 체인 + '야간 출입 통제' 판
   const chain = new THREE.Group(); chain.name = 'chain';
-  if (o.chain === 'fallen') fallenChain(kit, SX0, SX1);
+  if (o.chain === 'fallen') fallenChain(kit, SX0, SX1, PR ? (PR.z[1] + PR.z[2]) / 2 : CHAIN_Z, PR ? PR.y[1] : -3);
   else { const linkMat = zmat(ZS, 0, 'metal'), n = 26, y0 = -3 + 0.95, sag = 0.28;
     const lg = new THREE.BoxGeometry(4 / n * 1.2, 0.05, 0.018);
     for (let i = 0; i < n; i++) {
@@ -157,36 +179,44 @@ export function buildPlatformBlock(kit, o = {}) {
 
   // ── 승강장 · 선로 · 터널 ──
   const PY = -6, PT = PLATFORM_CEIL, TY = AREAS.tracks.y;    // 바닥, 천장, 선로 바닥
+  const [TX0, TX1] = o.trackX || [-20, 60];
   box(0, PY, 26, 40, PY, 31.7, { top: 'floorStone' });
   box(0, PY, 31.7, 40, PY, 32, { top: 'edge' });
   plate('py', 20, PY + 0.004, 31.15, 40, 0.3, 'tactile');
   face('pz', [0, TY, 32], [40, PY, 32], 'concrete');
-  box(-20, TY, 32, 60, TY, 36, { top: 'track' });
-  for (const rz of [34 - 0.72, 34 + 0.72]) box(-20, TY, rz - 0.035, 60, TY + 0.15, rz + 0.035, { top: 'rail', side: 'rail' }, { occl: false });
-  box(-20, -2.92, 33.99, 60, -2.9, 34.01, 'darkMetal', { occl: false });           // 전차선
+  box(TX0, TY, 32, TX1, TY, 36, { top: 'track' });
+  for (const rz of [34 - 0.72, 34 + 0.72]) box(TX0, TY, rz - 0.035, TX1, TY + 0.15, rz + 0.035, { top: 'rail', side: 'rail' }, { occl: false });
+  box(TX0, -2.92, 33.99, TX1, -2.9, 34.01, 'darkMetal', { occl: false });           // 전차선
   box(0, PT, 26, 40, PT, 36, { bot: 'ceilPanel' });
   // 건너편 벽(z 36)
   face('nz', [0, TY, 36], [40, PY, 36], 'concrete');
   face('nz', [0, PY, 36], [40, -3, 36], { t: WT, yb: PY });
   face('nz', [0, -3, 36], [40, PT, 36], 'tileUpper');
-  // 뒷벽(z 26) — 계단 입구 x 14..18
-  for (const [a, b] of [[0, SX0], [SX1, 40]]) { face('pz', [a, PY, 26], [b, -3, 26], { t: WT, yb: PY }); face('pz', [a, -3, 26], [b, PT, 26], 'tileUpper'); }
+  // 뒷벽(z 26) — 계단 입구 x 14..18 (+ hunt: backDoors 문 자리)
+  const cutSpans = (spans, gaps) => { let out = spans; for (const [g0, g1] of gaps) out = out.flatMap(([a, b]) => g1 <= a || g0 >= b ? [[a, b]] : [[a, g0], [g1, b]].filter(([p, q]) => q - p > 1e-3)); return out; };
+  const BD = o.backDoors || [];
+  for (const [a, b] of cutSpans([[0, SX0], [SX1, 40]], BD)) { face('pz', [a, PY, 26], [b, -3, 26], { t: WT, yb: PY }); face('pz', [a, -3, 26], [b, PT, 26], 'tileUpper'); }
+  for (const [a, b, h] of BD) { face('pz', [a, PY + h, 26], [b, -3, 26], { t: WT, yb: PY }); face('pz', [a, -3, 26], [b, PT, 26], 'tileUpper'); }
   box(SX0, -3, 25.8, SX1, PT, 26, { pz: 'tileUpper', bot: 'metal' });
-  // 양 끝 벽 + 터널 입구
+  // 양 끝 벽 + 터널 입구 (+ hunt: endGaps 통로 자리)
   for (const [x, k] of [[0, 'px'], [40, 'nx']]) {
-    face(k, [x, PY, 26], [x, -3, 32], { t: WT, yb: PY });
+    const G = o.endGaps && o.endGaps[x];
+    for (const [a, b] of G ? cutSpans([[26, 32]], [G]) : [[26, 32]]) face(k, [x, PY, a], [x, -3, b], { t: WT, yb: PY });
+    if (G) face(k, [x, PY + G[2], G[0]], [x, -3, G[1]], { t: WT, yb: PY });
     face(k, [x, -3, 26], [x, PT, 32], 'tileUpper');
     face(k, [x, -3.2, 32], [x, PT, 36], 'concrete');
   }
-  for (const [x0, x1, endK, endX] of [[-20, 0, 'px', -20], [40, 60, 'nx', 60]]) {
-    face('pz', [x0, TY, 32], [x1, -3.2, 32], 'tunnel');
-    face('nz', [x0, TY, 36], [x1, -3.2, 36], 'tunnel');
-    face('ny', [x0, -3.2, 32], [x1, -3.2, 36], 'tunnel');
-    if (o.tunnelEnds !== false) face(endK, [endX, TY, 32], [endX, -3.2, 36], 'darkMetal');
+  if (o.tunnels !== false) {
+    for (const [x0, x1, endK, endX] of [[-20, 0, 'px', -20], [40, 60, 'nx', 60]]) {
+      face('pz', [x0, TY, 32], [x1, -3.2, 32], 'tunnel');
+      face('nz', [x0, TY, 36], [x1, -3.2, 36], 'tunnel');
+      face('ny', [x0, -3.2, 32], [x1, -3.2, 36], 'tunnel');
+      if (o.tunnelEnds !== false) face(endK, [endX, TY, 32], [endX, -3.2, 36], 'darkMetal');
+    }
+    // 터널 깊이 빨간 신호등 (발광)
+    plate('nx', 57, -5.4, 35.9, 0.12, 0.12, { t: 'signal', basic: true }); plate('pz', 56.8, -5.4, 32.05, 0.12, 0.12, { t: 'signal', basic: true });
+    plate('px', -17, -5.4, 35.9, 0.12, 0.12, { t: 'signal', basic: true });
   }
-  // 터널 깊이 빨간 신호등 (발광)
-  plate('nx', 57, -5.4, 35.9, 0.12, 0.12, { t: 'signal', basic: true }); plate('pz', 56.8, -5.4, 32.05, 0.12, 0.12, { t: 'signal', basic: true });
-  plate('px', -17, -5.4, 35.9, 0.12, 0.12, { t: 'signal', basic: true });
   // 기둥
   for (const x of [4, 10, 22, 28, 34]) { box(x - 0.3, PY, 27.3, x + 0.3, -3, 27.9, { side: { t: WT, yb: PY } }, { col: false }); box(x - 0.3, -3, 27.3, x + 0.3, PT, 27.9, { side: 'tileUpper' }); }
   // 벤치
@@ -201,9 +231,11 @@ export function buildPlatformBlock(kit, o = {}) {
   halo('pz', 12.6, -5.55, 26.012, GUIDE_HALO.w, GUIDE_HALO.h, PALETTE.sign, GUIDE_HALO.kWall); halo('py', 12.6, -6.0, 26.2, GUIDE_HALO.w, GUIDE_HALO.h, PALETTE.sign, GUIDE_HALO.kFloor);
   // 승강장 끝 난간
   for (const x of [0.7, 39.3]) {
-    face('px', [x, PY, 26.2], [x, PY + 1.05, 31.5], 'railing', { occl: false });
-    face('nx', [x, PY, 26.2], [x, PY + 1.05, 31.5], 'railing', { occl: false });
-    for (let z = 26.2; z <= 31.51; z += 1.06) box(x - 0.025, PY, z - 0.025, x + 0.025, PY + 1.07, z + 0.025, 'metal', { occl: false });
+    const G = o.endGaps && o.endGaps[x < 20 ? 0 : 40], z1 = G ? G[0] - 0.2 : 31.5;   // 끝 벽 통로 앞에서 끊음
+    face('px', [x, PY, 26.2], [x, PY + 1.05, z1], 'railing', { occl: false });
+    face('nx', [x, PY, 26.2], [x, PY + 1.05, z1], 'railing', { occl: false });
+    for (let z = 26.2; z <= z1 + 0.01; z += (G ? (z1 - 26.2) / Math.ceil((z1 - 26.2) / 1.06) : 1.06)) box(x - 0.025, PY, z - 0.025, x + 0.025, PY + 1.07, z + 0.025, 'metal', { occl: false });
+    if (G && o.walkable) cols.push({ x0: x - 0.04, z0: 26.0, x1: x + 0.04, z1 });
   }
 
   if (o.walkable) {
@@ -211,9 +243,11 @@ export function buildPlatformBlock(kit, o = {}) {
     for (const x of [4, 10, 22, 28, 34]) cols.push({ x0: x - 0.3, z0: 27.3, x1: x + 0.3, z1: 27.9 });
     for (const x of [7, 25, 31]) cols.push({ x0: x - 0.9, z0: 26.0, x1: x + 0.9, z1: 26.68 });
     // 위 계단 꼭대기(유료 구역 입구): 내려진 셔터 + 인방
-    box(SX0, 2.5, 15.9, SX1, 3.0, 16.1, { pz: WT, bot: 'metal', top: null });
-    face('pz', [SX0, 0, 16.0], [SX1, 2.5, 16.0], 'shutter');
-    box(SX0, 0, 15.98, SX1, 0.06, 16.06, 'darkMetal', { occl: false });
+    if (o.topShutter !== false) {
+      box(SX0, 2.5, 15.9, SX1, 3.0, 16.1, { pz: WT, bot: 'metal', top: null });
+      face('pz', [SX0, 0, 16.0], [SX1, 2.5, 16.0], 'shutter');
+      box(SX0, 0, 15.98, SX1, 0.06, 16.06, 'darkMetal', { occl: false });
+    }
     // 승강장 천장 얼룩(1장은 §2에서 붙임)
     for (const [x, z, k, w] of [[6.0, 29.0, 'ceilStain', 1.3], [20.6, 30.6, 'ceilHole', 0.6], [33.0, 27.6, 'ceilStain', 1.1], [12.0, 34.0, 'ceilStain', 1.4]])
       plate('ny', x, PT - 0.004, z, w, w * (k === 'ceilHole' ? 1 : 0.8), k);
@@ -224,9 +258,9 @@ export function buildPlatformBlock(kit, o = {}) {
   };
 }
 // 2장: 계단참 체인이 바닥에 풀려 있음(면 병합 — 메시를 따로 만들지 않음). 양 끝 고리는 벽에 남고 고리 하나씩 늘어짐
-function fallenChain(kit, SX0, SX1) {
+function fallenChain(kit, SX0, SX1, CHAIN_Z = CHAIN_Z0, y = -3) {
   const { box, plate } = kit;
-  const y = -3, n = 30;
+  const n = 30;
   let s = 7; const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
   for (let i = 0; i < n; i++) {
     const t = (i + 0.5) / n, x = SX0 + 0.3 + t * (SX1 - SX0 - 0.6), z = CHAIN_Z + 0.12 * Math.sin(t * 7.1) + (r() - 0.5) * 0.05;
@@ -240,9 +274,20 @@ function fallenChain(kit, SX0, SX1) {
   plate('py', 16.35, y + 0.008, CHAIN_Z + 0.32, 0.8, 0.4, { t: 'chainSign', rot: 0 });   // '야간 출입 통제' 판이 바닥에 엎어지지 않고 누워 있음
 }
 
-export function buildWorld(scene) {
-  const kit = createKit(scene, { zones: ZONE_NAMES, zoneOf, splitX: SPLIT_X, splitZ: SPLIT_Z, em: { fill: EM.fill, k: EM.k } });
-  const { root, Z, zmat, face, box, wall, plate, quad, solo, interact, hitBox, halo, occluders, colliders, dynamicCols, interactables, seg, updateZones } = kit;
+// ════════════════════════════════════════════
+// 지하 1층(역무실 · 대합실 · 개찰구 · 유료 구역 · 화장실 앞): 1장 buildWorld §1·§2를 그대로 옮김.
+// 1장은 o 없이 불러 예전과 똑같이 짓고, hunt(js/hunt/world.js)는 아래 o로 몇 군데만 바꿔 같은 역을 다시 씀.
+//   o = { dormDoor: { x0, x1, h, wall }   역무실 북쪽 벽에 숙직실 문 자리(벽을 나눠 짓고, 숙직실 쪽 면 = wall 텍스처) — 문짝은 hunt가
+//         lockers: false                  역무실 북쪽 사물함 묶음을 안 지음(hunt가 숨는 사물함으로 다시 지음)
+//         shutter: 'moving'               출구 셔터 면·바닥 턱·충돌을 빼고(hunt가 움직이는 셔터를 따로) 벽·인방·통만 지음
+//         toiletOpen: { x0, x1, h, wall } 화장실 앞 통로 북쪽 벽에 화장실 입구 + 남녀 문 판·픽토그램 빼기
+//         gateGone: [k]                   뜯어 낸 개찰구 함 번호(0..9, x = 9.4 + 1.2k) — 그 함과 양옆 날개·충돌이 없음
+//         gateFixed: true                 비상게이트가 열린 채 고정(E 대상·판정 상자 없음, 날개 충돌은 열린 자리)
+//         noInteract: [id]                책상 물건 중 E 대상에서 뺄 id(모양은 그대로) }
+// → { officeDoor, emergencyGate, monitorMesh, setClock, clock, doorSpeed(k), tick(dt) }   tick = world.update에서 매 프레임(문·게이트)
+export function buildStation(kit, o = {}) {
+  const { root, zmat, face, box, wall, plate, solo, interact, hitBox, halo, occluders, colliders, dynamicCols, interactables, seg } = kit;
+  const keepI = id => !(o.noInteract && o.noInteract.includes(id));
 
   // ════════════════════════════════════════════
   // 1. 역무실 (x 0..7, z 0..6)
@@ -253,7 +298,11 @@ export function buildWorld(scene) {
   box(0, CH, 0, 6.9, CH, 6, { bot: 'texTile' });                            // 천장
   wall(-0.2, -0.2, 0, 6.2, 0, CH, { px: PL });                              // 서
   wall(-0.2, -0.2, 6.9, 0, 0, CH, { pz: PL });                              // 남
-  wall(-0.2, 6.0, 6.9, 6.2, 0, CH, { nz: PL });                             // 북
+  if (o.dormDoor) {                                                         // 북(hunt: 숙직실 문 자리)
+    const DD = o.dormDoor, f = { nz: PL, pz: DD.wall };
+    wall(-0.2, 6.0, DD.x0, 6.2, 0, CH, f); wall(DD.x1, 6.0, 6.9, 6.2, 0, CH, f);
+    box(DD.x0, DD.h, 6.0, DD.x1, CH, 6.2, { nz: PL, pz: DD.wall, bot: 'metal' });
+  } else wall(-0.2, 6.0, 6.9, 6.2, 0, CH, { nz: PL });                      // 북
   // 동쪽 벽(x 6.9..7.1): 창(z 1.0..4.2, y 1.0..2.2)과 문(z 4.8..5.8)
   wall(6.9, 0, 7.1, W.z0, 0, CH, { nx: PL, px: WT, pz: PL });
   box(6.9, 0, W.z0, 7.1, W.y0, W.z1, { nx: PL, px: WT, top: 'metal' }, { col: true });
@@ -278,7 +327,7 @@ export function buildWorld(scene) {
   box(DK.x1 - 0.08, 0.12, DK.z0 + 0.02, DK.x1 - 0.05, DK.h - 0.04, DK.z1 - 0.5, 'deskSide');
   for (const z of [DK.z0 + 0.03, DK.z0 + 0.07]) box(DK.x0 + 0.04, 0, z, DK.x0 + 0.08, DK.h - 0.04, z + 0.04, 'deskSide');
   // 사물함(북쪽 벽), 서류함(서쪽 벽), 소파, 탁자
-  box(1.4, 0, 5.55, 3.6, 1.85, 6.0, { nz: { t: 'locker', uv: 'f', ru: 4 }, side: 'deskSide', top: 'deskSide' }, { col: true });
+  if (o.lockers !== false) box(1.4, 0, 5.55, 3.6, 1.85, 6.0, { nz: { t: 'locker', uv: 'f', ru: 4 }, side: 'deskSide', top: 'deskSide' }, { col: true });
   box(0, 0, 0.55, 0.42, 1.7, 1.9, { px: { t: 'filing', uv: 'f', ru: 2 }, side: 'deskSide', top: 'deskSide' }, { col: true });
   box(0, 0, 3.4, 0.75, 0.42, 4.9, { all: 'sofa', bot: null }, { col: true });
   box(0, 0.42, 3.4, 0.2, 0.82, 4.9, { all: 'sofa', bot: null });
@@ -356,7 +405,7 @@ export function buildWorld(scene) {
   root.add(chair);
   interact(chair, IDS.chair, 'CCTV 보기');
   // 책상 위 물건들
-  const deskThing = (id, label, fn, hit) => { const g = solo(id, fn, { zone: ['office', 0] }); root.add(g); interact(g, id, label); if (hit) { const h = hitBox(id, label, ...hit); interact(h, id, label); interactables.set(id, g); g.add(h); h.position.sub(g.position); } return g; };
+  const deskThing = (id, label, fn, hit) => { const g = solo(id, fn, { zone: ['office', 0] }); root.add(g); if (!keepI(id)) return g; interact(g, id, label); if (hit) { const h = hitBox(id, label, ...hit); interact(h, id, label); interactables.set(id, g); g.add(h); h.position.sub(g.position); } return g; };
   const CB = ANCHORS.clipboard, JN = ANCHORS.journal, RD = ANCHORS.radio, GB = ANCHORS.gateButton, SW = ANCHORS.officeSwitch, WC = ANCHORS.wallClock;
   deskThing(IDS.clipboard, '수칙지 보기', () => box(CB[0] - 0.12, CB[1] - 0.01, CB[2] - 0.16, CB[0] + 0.12, CB[1] + 0.005, CB[2] + 0.16, { top: { t: 'clipboard', rot: 1 }, side: 'deskTop', bot: null }));
   deskThing(IDS.journal, '근무일지 보기', () => box(JN[0] - 0.11, JN[1] - 0.01, JN[2] - 0.15, JN[0] + 0.11, JN[1] + 0.025, JN[2] + 0.15, { top: { t: 'journal', rot: 1 }, side: 'ceramic', bot: null }));
@@ -418,7 +467,7 @@ export function buildWorld(scene) {
   doorPivot.add(doorPanel); root.add(doorPivot);
   occluders.push(...doorPanel.children.filter(m => m.isMesh));
   interact(doorPanel, IDS.officeDoor, '문 열기/닫기');
-  const door = { ang: 0, target: 0, locked: false, L: D.z1 - D.z0 };
+  const door = { ang: 0, target: 0, locked: false, L: D.z1 - D.z0, speed: 7 };   // speed: 여닫는 빠르기(hunt: 세게 열면 빠르게)
   const officeDoor = {
     open() { if (door.locked) return false; door.target = DOOR_OPEN; return true; },
     close() { door.target = 0; return true; },
@@ -450,9 +499,11 @@ export function buildWorld(scene) {
   wall(30, -0.2, 30.2, SHUTTER.z0, 0, CH, { nx: WT, pz: 'metal' });
   wall(30, SHUTTER.z1, 30.2, 8.2, 0, CH, { nx: WT, nz: 'metal' });
   box(30, 2.6, SHUTTER.z0, 30.2, CH, SHUTTER.z1, { nx: WT });
-  face('nx', [29.98, 0.08, SHUTTER.z0], [29.98, 2.6, SHUTTER.z1], 'shutter');
-  box(29.9, 0, SHUTTER.z0, 29.98, 0.09, SHUTTER.z1, 'darkMetal', { col: true });
-  colliders.push({ x0: 29.85, z0: SHUTTER.z0, x1: 30.05, z1: SHUTTER.z1 });
+  if (o.shutter !== 'moving') {
+    face('nx', [29.98, 0.08, SHUTTER.z0], [29.98, 2.6, SHUTTER.z1], 'shutter');
+    box(29.9, 0, SHUTTER.z0, 29.98, 0.09, SHUTTER.z1, 'darkMetal', { col: true });
+    colliders.push({ x0: 29.85, z0: SHUTTER.z0, x1: 30.05, z1: SHUTTER.z1 });
+  }
   box(29.72, 2.6, SHUTTER.z0 - 0.05, 30, 2.98, SHUTTER.z1 + 0.05, 'metal');
   plate('nx', 29.715, 2.79, 4.0, 0.64, 0.32, { t: 'exitSign', basic: true });
   halo('nx', 29.70, 2.79, 4.0, 1.9, 0.95, PALETTE.sign, 0.55);
@@ -462,7 +513,11 @@ export function buildWorld(scene) {
   wall(24.0, 8.2, 24.2, 16.2, 0, CH, { nx: WT });
   wall(24.8, 8.2, 25.0, 12.2, 0, CH, { px: WT });
   wall(29.0, 8.2, 29.2, 12.2, 0, CH, { nx: WT });
-  wall(24.8, 12.0, 29.2, 12.2, 0, CH, { nz: WT });
+  if (o.toiletOpen) {                                                       // hunt: 통로 끝 화장실 입구(화장실 쪽 면 = wall)
+    const TO = o.toiletOpen, f = { nz: WT, pz: TO.wall };
+    wall(24.8, 12.0, TO.x0, 12.2, 0, CH, f); wall(TO.x1, 12.0, 29.2, 12.2, 0, CH, f);
+    box(TO.x0, TO.h, 12.0, TO.x1, CH, 12.2, { nz: WT, pz: TO.wall, bot: 'metal' });
+  } else wall(24.8, 12.0, 29.2, 12.2, 0, CH, { nz: WT });
   // 유료 구역 북쪽 벽: 계단 입구(x 14..18), 엘리베이터(x 20.5..22)
   wall(6.9, 16.0, STAIR.x0, 16.2, 0, CH, { nz: WT, px: WT });
   wall(STAIR.x1, 16.0, ELEVATOR.x0, 16.2, 0, CH, { nz: WT, nx: WT, px: 'metal' });
@@ -514,11 +569,14 @@ export function buildWorld(scene) {
   halo('py', 27.72, 0.0, 1.3, 1.8, 1.3, 0xd8e2dc, 0.14); halo('pz', 27.72, 1.1, 0.0, 2.4, 2.6, 0xd8e2dc, 0.14);
   // 개찰구: 함(10대: x 9.4 + 1.2k), 통로 9곳(units), 날개, 비상게이트, 난간
   const GZ0 = GATES.z - 0.65, GZ1 = GATES.z + 0.65;
+  const gone = new Set(o.gateGone || []), cabX = k => GATES.units[0] - 0.6 + k * 1.2;
   for (let k = 0; k <= GATES.units.length; k++) {
-    const x = GATES.units[0] - 0.6 + k * 1.2;
+    if (gone.has(k)) continue;
+    const x = cabX(k);
     box(x - 0.13, 0, GZ0, x + 0.13, 1.0, GZ1, { side: 'gateSide', px: 'gateSide', nx: 'gateSide', top: 'gateTop', pz: 'gateEnd', nz: 'gateEnd', bot: null }, { col: true });
   }
   for (const ux of GATES.units) {
+    if ([...gone].some(k => Math.abs(cabX(k) - ux) < 0.7)) continue;     // 뜯어 낸 함 양옆 통로는 날개도 없음
     for (const s of [-1, 1]) box(ux + s * 0.47 - (s > 0 ? 0.43 : 0), 0.45, GATES.z - 0.012, ux + s * 0.47 + (s < 0 ? 0.43 : 0), 0.92, GATES.z + 0.012, { pz: 'gateFlap', nz: 'gateFlap', side: 'gateFlap', top: 'gateFlap' }, { occl: false });
     colliders.push({ x0: ux - 0.48, z0: GATES.z - 0.05, x1: ux + 0.48, z1: GATES.z + 0.05 });
   }
@@ -541,18 +599,21 @@ export function buildWorld(scene) {
     box(0, 0.08, -0.03, 0.05, 1.0, 0.03, 'metal');
   }, { zone: ['gates', 0] });
   gatePivot.add(gateLeaf); root.add(gatePivot);
-  // 판정 상자(보이지 않음): 날개 전체 + '비상' 글씨를 넉넉히(위에서 내려다봐도, 비스듬히 봐도 E가 뜨게)
-  const gateHit = hitBox(IDS.emergencyGate, '비상게이트', (EG.x0 + EG.x1) / 2, 0.62, GATES.z, gateLeafLen + 0.16, 1.24, 0.5);
-  interact(gateLeaf, IDS.emergencyGate, '비상게이트'); interact(gateHit, IDS.emergencyGate, '비상게이트');
-  interactables.set(IDS.emergencyGate, gateLeaf);
-  gateLeaf.add(gateHit); // 판정 상자는 날개와 함께 (열려도 문짝을 보면 닫을 수 있게) — 위치는 아래에서 보정
-  gateHit.position.set(gateLeafLen / 2, 0.62, 0);
-  // 게이트 자리 전체(기둥~첫 함): 열려 있을 때 빈 통로를 봐도 '닫기'가 뜨게. 날개 상자와 같은 id
-  { const gx0 = EG.x0 - 0.14, gx1 = EG.x1 + 0.04;
-    const gf = hitBox(IDS.emergencyGate, '비상게이트', (gx0 + gx1) / 2, 0.65, GATES.z, gx1 - gx0, 1.3, 0.56); gf.name = 'hit:emergencyGateFrame';
-    gf.userData.interact = gateLeaf.userData.interact;   // interactables(Map)는 날개 그대로
+  if (!o.gateFixed) {
+    // 판정 상자(보이지 않음): 날개 전체 + '비상' 글씨를 넉넉히(위에서 내려다봐도, 비스듬히 봐도 E가 뜨게)
+    const gateHit = hitBox(IDS.emergencyGate, '비상게이트', (EG.x0 + EG.x1) / 2, 0.62, GATES.z, gateLeafLen + 0.16, 1.24, 0.5);
+    interact(gateLeaf, IDS.emergencyGate, '비상게이트'); interact(gateHit, IDS.emergencyGate, '비상게이트');
+    interactables.set(IDS.emergencyGate, gateLeaf);
+    gateLeaf.add(gateHit); // 판정 상자는 날개와 함께 (열려도 문짝을 보면 닫을 수 있게) — 위치는 아래에서 보정
+    gateHit.position.set(gateLeafLen / 2, 0.62, 0);
+    // 게이트 자리 전체(기둥~첫 함): 열려 있을 때 빈 통로를 봐도 '닫기'가 뜨게. 날개 상자와 같은 id
+    { const gx0 = EG.x0 - 0.14, gx1 = EG.x1 + 0.04;
+      const gf = hitBox(IDS.emergencyGate, '비상게이트', (gx0 + gx1) / 2, 0.65, GATES.z, gx1 - gx0, 1.3, 0.56); gf.name = 'hit:emergencyGateFrame';
+      gf.userData.interact = gateLeaf.userData.interact;   // interactables(Map)는 날개 그대로
+    }
   }
   const egate = { ang: 0, target: 0 };
+  if (o.gateFixed) { egate.ang = egate.target = -Math.PI / 2; gatePivot.rotation.y = egate.ang; }   // hunt: 열린 채 고정
   const emergencyGate = {
     open() { egate.target = -Math.PI / 2; return true; },
     close() { egate.target = 0; return true; },
@@ -560,11 +621,13 @@ export function buildWorld(scene) {
     mesh: gateLeaf,
   };
   dynamicCols.push(() => { const a = egate.ang, hx = EG.x0 + 0.06, hz = GATES.z; return seg(hx, hz, hx + Math.cos(a) * gateLeafLen, hz - Math.sin(a) * gateLeafLen, 0.04); });
-  // 화장실 앞 통로: 양쪽 문(닫힘), 픽토그램, 배수구
-  plate('px', 25.005, 1.02, 10.9, 0.9, 2.04, 'toiletDoor', { occl: true });
-  plate('nx', 28.995, 1.02, 10.9, 0.9, 2.04, 'toiletDoor', { occl: true });
-  plate('px', 25.01, 2.32, 10.9, 0.3, 0.3, 'toiletSignM');
-  plate('nx', 28.99, 2.32, 10.9, 0.3, 0.3, 'toiletSignW');
+  // 화장실 앞 통로: 양쪽 문(닫힘), 픽토그램, 배수구 (hunt: 문 판 대신 통로 끝 입구)
+  if (!o.toiletOpen) {
+    plate('px', 25.005, 1.02, 10.9, 0.9, 2.04, 'toiletDoor', { occl: true });
+    plate('nx', 28.995, 1.02, 10.9, 0.9, 2.04, 'toiletDoor', { occl: true });
+    plate('px', 25.01, 2.32, 10.9, 0.3, 0.3, 'toiletSignM');
+    plate('nx', 28.99, 2.32, 10.9, 0.3, 0.3, 'toiletSignW');
+  }
   plate('py', 27.0, 0.004, 11.3, 0.2, 0.2, 'drain');
   // 바닥 얼룩
   { let s = 11; const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
@@ -577,6 +640,29 @@ export function buildWorld(scene) {
     plate('ny', x, CH - 0.004, z, w, w * (k === 'ceilHole' ? 1 : 0.8), k);
   for (const [x, z, k, w] of [[6.0, 29.0, 'ceilStain', 1.3], [20.6, 30.6, 'ceilHole', 0.6], [33.0, 27.6, 'ceilStain', 1.1], [12.0, 34.0, 'ceilStain', 1.4]])
     plate('ny', x, -2.2 - 0.004, z, w, w * (k === 'ceilHole' ? 1 : 0.8), k);
+
+  // 문·게이트 움직임(world.update가 매 프레임). 문 빠르기는 door.speed(1장 = 7)
+  function tick(dt) {
+    const step = (cur, tgt, sp) => { const d = tgt - cur; return Math.abs(d) < 1e-3 ? tgt : cur + d * Math.min(1, dt * sp); };
+    door.ang = step(door.ang, door.target, door.speed); doorPivot.rotation.y = door.ang; doorGap.visible = door.target !== 0;
+    egate.ang = step(egate.ang, egate.target, 6); gatePivot.rotation.y = egate.ang;
+  }
+  return {
+    officeDoor, emergencyGate, monitorMesh, setClock, clock, tick,
+    doorSpeed(k) { door.speed = k; },     // hunt: 세게 연 문은 빠르게
+    doorAngle: () => door.ang,
+  };
+}
+
+export function buildWorld(scene) {
+  const kit = createKit(scene, { zones: ZONE_NAMES, zoneOf, splitX: SPLIT_X, splitZ: SPLIT_Z, em: { fill: EM.fill, k: EM.k } });
+  const { root, Z, zmat, updateZones } = kit;
+
+  // ════════════════════════════════════════════
+  // 1·2. 지하 1층 (buildStation — hunt도 같이 씀)
+  // ════════════════════════════════════════════
+  const st = buildStation(kit);
+  const { officeDoor, emergencyGate, monitorMesh, setClock, clock } = st;
 
   // ════════════════════════════════════════════
   // 3·4. 승강장 블록: 계단 · 계단참 · 아래 계단 · 승강장 · 선로 · 터널 (buildPlatformBlock — 2장 열차도 같이 씀)
@@ -652,9 +738,7 @@ export function buildWorld(scene) {
     dt = Math.min(Math.max(dt || 0, 0), 0.1);
     block.tick(dt);   // 체인 흔들림
     updateZones(dt);   // 형광등 깜빡임·고장 난 관(부품의 자체 시계)
-    const step = (cur, tgt, sp) => { const d = tgt - cur; return Math.abs(d) < 1e-3 ? tgt : cur + d * Math.min(1, dt * sp); };
-    door.ang = step(door.ang, door.target, 7); doorPivot.rotation.y = door.ang; doorGap.visible = door.target !== 0;
-    egate.ang = step(egate.ang, egate.target, 6); gatePivot.rotation.y = egate.ang;
+    st.tick(dt);       // 역무실 문·비상게이트
   }
 
   root.updateMatrixWorld(true);
