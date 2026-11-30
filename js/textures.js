@@ -653,6 +653,8 @@ const FIG = {
   passenger: { top: '#3c3f47', bottom: '#2a2e38', shoe: '#55565a', skin: '#836f64', hair: '#191716', quilt: true },
   seated: { top: '#2e3336', bottom: '#25262b', shoe: '#18191b', skin: '#78665b', hair: '#171514', hood: true },
   faceless: { top: '#3b342e', bottom: '#1d1b1c', shoe: '#121212', skin: '#cfc6b8', hair: '#0e0d0e', coat: true, egg: true },
+  // 2장 안골의 남자: 달걀 얼굴, 짧은 머리, 감색 기 도는 회색 작업 점퍼(지퍼·세운 깃), 짙은 작업 바지
+  facelessMan: { top: '#33373d', bottom: '#25262a', shoe: '#131313', skin: '#cfc6b8', hair: '#0e0d0e', egg: true, zip: true, collar: '#2a2d32' },
 };
 // variant ':noeyes' = 눈자리가 매끈하게 빈 얼굴(눈두덩·눈썹 그늘 없이 살짝 밝게) — 눈 없는 승객
 export function figureTex(kind, M, variant = '') {
@@ -731,6 +733,12 @@ export function figureTex(kind, M, variant = '') {
     }
     if (S.quilt) { for (const k of ['torso', 'arm']) { const [cx, cy, cw, ch] = A[k]; for (let j = cy + 2; j < cy + ch; j += 4) F(x, cx, j, cw, 1, sh(S.top, 0.8)); } rowV('torso', 0, 0.95, sh(S.top, 0.6), 0.49, 0.51); rowV('leg', 0, 1, (u, v) => rnd() < 0.3 ? sh(S.bottom, 1.15) : null, 0.42, 0.58); }
     if (S.hood) { rowV('torso', 0.82, 1, (u, v) => (u < 0.3 || u > 0.7) ? sh(S.top, 0.85) : null); { const [px, py] = cell('torso', 0.5, 0.22); F(x, px - 4, py - 2, 8, 4, sh(S.top, 0.86)); } rowV('head', 0, 0.12, (u, v) => (u < 0.25 || u > 0.75) ? sh(S.top, 0.85) : null); }
+    if (S.zip) { // 작업 점퍼: 가운데 지퍼선, 가슴 주머니 두 줄, 허리 고무단, 자락이 허리띠를 덮음
+      rowV('torso', 0.06, 0.9, sh(S.top, 0.6), 0.49, 0.51);
+      for (const u of [0.36, 0.64]) rowV('torso', 0.62, 0.66, sh(S.top, 0.78), u - 0.07, u + 0.07);
+      rowV('torso', 0, 0.1, sh(S.top, 0.72)); rowV('hip', 0.6, 1, sh(S.top, 0.9));
+      rowV('arm', 0, 0.08, sh(S.top, 0.68));
+    }
     if (S.coat) { // 무릎 아래까지 오는 긴 코트: 앞섶 선, 단추, 허리끈
       for (const k of ['torso', 'skirt']) rowV(k, 0, 1, sh(S.top, 0.62), 0.495, 0.525);
       for (let v = 0.25; v < 0.9; v += 0.2) { const [px, py] = cell('torso', 0.53, v); P(x, px, py, sh(S.top, 0.45)); }
@@ -829,14 +837,19 @@ export const CAR_ATLAS = {
   doorWarn: [0, 32, 64, 24], route: [64, 32, 160, 28], fan: [224, 32, 24, 24],
   ad0: [0, 60, 60, 24], ad1: [60, 60, 60, 24], ad2: [120, 60, 60, 24], ad3: [180, 60, 60, 24],
   console: [0, 84, 64, 32], cabBack: [64, 84, 48, 16], headlight: [0, 116, 16, 8], tail: [16, 116, 8, 8], vent: [24, 116, 16, 8], plateBack: [40, 116, 24, 8],
+  // 수정 1라운드: 객실 끝 벽 큰 호차 표지('3호차' + 칸 번호), 출입문 위 진행 방향 스티커(S면 ▶ / N면 ◀ — 둘 다 열차 앞(+x)을 가리킴)
+  carBig0: [0, 128, 64, 24], carBig1: [64, 128, 64, 24], carBig2: [128, 128, 64, 24], dirR: [192, 128, 64, 14], dirL: [192, 144, 64, 14],
+  // 연결문 아래 판의 큰 호차 숫자(그 문이 속한 칸): 어둠(160×90)에서 3m 밖에서도 숫자가 읽히는 크기
+  carDoor0: [0, 160, 24, 32], carDoor1: [24, 160, 24, 32], carDoor2: [48, 160, 24, 32],
 };
+export const CAR_ATLAS_SIZE = [256, 192];
 for (let k = 0; k < 12; k++) CAR_ATLAS['doorNo' + k] = [16 * k, 20, 16, 12];   // 호차-문 번호 '1-1'..'3-4' (k = 호차 순서(1호차 0)×4 + 문)
 export const CAR_NUMBERS = ['0-0301', '0-0302', '0-0303'];                       // 1·2·3호차 칸 번호판
-def('carAtlas', 256, 128, { alpha: true, text: true }, (x) => {
+def('carAtlas', 256, 192, { alpha: true, text: true }, (x) => {
   const A = CAR_ATLAS, box = (k, c) => { const [X, Y, W, H] = A[k]; F(x, X, Y, W, H, c); return [X, Y, W, H]; };
   for (const [k, c] of [['steel', '#a7aaa6'], ['steelDark', '#5e605e'], ['rubber', '#1e1e1f'], ['alu', '#8e918c'], ['doorPaint', '#9c9a8a'], ['cabPaint', '#4d564c'],
-    ['cabSeat', '#2a3448'], ['handle', '#cfc8b0'], ['threshold', '#8a8c86'], ['floorDark', '#3e3b35'], ['consoleTop', '#3a3f3a'], ['red', '#8e2a22'],
-    ['black', '#121212'], ['cream', '#d6cfb6'], ['line0', '#6c7a49'], ['frameDark', '#3a3b38'], ['needle', '#c83a2a'], ['bogie', '#2a2826'], ['wheel', '#3c3a37'],
+    ['cabSeat', '#2a3448'], ['handle', '#8a8676'], ['threshold', '#8a8c86'], ['floorDark', '#3e3b35'], ['consoleTop', '#3a3f3a'], ['red', '#8e2a22'],
+    ['black', '#121212'], ['cream', '#d6cfb6'], ['line0', '#6c7a49'], ['frameDark', '#3a3b38'], ['needle', '#d89a3a'], ['bogie', '#2a2826'], ['wheel', '#3c3a37'],
     ['amber', '#d08a2a'], ['lens', '#d9d2b0'], ['paper', '#d8d2bd']]) box(k, c);
   { const [X, Y] = A.steel; P(x, X, Y, '#c4c6c2'); P(x, X + 2, Y + 1, '#c4c6c2'); }
   { const [X, Y] = A.threshold; for (let i = 0; i < 4; i += 2) F(x, X + i, Y, 1, 4, '#6a6c66'); }
@@ -845,20 +858,21 @@ def('carAtlas', 256, 128, { alpha: true, text: true }, (x) => {
   // 호차-문 번호(문 옆 비상 위치 표시): 쑥색 바탕 흰 글씨
   for (let k = 0; k < 12; k++) { const [X, Y, W, H] = box('doorNo' + k, LINE0D); F(x, X + 1, Y + 1, W - 2, H - 2, '#6c7a49'); text(x, `${(k >> 2) + 1}-${(k & 3) + 1}`, X + W / 2, Y + 1, 10, '#f2f0e6', { align: 'center', font: 'Galmuri9' }); }
   { const [X, Y, W] = box('seatSign', '#e4dfcf'); F(x, X, Y, W, 2, '#8a5a2a'); text(x, '노약자석', X + W / 2, Y + 2, 10, '#3a2a1a', { align: 'center', font: 'Galmuri9', maxW: W - 2 }); }
-  { const [X, Y, W] = box('cabSign', '#cfc8b0'); text(x, '승무원 전용', X + W / 2, Y + 1, 10, '#7a1e18', { align: 'center', font: 'Galmuri9', maxW: W - 2 }); }
-  { const [X, Y, W, H] = box('emergency', '#8e2a22'); F(x, X + 2, Y + 2, W - 4, H - 4, '#b0352a'); F(x, X + 6, Y + 4, 4, 4, '#e6e0cc'); }
+  { const [X, Y, W, H] = box('cabSign', '#2a3a5a'); F(x, X, Y, W, 1, '#3e5078'); F(x, X, Y + H - 1, W, 1, '#1c2840'); text(x, '승무원 전용', X + W / 2, Y + 1, 10, '#e6e0cc', { align: 'center', font: 'Galmuri9', maxW: W - 2 }); }
+  { const [X, Y, W, H] = box('emergency', '#3a3322'); F(x, X + 1, Y + 1, W - 2, H - 2, '#d8b13a'); F(x, X + 1, Y + 1, W - 2, 1, '#e6c45a');
+    F(x, X + 4, Y + 3, 8, 2, '#24211a'); F(x, X + 7, Y + 5, 2, 4, '#24211a'); F(x, X + 6, Y + 9, 4, 1, '#24211a'); }   // 비상 콕(T자 손잡이)
   { const [X, Y, W, H] = box('speaker', '#bdb8a6'); for (let j = 2; j < H - 1; j += 2) F(x, X + 2, Y + j, W - 4, 1, '#6e6a5e'); }
   { const [X, Y, W, H] = box('intercom', '#9a9c98'); F(x, X + 3, Y + 2, W - 6, 4, '#3a3c3a'); disc(x, X + 8, Y + 8.5, 1.6, '#2a5a8a'); }
   // '문에 기대지 마시오' 스티커(1985년 말투)
-  { const [X, Y, W, H] = box('doorWarn', '#e3ddc8'); F(x, X, Y, W, 1, '#b8352a'); F(x, X, Y + H - 1, W, 1, '#b8352a');
-    text(x, '문에 기대지', X + W / 2, Y + 1, 10, '#a3241d', { align: 'center', font: 'Galmuri9' }); text(x, '마시오', X + W / 2, Y + 12, 10, '#a3241d', { align: 'center', font: 'Galmuri9' }); }
+  { const [X, Y, W, H] = box('doorWarn', '#2a3a5a'); F(x, X, Y, W, 1, '#4a5c84'); F(x, X, Y + H - 1, W, 1, '#1c2840'); F(x, X, Y, 1, H, '#4a5c84'); F(x, X + W - 1, Y, 1, H, '#1c2840');
+    text(x, '문에 기대지', X + W / 2, Y + 1, 10, '#e6e0cc', { align: 'center', font: 'Galmuri9' }); text(x, '마시오', X + W / 2, Y + 12, 10, '#e6e0cc', { align: 'center', font: 'Galmuri9' }); }
   // 0호선 노선도(가상): 쑥색 줄, 역 점, 지금 역(솔고개)만 빨강. 이름은 닳아 몇 개만 읽힘
   { const [X, Y, W, H] = box('route', '#e2ddcc'); F(x, X, Y, W, 1, '#9a9684'); F(x, X, Y + H - 1, W, 1, '#9a9684');
     disc(x, X + 6.5, Y + 13.5, 5, LINE0); text(x, '0', X + 4, Y + 9, 10, '#f2f0e6', { font: 'Galmuri9' });
     F(x, X + 16, Y + 13, W - 20, 2, '#6c7a49');
     // 역 이름은 위·아래 번갈아(겹치지 않게). 철교 자리는 이름 없이 물결, 빈터 다음은 지워져 못 읽음
     const st = [[22, '', 0], [44, '솔고개', -1], [70, '새터말', 1], [96, '안골', -1], [118, '', 0], [140, '빈터', 1]];
-    st.forEach(([sx, n, up], k) => { disc(x, X + sx, Y + 13.5, 1.8, k === 1 ? '#b8322a' : '#f1eee2'); if (k !== 1) ring(x, X + sx, Y + 13.5, 1.8, LINE0D); if (n) text(x, n, X + sx, Y + (up < 0 ? 1 : 16), 10, k === 1 ? '#8a2a22' : '#3a3f30', { align: 'center', font: 'Galmuri9', wear: k > 3 ? 0.3 : 0.08 }); });
+    st.forEach(([sx, n, up], k) => { disc(x, X + sx, Y + 13.5, k === 1 ? 2.6 : 1.8, k === 1 ? '#2a3a5a' : '#f1eee2'); if (k !== 1) ring(x, X + sx, Y + 13.5, 1.8, LINE0D); if (n) text(x, n, X + sx, Y + (up < 0 ? 1 : 16), 10, k === 1 ? '#1e2a40' : '#3a3f30', { align: 'center', font: 'Galmuri9', wear: k > 3 ? 0.3 : 0.08 }); });
     for (let i = 0; i < 9; i++) P(x, X + 110 + i * 2, Y + (i % 2 ? 19 : 20), '#6a8aa0');           // 철교(강 물결)
     for (let i = 0; i < 6; i++) P(x, X + 150 + i, Y + 13 + (i % 2), '#b8b4a4');                    // 그 뒤는 닳아 지워짐
     F(x, X, Y, W, H, 'rgba(235,225,190,0.14)'); }
@@ -870,9 +884,9 @@ def('carAtlas', 256, 128, { alpha: true, text: true }, (x) => {
     text(x, '새솔치과', X + 22, Y + 3, 10, '#3d6d92', { align: 'center', font: 'Galmuri9' }); text(x, '진료 밤 9시까지', X + 22, Y + 13, 10, '#7a96aa', { align: 'center', font: 'Galmuri9', maxW: 40, wear: 0.2 });
     F(x, X + 46, Y + 5, 9, 12, '#eef0ea'); F(x, X + 48, Y + 15, 2, 4, '#eef0ea'); F(x, X + 52, Y + 15, 2, 4, '#eef0ea'); F(x, X, Y, W, H, 'rgba(245,240,215,0.3)'); }
   { const [X, Y, W, H] = box('ad1', '#e7e2d2'); F(x, X, Y, 18, H, '#3f4f7a'); text(x, '명문', X + 9, Y + 2, 10, '#f0eee6', { align: 'center', font: 'Galmuri9' }); text(x, '학원', X + 9, Y + 12, 10, '#f0eee6', { align: 'center', font: 'Galmuri9' });
-    text(x, '합격', X + 40, Y + 2, 12, '#b23a30', { align: 'center' }); for (let j = 16; j < 22; j += 3) F(x, X + 22, Y + j, RI(20, 34), 1, '#8d8a80'); F(x, X, Y, W, H, 'rgba(250,245,220,0.32)'); }
+    text(x, '합격', X + 40, Y + 2, 12, '#2a3a5a', { align: 'center' }); for (let j = 16; j < 22; j += 3) F(x, X + 22, Y + j, RI(20, 34), 1, '#8d8a80'); F(x, X, Y, W, H, 'rgba(250,245,220,0.32)'); }
   { const [X, Y, W, H] = box('ad2', '#d9c9a6'); F(x, X + 2, Y + 2, W - 4, H - 4, '#e6dcc0');
-    text(x, '은행골 예식장', X + W / 2, Y + 3, 10, '#6a3a2a', { align: 'center', font: 'Galmuri9', maxW: W - 6 }); text(x, '주차 완비', X + W / 2, Y + 13, 10, '#8a6a4a', { align: 'center', font: 'Galmuri9', wear: 0.3 });
+    text(x, '은행골 예식장', X + W / 2, Y + 3, 10, '#3a4a3c', { align: 'center', font: 'Galmuri9', maxW: W - 6 }); text(x, '주차 완비', X + W / 2, Y + 13, 10, '#6a6e5c', { align: 'center', font: 'Galmuri9', wear: 0.3 });
     F(x, X, Y, W, H, 'rgba(240,230,200,0.3)'); }
   { const [X, Y, W, H] = box('ad3', '#dedad0'); F(x, X, Y, W, 4, '#2a3a5a');                 // 유실물 안내(주인을 찾습니다)
     text(x, '주인을 찾습니다', X + W / 2, Y + 5, 10, '#1e2a40', { align: 'center', font: 'Galmuri9', maxW: W - 4 }); text(x, '유실물 보관 7년', X + W / 2, Y + 14, 10, '#5a5a5a', { align: 'center', font: 'Galmuri9', maxW: W - 6, wear: 0.15 });
@@ -880,7 +894,7 @@ def('carAtlas', 256, 128, { alpha: true, text: true }, (x) => {
   // 운전대 앞면: 짙은 회녹색 판, 둥근 계기 셋(흰 바탕), 작은 단추 줄, 손잡이 홈
   { const [X, Y, W, H] = box('console', '#3c443c'); F(x, X, Y, W, 1, '#56604f');
     for (const [cx, r] of [[10, 6], [26, 6], [42, 5]]) { disc(x, X + cx, Y + 10, r, '#d8d2ba'); ring(x, X + cx, Y + 10, r, '#1a1a18'); for (let k = 0; k < 7; k++) { const a = Math.PI * (0.8 + k * 0.233); P(x, X + cx + Math.cos(a) * (r - 1.5), Y + 10 + Math.sin(a) * (r - 1.5), '#2a2a28'); } P(x, X + cx, Y + 10, '#1a1a18'); }
-    for (let i = 0; i < 8; i++) F(x, X + 4 + i * 7, Y + 21, 4, 3, ['#8e2a22', '#2a6a3a', '#c09030', '#5a5c58'][i % 4]);
+    for (let i = 0; i < 8; i++) F(x, X + 4 + i * 7, Y + 21, 4, 3, ['#3a5272', '#2a6a3a', '#c09030', '#5a5c58'][i % 4]);
     F(x, X + 52, Y + 4, 8, 14, '#1a1c1a'); F(x, X + 55, Y + 5, 2, 12, '#0c0c0c');
     for (let j = 27; j < H - 1; j += 2) F(x, X + 4, Y + j, W - 8, 1, '#323a32');
     for (let i = 0; i < 30; i++) P(x, X + rnd() * W, Y + rnd() * H, sh('#22261f', 1, 0.5)); }
@@ -889,6 +903,39 @@ def('carAtlas', 256, 128, { alpha: true, text: true }, (x) => {
   { const [X, Y] = box('tail', '#2a2a28'); disc(x, X + 4, Y + 4, 3, '#6a1a16'); }
   { const [X, Y, W, H] = box('vent', '#7d7f7c'); for (let i = 1; i < W; i += 2) F(x, X + i, Y + 1, 1, H - 2, '#3a3c3a'); }
   { const [X, Y, W, H] = box('plateBack', '#3a3b38'); F(x, X + 1, Y + 1, W - 2, H - 2, '#55574f'); }
+  // 큰 호차 표지(객실 끝 벽, 연결문 위): 검은 판 왼쪽 끝 쑥색 띠, 흰 큰 숫자 + '호차', 아래 칸 번호. 3m 밖 저해상도에서도 숫자가 읽히게
+  CAR_NUMBERS.forEach((t, k) => {
+    const [X, Y, W, H] = box('carBig' + k, '#16191d'); F(x, X, Y, W, 1, '#3a3f46'); F(x, X, Y + H - 1, W, 1, '#0c0e10'); F(x, X, Y, 3, H, LINE0);
+    text(x, String(k + 1), X + 13, Y + 0, 24, '#f4f2ea', { align: 'center', font: 'Galmuri11' });
+    text(x, '호차', X + 25, Y + 1, 12, '#f0eee4', { font: 'Galmuri11' });
+    text(x, t, X + 25, Y + 13, 10, '#a8a69c', { font: 'Galmuri9', maxW: W - 27 });
+  });
+  // 연결문 호차 숫자 판: 검은 판 쑥색 테, 흰 큰 숫자, 아래 '호차'
+  CAR_NUMBERS.forEach((t, k) => {
+    const [X, Y, W, H] = box('carDoor' + k, LINE0D); F(x, X + 1, Y + 1, W - 2, H - 2, '#16191d');
+    text(x, String(k + 1), X + W / 2, Y + 0, 24, '#f4f2ea', { align: 'center', font: 'Galmuri11' });
+    text(x, '호차', X + W / 2, Y + 21, 10, '#dcd8cc', { align: 'center', font: 'Galmuri9', maxW: W - 3 });
+  });
+  // 진행 방향 스티커(쑥색 바탕, 미색 화살표·글씨): dirR = 글씨 + ▶(화살표가 오른쪽), dirL = ◀ + 글씨
+  for (const [k, right] of [['dirR', true], ['dirL', false]]) {
+    const [X, Y, W, H] = box(k, '#56653d'); F(x, X, Y, W, 1, '#6f7d4b'); F(x, X, Y + H - 1, W, 1, '#3c4728');
+    const ax = right ? X + W - 12 : X + 1, tx = right ? X + 2 : X + 13, cy = Y + H / 2;
+    for (let i = 0; i < 5; i++) F(x, right ? ax + 5 + i : ax + 5 - i, cy - 5 + i, 1, (5 - i) * 2, '#efe9d4');   // 삼각형 머리
+    F(x, right ? ax : ax + 5, cy - 2, 6, 4, '#efe9d4');                                                           // 화살 몸통
+    text(x, '진행방향', tx, Y + 2, 10, '#efe9d4', { font: 'Galmuri9' });
+  }
+});
+def('adAcademy2', 40, 56, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#e7e2d2');
+  F(x, 0, 0, W, 12, '#3f4f7a');
+  text(x, '명문학원', 20, 1, 10, '#f0eee6', { align: 'center', font: 'Galmuri9', maxW: W - 2 });
+  blurFace(x, 13, 28, 7, 9, '#dcc4b0', '#22201f');
+  text(x, '합격', 30, 18, 10, '#2a3a5a', { align: 'center', font: 'Galmuri9' });
+  text(x, '수학', 30, 30, 10, '#3f4f7a', { align: 'center', font: 'Galmuri9' });
+  F(x, 2, 44, W - 4, 1, '#3f4f7a');
+  for (let j = 47; j < 54; j += 3) F(x, 4, j, RI(18, 30), 1, '#8d8a80');
+  F(x, 0, 0, W, H, 'rgba(250,245,220,0.30)');
+  streaks(x, W, 0, 5, 50, '#9a8a5a');
 });
 // 2장 정차역 역명판(1장 stationSign과 같은 틀): 한글 크게 / 로마자 / 한자 작게. 앞뒤 역 이름은 닳아 반쯤만 읽힘
 export function stationSignTex(key, o) {
@@ -915,7 +962,7 @@ export function stationSignTex(key, o) {
 def('banner', 128, 24, { text: true, alpha: true }, (x, W, H) => {
   F(x, 0, 1, W, H - 2, '#dcd8cc'); for (let i = 0; i < 90; i++) P(x, rnd() * W, 1 + rnd() * (H - 2), sh('#c9c4b4', 1, 0.8));
   for (let j = 1; j < H - 1; j++) { P(x, 0, j, 'rgba(0,0,0,0)'); if (rnd() < 0.3) P(x, W - 1, j, 'rgba(0,0,0,0)'); }
-  text(x, '재개발 구역 출입 통제', W / 2, 1, 12, '#b0261e', { align: 'center', maxW: W - 6 });
+  text(x, '재개발 구역 출입 통제', W / 2, 1, 12, '#22407a', { align: 'center', maxW: W - 6 });
   text(x, '빈터1구역 주택재개발정비사업조합', W / 2, 13, 10, '#2a2a2a', { align: 'center', font: 'Galmuri9', maxW: W - 10 });
   for (const cx of [2, W - 3]) { disc(x, cx, 3, 1, '#7a7466'); disc(x, cx, H - 4, 1, '#7a7466'); }
   streaks(x, W, 1, 8, 14, '#8a7a5a');

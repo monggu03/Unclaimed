@@ -383,6 +383,42 @@ if (CH2) {
       if (!W.stops.saeteo.visible) miss.push('새터말 안 보임');
       const sn = SC.snapshot(); SC.depart(); tick(12); SC.restore(sn); W.update(0); if (Math.abs(W.stops.saeteo.position.x) > 1e-6 || SC.stopAt !== 'saeteo') miss.push('restore');
       SC.restore(s0); W.update(0); if (!W.platformBlock.visible || W.platformBlock.position.x !== 0 || W.zones.platform.light.intensity <= 0) miss.push('restore 출발 전');
+      // 수정 1라운드 ─────────
+      // 풍경은 scenery.step만 옮김: world.update만 불러서는(멈춤·게임오버 카드) 열차가 안 감
+      { SC.depart(); const s1 = SC.s; for (let i = 0; i < 90; i++) W.update(1 / 30); if (SC.s !== s1) miss.push('step 없이 풍경이 움직임 ' + (SC.s - s1).toFixed(2)); tick(1); if (!(SC.s > s1)) miss.push('step으로 안 움직임'); SC.restore(s0); W.update(0); }
+      // world.cushion: 빈자리 방석이 꺼짐(가운데 scale.y 1 → 0.7), 스냅숏으로 되돌림, 칸 없는 곳은 null
+      { const top = TR.floorY + TR.seat.h, A = ANCHORS.fatherC3, rc = new THREE.Raycaster();
+        const hitY = (x, z) => { rc.set(new THREE.Vector3(x, top + 0.5, z), new THREE.Vector3(0, -1, 0)); rc.far = 1; const h = rc.intersectObjects(W.root.children, true).find(q => q.object.isMesh && q.object.material.visible !== false && !q.object.material.transparent && q.object.name.includes('seatMoq')); return h ? h.point.y : null; };
+        if (typeof W.cushion !== 'function') miss.push('cushion');
+        else {
+          const y0 = hitY(A[0], A[2]); if (y0 == null || Math.abs(y0 - top) > 0.002) miss.push('방석 윗면 ' + y0);
+          if (W.cushion(A, 1) !== 1) miss.push('cushion(pos,1)');
+          const y1 = hitY(A[0], A[2]); if (y1 == null || Math.abs(y1 - (top - 0.15 * 0.3)) > 0.003) miss.push('꺼진 방석 높이 ' + y1);
+          const yN = hitY(A[0] + TR.seat.w, A[2]); if (yN == null || Math.abs(yN - top) > 0.002) miss.push('옆 칸까지 꺼짐 ' + yN);
+          W.cushion(A, 0.5); const snap = W.snapshot(); W.cushion(A, 0); W.restore(snap); if (Math.abs(W.cushion(A) - 0.5) > 1e-6) miss.push('cushion snapshot ' + W.cushion(A));
+          W.cushion(A, 0); if (Math.abs(hitY(A[0], A[2]) - top) > 0.002 || W.cushions().length) miss.push('cushion 되돌림');
+          if (W.cushion([30, -6, 33.65], 1) !== null) miss.push('통로에 cushion');
+          if (W.cushion(ANCHORS.seatBlobB) !== 0) miss.push('2호차 좌석 cushion');
+        }
+        SC.at('solgogae'); W.update(0); }
+      // noMirror: 차체 바깥·터널·정차역·철교는 거울 패스에서 뺌, 객실 안쪽 면·좌석·봉·문짝 안쪽·유리는 남김
+      { const nm = o => !!(o && o.userData.noMirror), byName = n => W.root.children.find(c => c.name === n);
+        for (const o of [W.platformBlock, W.bridge, W.stops.saeteo, W.stops.angol, W.stops.binteo]) if (!nm(o)) miss.push('noMirror ' + o.name);
+        for (const n of ['tunnelRun:walls', 'tunnelRun:track', 'tunnelRun:rails', 'tunnelRun:lamps', 'tunnelRun:halos', 'windowSpill', 'bridgeSignals', 'doorLeaves:out', 'outside|0|carBody', 'outside|0|carRoof']) if (!nm(scene.getObjectByName(n))) miss.push('noMirror ' + n);
+        for (const c of W.root.children) if (/^c[123]\|/.test(c.name) && nm(c)) miss.push('객실 면에 noMirror ' + c.name);
+        for (const n of ['doorLeaves:c3:0', 'doorLeaves:c1:1', 'carGlass', 'gangDoor:g32', 'cabDoor:c1']) { const o = scene.getObjectByName(n); if (!o) miss.push('없음 ' + n); else { let bad = false; o.traverseAncestors(a => { if (a.userData.noMirror) bad = true; }); if (bad || nm(o)) miss.push('noMirror가 붙음 ' + n); } }
+        for (const c of W.root.children) if (c.isMesh && c.frustumCulled === false && !nm(c) && !c.userData.mirror && !/^tubes|^fixtures/.test(c.name)) miss.push('패스마다 그려질 frustumCulled=false ' + c.name);
+        // 문짝 인스턴스는 병합 메시와 재질을 나눔(그릴 때마다 셰이더 프로그램이 바뀌지 않게)
+        const lf = scene.getObjectByName('doorLeaves:c3:0'), mg = byName('c3|0|carAtlas'); if (!lf || !mg || lf.material === mg.material) miss.push('문짝 재질 공유'); }
+      // 휴대폰 둘 자리 = 좌석 한 칸(0.45 × 0.5, 높이 0.5) / 승강장 휴대폰 판정 0.7m
+      { const sz = new THREE.Box3().setFromObject(scene.getObjectByName('hit:phonePlace')).getSize(new THREE.Vector3()); if (sz.x < 0.44 || sz.y < 0.49 || sz.z < 0.49) miss.push('phonePlace 판정 ' + sz.toArray().map(v => v.toFixed(2)));
+        const sp = new THREE.Box3().setFromObject(scene.getObjectByName('hit:phone')).getSize(new THREE.Vector3()); if (Math.min(sp.x, sp.z) < 0.6) miss.push('phone 판정 ' + sp.toArray().map(v => v.toFixed(2)));
+        if (!W.phonePlaceGlow) miss.push('phonePlaceGlow'); }
+      // 운전실: 문이 열려도 문간에서 멈춤(안은 비어 있고 바늘만 떪)
+      { W.walk('train'); W.cabDoors.c1.lock(false); W.cabDoors.c1.open(); settle();
+        const p = go(56.4, 33.65, 0.03, 0, 140); if (p.x > TR.cars.c1.x1 - TR.cabDepth - 0.2) miss.push('열린 운전실에 들어감 ' + p.x.toFixed(2));
+        if (W.floorAt(58.4, 33.65) != null) miss.push('운전실 바닥');
+        W.cabDoors.c1.close(); W.cabDoors.c1.lock(true); settle(); }
       W.doors.allowExit(false); W.walk('platform');
       return miss.length ? 'MISSING ' + miss.join(' | ') : 'API OK';
     },

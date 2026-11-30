@@ -310,10 +310,13 @@ export const ui = {
   subtitle(text, o = {}) { ui.state.subtitle = text; if (!sub) return; sub.textContent = (o.src === 'phone' ? '[전화] ' : o.src === 'radio' ? '[무전] ' : o.src === 'pa' ? '[방송] ' : '') + (o.where ? `(${o.where}) ` : '') + (text || ''); say('subtitle', o.speaker, o.src, text, o.ms, performance.now(), o.where || null); },
   // 2장 약속(UI): 장 카드·휴대폰·이어하기
   chapterCard(o, ms) { say('chapterCard', o, ms); return Promise.resolve(); },
+  // read(PHONE, { time, ms }) — 수정 1라운드 약속: 자동으로 닫히지 않고 E(hide)로 닫을 때까지 남음, 닫히면 resolve
   phone: {
-    open: false,
-    show(d) { ui.phone.open = true; say('phone.show', !!d); }, hide() { ui.phone.open = false; say('phone.hide'); },
-    read() { say('phone.read'); return Promise.resolve(); }, isOpen: () => ui.phone.open,
+    open: false, reading: false, _res: null,
+    show(d) { ui.phone.open = true; ui.phone.reading = false; say('phone.show', !!d); },
+    hide() { const r = ui.phone._res; ui.phone.open = false; ui.phone.reading = false; ui.phone._res = null; say('phone.hide'); if (r) r(); },
+    read(d, o) { ui.phone.open = true; ui.phone.reading = true; say('phone.read', o || null); return new Promise(res => { ui.phone._res = res; }); },
+    isOpen: () => ui.phone.open, isReading: () => ui.phone.reading,
   },
   onContinue(fn) { ui._cont = fn; say('onContinue'); },
   useChapter(d, meta) { ui.state.chapter = meta && meta.n; },
@@ -443,6 +446,8 @@ export function buildTrainWorld(scene) {
     arrive(stop) { sc.stop = stop; sc.want = 0; sc.stopS = sc.s + sc.v * sc.v / (2 * RUN2.decel); sc.log.push(['arrive', stop]); },
     depart() { sc.log.push(['depart', sc.stop]); sc.stop = null; sc.stopS = null; sc.want = sc.m === 'bridge' ? RUN2.bridge : RUN2.tunnel; if (sc.m === 'platform' || sc.m === 'stop') sc.m = 'tunnel'; },
     moving: () => sc.v > 0.01,
+    // 그 역에 선 채로 바로 놓음(디버그 점프·정차역 비트): 'solgogae' = 출발 전
+    at(key) { sc.v = 0; sc.want = 0; sc.stopS = null; if (key === 'solgogae') { sc.s = 0; sc.m = 'platform'; sc.stop = null; } else { sc.s = Math.max(sc.s, 600); sc.m = 'stop'; sc.stop = key; } sc.log.push(['at', key]); return true; },
     snapshot: () => ({ m: sc.m, v: sc.v, s: sc.s, want: sc.want, stopS: sc.stopS, stop: sc.stop }),
     restore(o) { Object.assign(sc, o || {}); },
     // 게임 시간으로 움직임: rig가 매 스텝 scenery.step(dt)를 부름(멈춤·timeScale을 따름)
@@ -489,8 +494,11 @@ export function buildTrainWorld(scene) {
     return pos;
   }
   const anchors = {}; for (const k in A2) anchors[k] = v3(A2[k]);
+  const cushionLog = [];
   return {
     floorAt, moveCircle, occluders, zones, anchors, interactables, isFree: (x, z, r = .28) => ok(x, z, r),
+    // 수정 1라운드 약속(World): 빈자리 방석이 꺼짐 k 0..1(scale.y 1→0.7). 가짜는 기록만
+    cushion(pos, k) { cushionLog.push([+(+pos.x).toFixed(2), +(+pos.z).toFixed(2), +(+k).toFixed(2)]); }, cushionLog,
     doors, gangways, cabDoors, glass, setCar, carOf, mirrorPlanes, scenery: sc,
     walk(m) { walkMode = m; }, get walkMode() { return walkMode; }, get car() { return car; },
     update(dt) {

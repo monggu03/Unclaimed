@@ -18,12 +18,15 @@ const COPY = {
     lead: '막차가 끊긴 지하철역에서 첫 야간 근무를 섭니다. 선임이 두고 간 수칙지 한 장을 지키며 버티세요.',
     endTitle: '솔고개역 야간 근무일지', endNote: '수직 슬라이스 · 계속 만드는 중',
     overBook: '근무일지', overHead: '야간 근무자',
+    restart: '처음부터', restartQ: '처음부터 다시 할까요? 지금까지의 근무는 남지 않습니다.',
   },
   2: {
     kick: '2장 · 0호선 회송 열차', start: '승무 시작',
     lead: '03:15, 시간표에 없는 회송 열차가 섭니다. 승강장에 떨어진 휴대폰을 돌려주러 탑니다. 승무원 수칙지 한 장을 지키며 맨 앞 칸까지 가세요.',
     endTitle: '0호선 회송 승무 일지', endNote: '2장 회송 · 계속 만드는 중',
     overBook: '승무 일지', overHead: '승무원',
+    // 멈춤 메뉴 '처음부터'는 이 장(2장)을 처음부터 다시 함(1장으로 가지 않음) — 이름도 그렇게
+    restart: '이 장 처음부터', restartQ: '이 장을 처음부터 다시 할까요? 이 장에서 지금까지 한 승무는 남지 않습니다.',
   },
 };
 let CHN = 1;
@@ -469,6 +472,7 @@ const OVERLAY_HTML = `
     </div>
   </div>
 </div>
+<div class="u-phclose" aria-hidden="true"><kbd data-k="use">E</kbd> 닫기</div>
 <div class="u-lower"><div class="u-prompt"></div><div class="u-hold"><i></i></div></div>
 <div class="u-black"></div>
 <div class="u-wait" aria-hidden="true"><p><span class="w-t">화면을 클릭하면 계속합니다</span><span class="w-k"><kbd>Esc</kbd> 메뉴</span></p></div>
@@ -1049,11 +1053,24 @@ function endChapterCard() {
 }
 
 // ── 장 문구: 시작 화면 머리말·소개·시작 단추, 게임오버 근무일지 머리 ──
+// 페이지(index.html)의 장마다 다른 글은 data-ch="1"·"2"로 나란히 두고, 지금 장의 것만 보이게(머리 소개·노선 표시·CCTV 키·소개 카드).
+// 자바스크립트 전에는 1장 것이 보임. 2장에 없는 것(CCTV 키)은 data-ch="1"만 달아 2장에서 숨김. <html data-chapter>도 둠
+function applyPage() {
+  if (typeof document === 'undefined') return;
+  document.querySelectorAll('[data-ch]').forEach(el => {
+    if (root && root.contains(el)) return;
+    const show = String(el.dataset.ch).split(/[\s,]+/).includes(String(CHN));
+    if (el.hidden === show) el.hidden = !show;
+  });
+  document.documentElement.dataset.chapter = String(CHN);
+}
 function applyCopy() {
+  applyPage();
   if (!root) return;
   const c = copy();
   E.tKick.textContent = c.kick; E.tLead.replaceChildren(withNums(c.lead)); E.start.textContent = c.start;
   E.oHead.textContent = c.overHead; E.oH2.textContent = `${c.overBook} — ${c.overHead}`;
+  E.pRestart.textContent = c.restart; E.pRestartYes.textContent = c.restart; E.pRestartQ.textContent = c.restartQ;
 }
 
 // ── 이어하기: 진행 저장은 게임이 하고, UI는 localStorage[PKEY]를 읽기만 한다(ui.setProgress로 덮어쓸 수 있음).
@@ -1074,12 +1091,26 @@ function syncContinue() {
   E.start.textContent = ok ? '처음부터' : copy().start;
 }
 
-// ── 휴대폰(2장): 손에 든 폴더폰. show = 잠금 화면 → 2.8초 뒤 문자 화면(조작 없음, E로 닫음은 게임이 hide), read = '1'이 사라지는 2초 ──
-const PH = { data: null, open: false, reading: false, isRead: false, time: undefined, prevFocus: null, res: null, t: {} };
+// ── 휴대폰(2장): 손에 든 폴더폰. show = 잠금 화면 → 2.8초 뒤 문자 화면(조작 없음, E로 닫음은 게임이 hide).
+//    read = 문자 화면에서 마지막 줄의 '1'이 ms의 40%에 툭 꺼짐 → 1초 뒤 화면 아래 'E 닫기' → hide()로 닫을 때까지 남음 ──
+// open = 들고 있음(E로 닫을 수 있음: show든 read든), reading = read()가 닫히기를 기다리는 중, gone = 이번 read에서 '1'이 꺼졌음
+const PH = { data: null, open: false, reading: false, gone: false, closeQ: false, isRead: false, time: undefined, prevFocus: null, res: null, t: {} };
 const PH_AUTO = 2800;
+const PH_READ = { ms: 4500, off: 0.4, hint: 1000, early: 700 };   // '1'이 꺼지는 때(ms의 비율), 그 뒤 닫기 안내, 일찍 누른 E를 미루는 틈
 function phoneTimers() {
   for (const k of Object.keys(PH.t)) { cancel(PH.t[k]); delete PH.t[k]; }
+  PH.closeQ = false;
+  if (E.phClose) E.phClose.classList.remove('on');
   if (PH.res) { const r = PH.res; PH.res = null; r(); }
+}
+// read 중 '1'이 툭 꺼짐(전환 없음). 그 전에 hide()가 왔으면 꺼지는 걸 보여 주고 조금 뒤 닫음
+function phoneGone() {
+  PH.isRead = true; PH.gone = true;
+  E.phone.classList.add('read');
+  E.phone.querySelectorAll('.ph-m.unread .sr').forEach(s => { s.textContent = ''; });
+  E.say.textContent = ''; E.say.textContent = '마지막 문자 옆의 1이 사라졌습니다.';
+  if (PH.closeQ) { PH.t.close = later(() => ui.phone.hide(true), PH_READ.early); return; }
+  PH.t.hint = later(() => { if (PH.reading) E.phClose.classList.add('on'); }, PH_READ.hint);
 }
 function phoneFill(time) {
   const d = PH.data || {}, lock = d.lock || {}, th = d.thread || {};
@@ -1115,12 +1146,21 @@ function phoneOn(on, modal) {
   phoneModal = !!(on && modal);
   updateModal();
 }
+// 휴대폰을 듦: 대화상자(나머지 inert, 포커스를 안으로). reading = read() 중(옆 'E 닫기'는 숨기고 '1'이 꺼진 뒤 화면 아래에)
+function phoneUp(reading) {
+  if (!PH.open) PH.prevFocus = document.activeElement;
+  PH.open = true; PH.reading = !!reading;
+  if (!reading) { PH.gone = false; E.phone.classList.remove('reading'); }
+  phoneOn(true, true);
+  requestAnimationFrame(() => { if (PH.open && !E.phone.contains(document.activeElement)) try { E.phone.focus({ preventScroll: true }); } catch (e) { /* */ } });
+}
 
 // ── 공개 API ──
 export const ui = {
   /** 추가(장 나누기): 장 데이터 { CCTV, RULEBOOK, SEVEN_LINES, REDPEN_OVER, ENDCARD, PROGRESS_KEY } — 채널 안내·수칙지 기본값·
    *  게임오버 '일곱 줄'·'빨간 펜'·끝 카드 제목·이어하기 저장 키가 이걸 씀. 빠진 이름은 그대로 둠.
-   *  meta = { n } 장 번호 → 시작 화면 머리말·소개·시작 단추, 끝 카드 맨 아래 줄, 게임오버 근무일지 머리, "n+1장으로".
+   *  meta = { n } 장 번호 → 시작 화면 머리말·소개·시작 단추, 끝 카드 맨 아래 줄, 게임오버 근무일지 머리, "n+1장으로",
+   *  멈춤 메뉴 '처음부터'(2장: '이 장 처음부터'와 그 확인 문구), 페이지의 data-ch 글(머리 소개·노선 표시·CCTV 키·소개 카드).
    *  n이 없으면 데이터 모양으로 짐작(PHONE·TRAIN이 있으면 2장, 그 밖에 수칙지·끝 카드가 있으면 1장) */
   useChapter(d = {}, meta = {}) {
     d = d || {}; meta = meta || {};
@@ -1162,11 +1202,12 @@ export const ui = {
       // 장마다 바뀌는 글
       tKick: q('.t-kick'), tLead: q('.t-lead'), start: q('.u-title [data-act=start]'), cont: q('.u-title [data-act=continue]'),
       oHead: q('.o-head'), oH2: q('#u-over-h'), endHead: q('#u-end-hd'), endLbl: q('.u-end .e-lbl'),
+      pRestart: q('.u-pause [data-act=restart]'), pRestartYes: q('.u-pause [data-act=restartYes]'), pRestartQ: q('#p-cq'),
       next: q('.u-end [data-act=next]'), again: q('.u-end [data-act=again]'), endPen: q('.e-hook .e-pen'),
       chap: q('.u-chap'), chN: q('.u-chap .ch-n'), chT: q('.u-chap .ch-t'), chS: q('.u-chap .ch-s'),
       // 휴대폰
       phone: q('.u-phone'), phLcd: q('.ph-lcd'), phPhoto: q('.ph-photo'), phTime: q('.ph-time'), phDate: q('.ph-date'), phClk: q('.ph-clk'),
-      phHead: q('.ph-head'), phTo: q('.ph-to'), phCnt: q('.ph-cnt'), phMsgs: q('.ph-msgs'),
+      phHead: q('.ph-head'), phTo: q('.ph-to'), phCnt: q('.ph-cnt'), phMsgs: q('.ph-msgs'), phClose: q('.u-phclose'),
     };
     try { drawPhoto(E.phPhoto); } catch (e) { /* 캔버스를 못 쓰면 사진 없이 */ }
     E.phone.dataset.screen = 'lock';
@@ -1359,19 +1400,18 @@ export const ui = {
       const auto = !opts.screen || opts.screen === 'auto';
       phoneScreen(auto ? 'lock' : opts.screen === 'thread' ? 'thread' : 'lock', PH.open);
       if (auto) PH.t.auto = later(() => { if (PH.open) phoneScreen('thread', true); }, PH_AUTO);
-      if (!PH.open && !PH.reading) PH.prevFocus = document.activeElement;
-      PH.open = true; PH.reading = false;
-      E.phone.classList.remove('reading');
-      phoneOn(true, true);
-      requestAnimationFrame(() => { if (PH.open && !E.phone.contains(document.activeElement)) try { E.phone.focus({ preventScroll: true }); } catch (e) { /* */ } });
+      phoneUp(false);
     },
-    /** 내려놓음(아래로 사라짐). 포커스는 열기 전 자리로 */
-    hide() {
+    /** 내려놓음(아래로 사라짐). 포커스는 열기 전 자리로. read()가 기다리던 Promise는 이때 resolve.
+     *  read 중 '1'이 아직 안 꺼졌으면(급히 누른 E) 꺼지는 걸 보여 주고 0.7초 뒤 닫음. hide(true) = 미루지 않고 바로(reset 등) */
+    hide(now) {
       ensure();
+      if (PH.reading && !PH.gone && now !== true) { PH.closeQ = true; return; }
       phoneTimers();
       if (!PH.open && !PH.reading) return;
       const had = E.phone.contains(document.activeElement);
-      PH.open = false; PH.reading = false;
+      PH.open = false; PH.reading = false; PH.gone = false;
+      E.phone.classList.remove('reading');
       phoneOn(false);
       if (had) {
         const pf = PH.prevFocus;
@@ -1380,40 +1420,32 @@ export const ui = {
       }
       PH.prevFocus = null;
     },
-    /** '1'이 사라지는 2초(b0336, 휴대폰을 둘 때): 문자 화면 → 1.1초에 마지막 줄의 '1'이 LCD처럼 두 번에 꺼짐 → 2초에 resolve.
-     *  열려 있지 않았으면 그동안만 올라왔다가(입력은 막지 않음) 스스로 내려감. read(PHONE?, { ms, time })도 됨 */
+    /** '1'이 꺼지는 순간(b0336, 휴대폰을 둘 때). read(PHONE?, { time, ms = 4500 }).
+     *  문자 화면으로 들고(안 들고 있었으면 아래에서 올라옴, show처럼 대화상자) → ms의 40%에 마지막 줄의 '1'(2배 크기, 진한 호박색)이
+     *  전환 없이 툭 꺼짐 → 1초 뒤 화면 아래에 작게 'E 닫기' → 스스로 닫지 않음. hide()(E)로 닫히면 resolve.
+     *  이미 읽었으면 '1'은 없음(체크포인트 reset이면 다시 생김) */
     read(a, b) {
       ensure();
       const isData = a && typeof a === 'object' && (a.thread || a.lock);
       const o = (isData ? b : a) || {};
       if (isData) PH.data = a; else if (o.data) PH.data = o.data;
       if (!PH.data) return Promise.resolve();
-      const ms = Math.max(800, +o.ms || 2000);
+      const ms = Math.max(1000, Number.isFinite(+o.ms) && +o.ms > 0 ? +o.ms : PH_READ.ms);
       phoneTimers();
       if ('time' in o) PH.time = o.time;
-      PH.isRead = false;
+      PH.isRead = false; PH.gone = false;
       phoneFill(PH.time);
       phoneScreen('thread', PH.open);
-      const solo = !PH.open;
-      if (solo) { PH.reading = true; E.phone.classList.add('reading'); phoneOn(true, false); }
+      E.phone.classList.add('reading');
+      phoneUp(true);
       return new Promise(res => {
         PH.res = res;
-        PH.t.gone = later(() => {
-          PH.isRead = true;
-          E.phone.classList.add('read');
-          E.phone.querySelectorAll('.ph-m.unread .sr').forEach(s => { s.textContent = ''; });
-          E.say.textContent = ''; E.say.textContent = '마지막 문자 옆의 1이 사라졌습니다.';
-        }, Math.round(ms * 0.55));
-        PH.t.end = later(() => {
-          PH.res = null;
-          if (solo && PH.reading) { PH.reading = false; phoneOn(false); }
-          res();
-        }, ms);
+        PH.t.gone = later(phoneGone, Math.round(ms * PH_READ.off));
       });
     },
-    /** show()로 들고 있는 중(E로 닫을 수 있음). read()의 2초 연출 중에는 false */
+    /** 들고 있음(show든 read든 — E로 hide()하면 닫힘) */
     isOpen: () => PH.open,
-    /** read() 연출 중 */
+    /** read()가 닫히기를 기다리는 중('1'이 꺼지기 전후 모두) */
     isReading: () => PH.reading,
   },
 
@@ -1703,7 +1735,7 @@ export const ui = {
     ui.subtitle(null); ui.prompt(null); ui.objective(null); ui.toast(null); ui.skipHint(null);
     lastObjShown = '';
     ui.clipboard.close(); ui.journal.hide(); ui.cctv(null); ui.radio('hidden'); setWait(false);   // 손전등 표시는 그대로(game이 상태를 바꿀 때 부름)
-    ui.phone.hide(); PH.isRead = false; PH.time = undefined; E.phone.classList.remove('read', 'reading');
+    ui.phone.hide(true); PH.isRead = false; PH.time = undefined; E.phone.classList.remove('read', 'reading');
     seedLines();   // 체크포인트에서 다시: 수칙지는 원본을 본 것으로(그 뒤 갈아 끼우면 다시 번짐)
     cancel(T.card0); cancel(T.card1); cancel(T.card2); endChapterCard(); clearTimeout(T.over); clearTimeout(T.why); clearTimeout(T.peek); clearTimeout(T.end);
     E.end.classList.remove('ready');

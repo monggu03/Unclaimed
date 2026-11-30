@@ -97,7 +97,22 @@ export function rig(g, k) {
   // side → { id, mesh, base, k(섬광 0..1), eff, hitT(손전등이 연속으로 맞힌 시간), glare }
   const M = { S: { base: 0, k: 1, eff: 0, hitT: 0, glare: false, outB: 0.25 }, N: { base: 0, k: 1, eff: 0, hitT: 0, glare: false, outB: 0.25 } };
   const glassOf = side => (world.glass && world.glass[side]) || null;
+  // 거울 등록은 검은 화면(장 제목 카드) 동안 한 번에(첫 addMirror에 재질이 전부 다시 컴파일돼 페이드인 중 멈칫하던 것).
+  // armMirrors() 전에는 등록하지 않는다(시작 화면 뒤 장면은 거울 없이). render가 미리 컴파일 API를 주면 같이 부름
+  let mirrorsArmed = false;
+  function armMirrors() {
+    const first = !mirrorsArmed;
+    mirrorsArmed = true;
+    syncMirrors();
+    if (first) {
+      for (const f of ['precompileMirrors', 'warmMirrors', 'precompile', 'warmup']) {
+        if (has(r, f)) { try { r[f](g.scene, r.camera); } catch (e) { console.error('[ch2] r.' + f, e); } break; }
+      }
+      g.log('mirrors armed');
+    }
+  }
   function syncMirrors() {
+    if (!mirrorsArmed) return;
     const planes = has(world, 'mirrorPlanes') ? (world.mirrorPlanes() || []) : [];
     for (const side of SIDES) {
       const m = M[side];
@@ -162,6 +177,7 @@ export function rig(g, k) {
     if (has(S, 'outsideAt')) { try { return S.outsideAt(player.pos.x) === 'stop'; } catch (e) { /* 아래로 */ } }
     if (!flags().departed) return true;
     if (run.arriving) return speed() < 6;
+    if (run.stopKey && stopped()) return true;               // 역에 선 채로 시작(체크포인트·점프)
     return dist() - run.leaveS < 40;
   }
   const platformGone = () => !!flags().departed && dist() - (flags().departS || 0) > 80;
@@ -240,17 +256,58 @@ export function rig(g, k) {
     const cl = clipProp(); if (cl) cl.visible = !f.clip2;
     showSeatPhone(phoneSt() === 'placed');
   }
-  let phoneOpen = false;
-  function phoneShow(P, o) { phoneOpen = true; if (ui.phone && has(ui.phone, 'show')) ui.phone.show(P, o || { time: g.data.CLOCK[state.beat] || P.lock.time }); g.log('phone show'); }
-  function phoneHide() { if (!phoneOpen) return; phoneOpen = false; if (ui.phone && has(ui.phone, 'hide')) ui.phone.hide(); g.log('phone hide'); }
+  let phoneOpen = false, phoneReadT = null;
+  function phoneShow(P, o) { phoneOpen = true; phoneReadT = null; if (ui.phone && has(ui.phone, 'show')) ui.phone.show(P, o || { time: g.data.CLOCK[state.beat] || P.lock.time }); g.log('phone show'); }
+  function phoneHide() { if (!phoneOpen) return; phoneOpen = false; phoneReadT = null; if (ui.phone && has(ui.phone, 'hide')) ui.phone.hide(); g.log('phone hide'); }
+  // '1'이 꺼지는 휴대폰(b0336): ui.phone.read(PHONE, { time, ms })는 E(hide)로 닫을 때까지 남음. minClose초 전의 E는 삼킴(반사적으로 눌러 '1'을 놓치지 않게).
+  // UI가 스스로 내려가면(예전 read) 그때 닫힌 것으로
+  function phoneRead(P, o = {}) {
+    phoneOpen = true; phoneReadT = state.t;
+    const t0 = phoneReadT;
+    if (ui.phone && has(ui.phone, 'read')) {
+      try {
+        const pr = ui.phone.read(P, o);
+        if (pr && typeof pr.then === 'function') pr.then(() => { if (phoneReadT === t0 && phoneOpen) { phoneOpen = false; phoneReadT = null; g.log('phone read done'); } }, () => {});
+      } catch (e) { console.error('[ch2] phone.read', e); }
+    }
+    g.log('phone read', o.ms || null);
+  }
 
   // ───────── 반사 전용 인물 ─────────
   const ML = () => (r.layers && r.layers.mirror != null ? r.layers.mirror : MIRROR.layer);
   function mirrorOnly(obj, on = true) {
     if (!obj) return;
     const n = on ? ML() : 0;
+    boostMats(obj, on && obj.userData.kind !== 'guest');   // 손님은 반사 속에서도 '구멍'(검정) 그대로
     if (has(obj.userData, 'setLayer')) { try { obj.userData.setLayer(n); return; } catch (e) { /* */ } }
     obj.traverse(o => o.layers.set(n));
+  }
+  // 반사 전용 인물 재질 밝기 × MIRROR.figBoost: 어두운 옷이 검은 창 앞에서 '있는 컷·없는 컷'이 같아 보이던 것.
+  // 재질은 props 캐시를 여러 인물이 같이 쓰므로 이 인물만의 복제(userData.own → 인물 dispose()가 지움)를 만들어 바꿔 끼움. 끄면 원래 재질로
+  function boostMats(obj, on) {
+    const k = MIRROR.figBoost || 1;
+    obj.traverse(c => {
+      if (!c.isMesh) return;
+      if (on) {
+        if (c.userData.mb0 || !c.material || k === 1) return;
+        const src = c.material, arr = Array.isArray(src) ? src : [src];
+        const cl = arr.map(m => {
+          if (!m || !m.color || !m.isMaterial) return m;
+          const n = m.clone();
+          if (Object.prototype.hasOwnProperty.call(m, 'onBeforeCompile')) n.onBeforeCompile = m.onBeforeCompile;
+          if (Object.prototype.hasOwnProperty.call(m, 'customProgramCacheKey')) n.customProgramCacheKey = m.customProgramCacheKey;
+          n.color.multiplyScalar(k);
+          n.userData = { ...(m.userData || {}), own: true, mboost: true };
+          return n;
+        });
+        c.userData.mb0 = src;
+        c.material = Array.isArray(src) ? cl : cl[0];
+      } else if (c.userData.mb0) {
+        const cur = c.material;
+        c.material = c.userData.mb0; c.userData.mb0 = null;
+        for (const m of [].concat(cur)) if (m && m.userData && m.userData.mboost) m.dispose();
+      }
+    });
   }
   // 반사 속 지우(crew): 플레이어 자리·방향에 매 스텝
   let crew = null;
@@ -316,12 +373,13 @@ export function rig(g, k) {
     return { V: Vt, P: Pin, k: (dv * t - back) / dv, dv };
   }
   // 반사 속 p(가상 위치)가 손전등 원 안인 정도. 두 면 중 큰 값. strength(기본 세기, 섬광 전) 0.5 아래 면은 0
+  // 그 면 유리를 손전등 가운데가 실제로 맞히는 동안(hitT > 0)만 — 통로를 비출 때 원 가장자리가 창에 걸린 것으로 수칙 2가 나지 않게
   function mirrorLit(p, o = {}) {
     if (!p || !state.flashlight || !r.flashlight.on) return 0;
     const rad = o.radius || 0.3, minS = o.minStrength != null ? o.minStrength : RULES.window.minStrength;
     let best = 0; camPos(); r.camera.getWorldDirection(_f);
     for (const side of SIDES) {
-      if (M[side].base < minS) continue;
+      if (M[side].base < minS || !(M[side].hitT > 0)) continue;
       const Vt = mirrorPos(p, side);
       _d.set(Vt.x - _c.x, Vt.y - _c.y, Vt.z - _c.z);
       const dv = _d.length(); if (o.maxDist && dv > o.maxDist) continue;
@@ -352,6 +410,42 @@ export function rig(g, k) {
   const mirrorVis = p => !!p && mirrorSeen(p, { minStrength: 0.05 }) > 0;   // 창에 조금이라도 비쳐 보이나(반사 전용 인물을 놓고 치울 때)
   const visAny = p => !!p && (g.seen(p) || mirrorVis(p));
   const headOfObj = (o, hy = 1.5) => { if (!o) return null; const p = new THREE.Vector3(); o.getWorldPosition(p); p.y += (o.userData.headY != null ? o.userData.headY : hy); return p; };
+
+  // 처음 보여 주는 반사: 지금 칸 좌석 중 '창에 비친 그 자리'가 화면에 가장 잘 들어오는 곳(섬광으로 지워지는 면은 뺌 — mirrorSeen이 eff로 거름).
+  // prefer(앵커 자리)가 revealMin을 넘으면 그 자리. 아무 데도 안 보이면 null(아직 창을 안 봄)
+  function windowSeat(car, prefer) {
+    const hy = MIRROR.seatHeadY, min = MIRROR.revealMin;
+    const sideOf = z => (z < TRAIN.z.aisle ? 'S' : 'N');
+    if (prefer) {
+      const v = mirrorSeen(V(prefer.x, hy, prefer.z));
+      if (v >= min) return { x: prefer.x, z: prefer.z, side: sideOf(prefer.z), yaw: sideOf(prefer.z) === 'S' ? Math.PI : 0, v, prefer: true };
+    }
+    let best = null, bv = 0;
+    for (const s of seatsOf(car || cur)) {
+      if (Math.hypot(s.x - player.pos.x, s.z - player.pos.z) < 0.7) continue;
+      const v = mirrorSeen(V(s.x, hy, s.z));
+      if (v > bv) { bv = v; best = s; }
+    }
+    return best && bv >= min ? { ...best, v: bv } : null;
+  }
+  // b0326 '만석': 칸 길이 방향(또는 창)을 보고 있어 불이 켜지면 창 속 승객들이 실제로 화면에 들어오나 — 객실등이 꺼져 있어도 기하로 잼.
+  // 손전등 가운데가 맞히는 면은 켜지는 순간 지워지므로 뺌. 셋째마다 하나씩 표본(가벼움)
+  function crowdInView() {
+    const C = ensureCrowd(); let n = 0;
+    camPos(); r.camera.getWorldDirection(_f);
+    for (let i = 0; i < C.length; i += 3) {
+      const p = C[i].head();
+      for (const side of SIDES) {
+        if (lastHits[side]) continue;
+        const Vt = mirrorPos(p, side);
+        _d.set(Vt.x - _c.x, Vt.y - _c.y, Vt.z - _c.z).normalize();
+        if (_d.dot(_f) < 0.35) continue;
+        const T = through(p, side); if (!T) continue;
+        if (r.onScreen(T.P, 0.2 * T.k) > 0.15) { n++; break; }
+      }
+    }
+    return n;
+  }
 
   // 반사 수칙 감시(수칙 2 등): watchLit과 같은 누적(켜지면 +dt, 꺼지면 −dt/2) → warn → violate. 비트가 바뀌면 비움(beforeEnter)
   const mw = new Map();
@@ -389,6 +483,7 @@ export function rig(g, k) {
 
   // ───────── 반사 세기 · 섬광 (매 스텝) ─────────
   const glareCool = { S: 0, N: 0 };
+  let lastHits = { S: false, N: false };
   function centerHits() {
     const out = { S: false, N: false };
     if (!state.flashlight || !r.flashlight.on || state.cctv != null) return out;
@@ -408,6 +503,7 @@ export function rig(g, k) {
   function updateMirrors(dt) {
     const lit = carLit(cur), bright = outsideBright();
     const hits = centerHits();
+    lastHits = hits;
     for (const side of SIDES) {
       const m = M[side];
       // 바깥 밝기는 1초에 걸쳐(터널로 들어가며 창이 서서히 거울이 됨), 객실등은 즉시
@@ -421,11 +517,33 @@ export function rig(g, k) {
       if (gl !== m.glare) {
         m.glare = gl;
         if (has(r, 'glare') && m.id != null) { try { r.glare(m.id, gl); } catch (e) { /* */ } }
-        if (gl && m.base > 0.5 && state.t > glareCool[side]) { glareCool[side] = state.t + 1.2; g.sfx('glare', { volume: 0.5 }); g.captionAt('창이 하얗게 지워진다', m.mesh ? headOfObj(m.mesh, 0) : null, 1200); }
+        // 소리 자막(§8.2): 바라보는 그 창이므로 방향 화살표 없이
+        if (gl && m.base > 0.5 && state.t > glareCool[side]) { glareCool[side] = state.t + 1.2; g.sfx('glare', { volume: 0.5 }); g.caption('창이 하얗게 지워진다', 1400); }
       }
       if (has(r, 'setMirrorStrength') && m.id != null) { try { r.setMirrorStrength(m.id, m.eff); } catch (e) { /* */ } }
     }
   }
+
+  // ───────── 손전등이 떨리다 죽음 (b0336 5번이 가짜로 바뀌는 순간) ─────────
+  // flick초 떨림(renderer.flashlight.flicker) → off초 꺼짐(매 스텝 on = false로 누름 — F를 눌러도) → 켜던 상태로 돌아오며 한 번 더 떨림
+  let fout = null;
+  function flashOut(off = RULES.flashOut.off, flick = RULES.flashOut.flicker) {
+    try { r.flashlight.flicker(flick + 0.1); } catch (e) { /* */ }
+    fout = { a: state.t + flick, b: state.t + flick + off };
+    g.log('flash out', off);
+  }
+  function updateFlashOut() {
+    if (!fout) return;
+    if (state.t >= fout.b) {
+      fout = null;
+      r.flashlight.on = !!state.flashlight;
+      if (state.flashlight) { try { r.flashlight.flicker(0.3); } catch (e) { /* */ } }
+      g.log('flash back');
+      return;
+    }
+    if (state.t >= fout.a && r.flashlight.on) r.flashlight.on = false;
+  }
+  function flashOutStop() { if (!fout) return; fout = null; r.flashlight.on = !!state.flashlight; }
 
   // ───────── 흔들림 · 소리 ─────────
   let trainSent = '';
@@ -484,7 +602,7 @@ export function rig(g, k) {
   let hold = null;
   function startHold(id) {
     const gid = GANG_OF[id]; if (!gid || gangIsOpen(gid)) return;
-    hold = { id, gid, t: 0, rattle: 0, warned: false };
+    hold = { id, gid, t: 0, rattle: 0, warned: false, stopped0: !moving() };   // 정차 중에 시작한 꾹은 누르는 사이 출발해도 봐줌(수칙 6 없음)
   }
   function updateHold(dt) {
     if (!hold) return;
@@ -492,7 +610,7 @@ export function rig(g, k) {
     if (!g.input.down('use') || !tg || tg.id !== hold.id || state.mode !== 'play' || !state.control) { hold = null; ui.hold(0); return; }
     hold.t += dt;
     ui.hold(Math.min(1, hold.t / RULES.gangHold));
-    const running = moving();
+    const running = moving() && !hold.stopped0;
     if (running) {                                     // 달리는 중: 문이 덜컥거림 + 경고(수칙 6)
       hold.rattle -= dt;
       if (hold.rattle <= 0) { hold.rattle = 0.32; audio.play('door', { pos: gangPos(hold.gid), lock: true, volume: 0.5 }); }
@@ -557,11 +675,14 @@ export function rig(g, k) {
     run.lastJoint = Math.floor(dist() / TRAIN.carLen);
     setWalk(f && f.boarded ? 'train' : 'platform');
     setCar(s.car || carOfX(player.pos.x) || 'c3', true);
-    hold = null; ui.hold(0); phoneHide();
+    hold = null; ui.hold(0); phoneHide(); flashOutStop();
     event.on = false; behindAt(null); showCrowd(false); trainSent = '';
+    armMirrors();
     syncProps();
   }
-  // 디버그 점프: 그 비트를 시작하기 좋은 열차 상태(비트 표 순서대로 앞 비트가 끝난 모양)
+  // 디버그 점프: 그 비트를 시작하기 좋은 열차 상태(비트 표 순서대로 앞 비트가 끝난 모양).
+  // 정차역 비트(b0322·b0331·end)는 그 역에 실제로 선 채로 시작한다(시계·할 일이 정차 뒤에 바뀌므로), 달리는 비트는 앞 역에서 막 떠난 채로
+  const JUMP_AT = { b0322: ['saeteo', false], b0326: ['saeteo', true], b0331: ['angol', false], b0336: ['angol', true], end: ['binteo', false] };
   function jumpTo(id) {
     const i = BI(id), f = flags();
     run.arriving = null; run.stopS = null; run.bridge = false; mw.clear(); seenW.clear();
@@ -569,11 +690,12 @@ export function rig(g, k) {
     applySnap({ doors: { side: null }, gang: {}, cab: {}, run: { at: 'platform', v: 0, s: run.s, want: 0, stopKey: null, walk: 'train' } }, { boarded: true });
     f.boarded = true; f.phone = id === 'end' ? 'placed' : 'held';
     setWalk('train');
-    // 열차: 앞 비트가 끝난 모양 — world가 scenery.at(역)을 주면 그 역에 선 채로 놓고 출발(달리는 중으로)
-    const from = i >= BI('b0336') ? 'angol' : i >= BI('b0326') ? 'saeteo' : 'solgogae';
+    const [from, go] = JUMP_AT[id] || ['solgogae', false];
     const S = SC();
-    if (has(S, 'at')) { try { S.at(from); } catch (e) { /* */ } run.s = dist(); run.v = 0; }
-    if (i >= BI('b0322')) { f.clip2 = true; f.rulesRead = true; f.departed = false; depart(); }
+    if (has(S, 'at')) { try { S.at(from); } catch (e) { /* */ } }
+    run.s = dist(); run.v = 0; run.leaveS = run.s;
+    run.stopKey = from === 'solgogae' ? null : from; run.at = from === 'solgogae' ? 'platform' : 'stop';
+    if (i >= BI('b0322')) { f.clip2 = true; f.rulesRead = true; f.departed = true; f.departS = run.s - 1000; if (go) depart(); }
     if (i >= BI('b0336')) f.fake5 = false;
     syncProps();
   }
@@ -584,7 +706,7 @@ export function rig(g, k) {
     gangSt.g32 = gangSt.g21 = true; gangClose('g32', true); gangClose('g21', true);
     cabLock('c1', true); cabLock('c3', true);
     setWalk('platform'); setCar('c3', true);
-    hold = null; ui.hold(0); phoneHide(); mw.clear(); seenW.clear();
+    hold = null; ui.hold(0); phoneHide(); flashOutStop(); mw.clear(); seenW.clear();
     event.on = false; behindAt(null); showCrowd(false); trainSent = '';
     syncProps();
   }
@@ -603,13 +725,15 @@ export function rig(g, k) {
     car: () => cur, carOf: carOfX, mirrorPos, mirrorLit, mirrorSeen, mirrorVis, visAny, mirrorOnly,
     mirrorStrength: side => M[side].eff, mirrorBase: side => M[side].base, glassHitT: side => M[side].hitT,
     mwatch, unmwatch: key => mw.delete(key), mwatchOf: key => mw.get(key) || null, onSeenInWindow, seatsOf,
-    showCrowd, crowd: () => ensureCrowd(), behindAt, behindObj: () => behind,
+    showCrowd, crowd: () => ensureCrowd(), behindAt, behindObj: () => behind, windowSeat, crowdInView, armMirrors, mirrorsArmed: () => mirrorsArmed,
+    resetGlassHit: side => { for (const sd of side ? [side] : SIDES) M[sd].hitT = 0; },
+    flashOut, flashOutStop, flashOutOn: () => !!fout, centerHitSide: side => !!lastHits[side],
     // 열차
     arrive, depart, sceneryMode, stopped, trainSpeed: speed, trainMoving: moving, outsideBright, trainSound, platformGone, stopOffset,
     openDoors, closeDoors, bounceDoors, allowExit, doorsOpen, doorSide: () => doorSt.side, doorWhich: () => doorSt.which, doorExit: () => doorSt.exit, inDoorBox, atThreshold, doorBoxes,
     gangOpen, gangClose, gangIsOpen, inGap, cabLock, cabLocked: id => cabSt[id], setWalk,
     // 물건
-    phoneShow, phoneHide, phoneIsOpen: () => phoneOpen, syncProps, showSeatPhone,
+    phoneShow, phoneHide, phoneRead, phoneIsOpen: () => phoneOpen, phoneReading: () => phoneOpen && phoneReadT != null, syncProps, showSeatPhone,
     // 사건
     event, headOfObj,
     beatReset() { mw.clear(); seenW.clear(); hold = null; ui.hold(0); },   // 비트가 바뀔 때(beats.beforeEnter)
@@ -652,13 +776,17 @@ export function rig(g, k) {
     },
 
     // E: 휴대폰 화면이 떠 있으면 E는 닫기
-    onUse() { if (phoneOpen) { phoneHide(); return true; } return false; },
+    onUse() {
+      if (!phoneOpen) return false;
+      if (phoneReadT != null && state.t - phoneReadT < RULES.phoneRead.minClose) { g.log('phone close too early'); return true; }   // '1'이 꺼지는 동안은 안 닫힘
+      phoneHide(); return true;
+    },
     label(id) {
       const f = flags();
       switch (id) {
         case 'phone': return phoneSt() === 'floor' ? '휴대폰 줍기' : '';
         case 'clip2': return f.clip2 ? '' : '수칙지 줍기';
-        case 'gang32': case 'gang21': return gangIsOpen(GANG_OF[id]) ? '' : '연결문 (꾹)';
+        case 'gang32': case 'gang21': return gangIsOpen(GANG_OF[id]) ? '' : moving() ? '연결문 (운행 중)' : '연결문 (꾹)';
         case 'cabDoor1': return cabSt.c1 ? '운전실 문' : '운전실 문 열기';
         case 'cabDoor3': return cabSt.c3 ? '운전실 문' : '운전실 문 열기';
         case 'phonePlace': return f.phoneReady && phoneSt() === 'held' ? '휴대폰 두기' : '';   // b0336 철교에서
@@ -685,9 +813,12 @@ export function rig(g, k) {
 
     // 매 스텝(진행 중·게임오버 연출 중)
     step(dt, mode) {
-      // 풍경을 게임 시간으로: world가 scenery.step(dt)를 주면 여기서 부름(멈춤·체크포인트·timeScale을 따름). 없으면 world.update(실제 시간)에 맡김
-      if (SC() && has(SC(), 'step')) { try { SC().step(dt); } catch (e) { console.error('[ch2] scenery.step', e); } }
-      if (!SC() || typeof SC().speed !== 'number') simStep(dt); else { run.v = speed(); run.s = dist(); }
+      // 풍경을 게임 시간으로: world의 scenery.step(dt)는 여기서만 부름(timeScale·체크포인트를 따름). 멈춤 중에는 부르지 않음 → 열차도 멈춤
+      if (!state.paused) {
+        if (SC() && has(SC(), 'step')) { try { SC().step(dt); } catch (e) { console.error('[ch2] scenery.step', e); } }
+        if (!SC() || typeof SC().speed !== 'number') simStep(dt); else { run.v = speed(); run.s = dist(); }
+      }
+      updateFlashOut();
       if (mode === 'play') {
         const c = carOfX(player.pos.x); if (c && c !== cur) setCar(c);
         updateHold(dt);

@@ -105,6 +105,7 @@ export const SCRIPT = {
   behind3:     { s: 'senior', src: 'voice', t: '…지우야.' },
   behind3Opened: { s: 'senior', src: 'voice', t: '…저번엔 열어 줬잖아.' },   // 1장에서 문을 연 적이 있으면 셋째 부름을 이걸로
   // end 빈터
+  nextBinteo:  { s: 'pa', src: 'pa', t: '다음은 빈터이옵니다.' },                   // 철교 끝 터널에서(감속 전)
   atBinteo:    { s: 'pa', src: 'pa', t: '빈터이옵니다. 이 열차는 여기서 쉬어 가옵니다.' },
   binteoTape:  { s: 'pa', src: 'pa', t: '승무원은 내리셔서… 빈집을… 확인해… 주시기… 바랍니다.' },
   // leave 조기 엔딩
@@ -155,7 +156,10 @@ export const STOPS = {
 export const RUN = { tunnel: 12, bridge: 8, accel: 0.8, decel: 1.0, tunnelLampGap: 25, sway: { rollDeg: 0.4, hz: 0.9 } };
 
 // 반사 세기 상태표 (CH2 §3.2)
-export const MIRROR = { lit: { dark: 1.0, stop: 0.25 }, unlit: 0, flashDown: 0.12, flashUp: 0.6, res: [128, 48], layer: 3, seeOnScreen: 0.6, seeHold: 0.3 };
+// figBoost: 반사 전용 인물 재질 밝기 배율(어두운 옷이 검은 창 앞에서 묻히지 않게 — 손님은 그대로 '구멍')
+// revealMin: 창에 비친 자리가 화면에 이만큼(onScreen) 들어와야 그 자리에 앉힘(처음 보여 주는 반사), seatHeadY: 앉은 머리 높이(보이는지 잴 때)
+export const MIRROR = { lit: { dark: 1.0, stop: 0.25 }, unlit: 0, flashDown: 0.12, flashUp: 0.6, res: [128, 48], layer: 3, seeOnScreen: 0.6, seeHold: 0.3,
+  figBoost: 1.8, revealMin: 0.35, seatHeadY: -4.8 };
 
 // 판정 수치 (CH2 §6)
 export const RULES = {
@@ -163,9 +167,21 @@ export const RULES = {
   window: { warn: 0.4, violate: 2.0, maxDist: 8, minStrength: 0.5 },
   doorBox: { inward: 0.7, warnBefore: 3 },
   fakeCallWindow: 15,
-  behind: { turnDeg: 70, turnHold: 0.25, grace: 0.5, eraseHold: 0.6, afterThird: 4, gap: 5 },
+  // 돌아봄 = 사건이 켜질 때 바라보던 방향에서 turnFrom°를 넘게 돌았고, 뒤에 선 것의 실제 자리 쪽 ±turnDeg° 안을 turnHold초
+  // 지움 = 둘째 부름(eraseFrom)부터, 북쪽 창을 eraseHold초 이어서 비춤(부를 때마다 0부터). voice = 부르는 목소리 크기(철교 열차 소리 위로)
+  behind: { turnDeg: 70, turnFrom: 110, turnHold: 0.25, grace: 0.5, eraseHold: 0.6, eraseFrom: 2, afterThird: 4, gap: 5, voice: 1.5 },
+  flashOut: { flicker: 0.25, off: 2.5 },          // 5번이 가짜로 바뀌는 순간 손전등이 떨리다(flicker초) 꺼짐(off초)
+  phoneRead: { ms: 4500, minClose: 4.5, closeHint: 9, faceSec: 0.7 },   // '1'이 꺼지는 휴대폰: minClose초 전 E는 무시, closeHint초에 '닫기' 할 일. 두는 순간 faceSec초에 걸쳐 창 쪽으로 돌려세움
+  phoneHint: 20,                                   // '휴대폰 두기'가 이만큼 안 되면 힌트(발소리·메모)
   gangHold: 1.0,
-  boardWait: 60, leaveAfter: 120, departAfterBoard: 25, crossCloseDelay: 6, closeWarnEvery: 40,
+  boardWait: 60, leaveAfter: 120, departAfterBoard: 25, crossCloseDelay: 6, closeWarnEvery: 40, stopWait: 45,
+  // b0317 첫 운행: 터널에 들면 앞쪽 연결문이 덜컹 → 창에 비친 자리가 화면에 들어오면(또는 revealMax초) 남자.
+  // 다음 역 방송 = 출발 nextMax초 뒤, 또는 남자를 창에서 보고 afterSeen초(출발 nextMin초 넘어서)
+  ride: { revealPoll: 0.12, revealMax: 22, nextMin: 34, nextMax: 50, afterSeen: 8, arriveAfterPA: 2 },
+  // b0326 불 꺼진 칸(t = 객실등이 꺼진 때부터 초): 손님 방송 fake1 → fake2Gap 뒤 둘째 → 만석 4초(칸 길이 방향을 보면, flashMin~flashMax)
+  // → 관제(만석 ctlAfter초 뒤, 손님 방송 판정이 끝난 뒤) → angolAt초 넘어서 다음 역 방송
+  c2: { fake1: 10, fake2Gap: 5, flashMin: 27, flashMax: 42, flashLen: 4, poll: 0.2, crowdMin: 3, ctlAfter: 4, ctlWait: 12, angolAt: 58,
+        aisleHold: 0.6, aisleMax: 4.5 },
 };
 
 // 2장에는 CCTV가 없다

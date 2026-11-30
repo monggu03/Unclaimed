@@ -121,8 +121,9 @@ export function createKit(scene, o = {}) {
 
   // ───────── 재질 ─────────
   const matCache = new Map();
-  function zmat(zone, part, tname) {
-    const key = zone + '|' + part + '|' + tname;
+  // variant: 같은 구역·텍스처지만 따로 쓰는 재질(인스턴스 메시용 — 병합 메시와 한 재질을 같이 쓰면 그릴 때마다 셰이더 프로그램이 바뀜)
+  function zmat(zone, part, tname, variant = '') {
+    const key = zone + '|' + part + '|' + tname + (variant ? '|' + variant : '');
     let m = matCache.get(key);
     if (m) return m;
     const d = texDef(tname), t = tex(tname);

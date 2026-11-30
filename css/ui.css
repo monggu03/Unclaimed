@@ -54,6 +54,9 @@ kbd {
   color: var(--mut); vertical-align: .5em;
 }
 .top .lead { flex: 1 1 300px; margin: 0; font-size: 14px; color: var(--mut); }
+.top .lead .num { font-family: var(--f-num); font-size: 12px; }
+/* 장마다 다른 페이지 글(data-ch): 지금 장이 아닌 것은 ui.useChapter가 hidden — inline-flex 같은 display보다 먼저 */
+[data-ch][hidden] { display: none !important; }
 .badge { display: inline-flex; align-items: center; gap: 7px; font: 12px/1 var(--f-num); color: var(--mut); white-space: nowrap; }
 .badge i {
   display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%;
@@ -474,6 +477,8 @@ output { min-width: 3.4em; font: 12px/1 var(--f-num); color: var(--mut); }
   -webkit-box-decoration-break: clone; box-decoration-break: clone;
 }
 #overlay.sub-bg .u-sub, #overlay.sub-bg .u-cap { text-shadow: 0 0 .1em #000; }
+/* 2장 안내방송 [방송]: 소리는 열차 소음에 묻히고 객실은 밝아서(흰 손잡이·형광등) 판을 조금 더 짙게 — 흰 바닥 위 본문 8:1, 태그 7:1 */
+#overlay.sub-bg .u-sub.src-pa .ln { background: rgba(0, 0, 0, .72); }
 .u-sub .src { margin-right: .4em; font-weight: 400; font-size: .86em; letter-spacing: .04em; color: #ece6da; }
 .u-sub .where { font-weight: 400; color: #ece6da; }
 /* 소리 자막: 한 단계 작게, 괄호, 방향 화살표 */
@@ -527,8 +532,11 @@ output { min-width: 3.4em; font: 12px/1 var(--f-num); color: var(--mut); }
 }
 .ph-hint kbd { background: rgba(0, 0, 0, .45); border-color: rgba(255, 255, 255, .18); }
 .u-phone.on:not(.reading) .ph-hint { opacity: 1; transition-delay: .5s; }
+/* 액정 글씨 크기: 12px의 배수(12·24·36)로 픽셀을 지키되, 12와 24 사이(게임 화면 가로 880~1180px: 1280×720, 1366×768 등)는
+   18px(1.5배)로 — 12px로 떨어지면 문자 본문이 너무 작아 읽히지 않음(2장 리뷰). 작은 글씨(--ls: 날짜·상태 줄)는 12px 배수 그대로 */
 .ph-lcd {
-  --lf: max(12px, round(down, 2.04cqw, 12px)); --ls: max(12px, round(down, 1.36cqw, 12px)); --lp: calc(var(--lf) / 12);
+  --lf: max(12px, round(down, 2.04cqw, 12px), min(18px, round(down, 2.04cqw, 6px)));
+  --ls: max(12px, round(down, 1.36cqw, 12px)); --lp: calc(var(--lf) / 12);
   position: absolute; overflow: hidden; background: #0d1416; font-family: var(--f-num); font-size: var(--lf); line-height: 1.2;
   box-shadow: 0 0 2.4cqw .5cqw rgba(160, 196, 210, .14);
 }
@@ -579,11 +587,24 @@ output { min-width: 3.4em; font: 12px/1 var(--f-num); color: var(--mut); }
   display: inline-block; max-width: 94%; padding: .16em .3em .12em; line-height: 1.15; word-break: keep-all;
   background: #f3eedc; border: var(--lp) solid #66757a; box-shadow: var(--lp) var(--lp) 0 rgba(40, 56, 62, .25);
 }
-.ph-1 { font-size: var(--ls); line-height: 1; color: #9a6f0e; padding-bottom: .1em; }
+/* 읽지 않음 '1': 작은 글씨(--ls)의 2배, 진한 호박색. 글꼴에 굵은 꼴이 없어 글꼴 한 픽셀(= 크기 ÷ 12)만큼 오른쪽으로 덧칠해 굵게 */
+.ph-1 {
+  --px: calc(var(--ls) / 6);
+  font-size: calc(var(--ls) * 2); line-height: 1; color: #a86400; text-shadow: var(--px) 0 0 currentColor;
+  padding: 0 var(--px) .04em 0;
+}
 .ph-gap { align-self: center; margin-top: .3em; line-height: .9; color: #55646a; }
-/* '1'이 사라짐: 지우는 게 아니라 LCD가 다시 그려지듯 — 옅은 잔상 한 번(0.14초), 그리고 없음 */
-.u-phone.read .ph-1 { animation: ph1Gone .14s steps(1, end) forwards; }
-@keyframes ph1Gone { 0% { opacity: .3; } 100% { opacity: 0; } }
+/* '1'이 꺼짐(read): 전환 없이 툭. 자리는 그대로(말풍선이 움직이지 않게) */
+.u-phone.read .ph-1 { visibility: hidden; }
+/* read에서 '1'이 꺼지고 1초 뒤: 화면 아래(오른쪽, 건너뛰기 안내 자리)에 작게 'E 닫기'. 휴대폰 옆 안내는 read 중엔 안 나옴 */
+.u-phclose {
+  position: absolute; right: 2.6cqw; bottom: 2.6cqw; z-index: 46; pointer-events: none; white-space: nowrap;
+  font: 400 max(12px, 1.05cqw)/1 var(--f-body); color: rgba(226, 218, 203, .8); text-shadow: 0 0 .3cqw #000, 0 1px 2px #000;
+  opacity: 0; transition: opacity .5s;
+}
+.u-phclose kbd { background: rgba(0, 0, 0, .45); border-color: rgba(255, 255, 255, .18); }
+.u-phclose.on { opacity: 1; }
+#overlay.modal .u-phclose, #overlay.capture .u-phclose { display: none; }
 
 /* 건너뛰기 안내: 오른쪽 아래, 검은 화면 위에서도 */
 .u-skip {

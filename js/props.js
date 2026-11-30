@@ -6,6 +6,7 @@
 // 괴물 원칙: 사람과 거의 같지만 비율이 틀림, 얼굴은 끝까지 흐림, 만화 기호 없음.
 // 2장 「회송」(파일 아래쪽 '2장' 절): senior.setPose('seated'|'stand'), guest.setPose('stoop'), seated { faceless, cap:'1985', seat:'train' },
 //   crew(반사 속 지우: place·setLamp), crowdSeated({ count, positions, capIndex }), lostItem({ type:'umbrella' }), phone(setLit).
+//   faceless({ build:'man' }) = 얼굴 없는 남자(안골 문간의 남자: 짧은 머리, 감색 작업 점퍼, 달걀 얼굴). seated { faceless, build:'man' }도 같은 사람이 앉은 것.
 //   모든 인물: userData.setLayer(n)(반사 전용 = MIRROR_LAYER 3), userData.dispose().
 import * as THREE from 'three';
 import { clothTex, faceTex, tex, figureTex } from './textures.js';
@@ -255,7 +256,24 @@ function drunk(opts = {}) {
   g.userData.eyes = g.userData.face.userData.eyes;
   return g;
 }
-function faceless() {
+// 얼굴 없는 남자(2장 안골의 남자): 달걀귀신과 같은 매끈한 머리, 남자 체형(어깨 넓음), 허리까지 오는 작업 점퍼 — 긴 코트 자락 없음
+const FACELESS_MAN = { top: '#33373d', bottom: '#25262a', skin: 0xb8ae9f, shoe: 0x141414 };
+function faceless(opts = {}) {
+  if (opts.build === 'man') {
+    const g = person('faceless', {
+      dims: { hipY: 0.91, torso: 0.5, shW: 0.2, chestR: 0.2, waistR: 0.17 },
+      pose: { headRx: 0.02, arms: [{ rx: 0.0, rz: 0.06, eb: 0.05 }, { rx: 0.0, rz: 0.06, eb: 0.05 }] },
+      mats: { top: cloth(FACELESS_MAN.top, 'plain'), bottom: cloth(FACELESS_MAN.bottom, 'plain'), skin: plainM(FACELESS_MAN.skin), shoes: plainM(FACELESS_MAN.shoe), head: faceM('egg') },
+      headOpt: { ws: 10, hs: 8, sx: 0.92, sy: 1.25, sz: 1.0 },
+      extra(J, d, parts) { // 점퍼 자락(허리 조금 아래까지) + 세운 깃
+        const hem = limb(J.pel.clone().add(V(0, 0.1, 0)), J.pel.clone().add(V(0, -0.08, 0.005)), d.waistR + 0.02, d.waistR + 0.03, 8, d.depth + 0.03);
+        const collar = limb(J.chest.clone().add(V(0, -0.01, 0)), J.neckTop.clone().add(V(0, -0.03, 0)), 0.075, 0.064, 8, 0.95);
+        parts.more = [[cloth(FACELESS_MAN.top, 'plain'), [hem, collar]]];
+      },
+    });
+    g.userData.build = 'man';
+    return g;
+  }
   return person('faceless', {
     dims: { hipY: 0.87, torso: 0.47, shW: 0.17, chestR: 0.17, waistR: 0.14 },
     pose: { headRx: 0.02, arms: [{ rx: 0.0, rz: 0.05, eb: 0.04 }, { rx: 0.0, rz: 0.05, eb: 0.04 }] },
@@ -779,10 +797,12 @@ function walker(R, g, kind) {
 function mhFigure(kind, opts = {}) {
   if (kind === 'crew') return mhCrew(opts);
   if (kind === 'seated') { const s2 = seat2Opts(opts); if (s2) return mhSeated2(s2); }
-  const V = ASSETS[KIND_VARIANT[kind]];
+  const man = kind === 'faceless' && opts.build === 'man';   // 2장 안골의 남자: 달걀 얼굴 남자 체형(박만수와 같은 몸) + 작업 점퍼
+  const V = man ? eggManVariant() : ASSETS[KIND_VARIANT[kind]];
   const g = new THREE.Group(); g.name = kind;
   const noEyes = kind === 'drunk' && opts.eyes === false;   // 눈 없는 승객(수칙 3: 눈이 있는 이만 내보냄) — 눈자리가 매끈하게 빔
-  const R = makeRig(V, kind === 'guest' ? VOID() : figMat(kind, V, noEyes ? ':noeyes' : ''));
+  const R = makeRig(V, kind === 'guest' ? VOID() : figMat(man ? 'facelessMan' : kind, V, noEyes ? ':noeyes' : ''));
+  if (man) g.userData.build = 'man';
   g.add(R.mesh);
   g.userData.rig = R;
   g.userData.face = R.bones.head;
@@ -851,7 +871,7 @@ const SEAT = { train: { h: 0.42, back: 0.21, cz: 0 }, bench: { h: 0.46, back: 0.
 // seated 옵션 → 2장 모드. 새 옵션이 없으면 null(1장 벤치 모델 그대로)
 function seat2Opts(o) {
   if (!o || !(o.faceless || o.cap || o.seat === 'train')) return null;
-  return { mode: o.seat === 'bench' ? 'bench' : 'train', faceless: !!o.faceless, cap: o.cap ? '1985' : null };
+  return { mode: o.seat === 'bench' ? 'bench' : 'train', faceless: !!o.faceless, cap: o.cap ? '1985' : null, build: o.faceless && !o.cap && o.build === 'man' ? 'man' : null };
 }
 
 // ── 2장 인물 아틀라스(figures.glb 64×64 칸 배치) — textures.js figureTex와 같은 찍기, props 안에서만 씀(공용 캐시, 지우지 않음) ──
@@ -1068,9 +1088,9 @@ function eggManVariant() {
 }
 function mhSeated2(o) {
   // 얼굴 없는 승객 = 1장 달걀귀신과 같은 몸·얼굴(woman: 매끈한 달걀 머리, 긴 코트). 1985 제모(박만수)는 달걀 얼굴 남자 체형
-  const vname = o.faceless ? (o.cap ? 'eggman' : 'woman') : 'man', V = vname === 'eggman' ? eggManVariant() : ASSETS[vname];
+  const vname = o.faceless ? (o.cap || o.build === 'man' ? 'eggman' : 'woman') : 'man', V = vname === 'eggman' ? eggManVariant() : ASSETS[vname];
   const g = new THREE.Group(); g.name = 'seated';
-  const mat = o.cap ? atlasMat(o.faceless ? 'u1985egg' : 'u1985', V, vname) : figMat(o.faceless ? 'faceless' : 'seated', V);
+  const mat = o.cap ? atlasMat(o.faceless ? 'u1985egg' : 'u1985', V, vname) : figMat(o.faceless ? (o.build === 'man' ? 'facelessMan' : 'faceless') : 'seated', V);
   const R = makeRig(V, mat);
   g.add(R.mesh);
   g.userData.rig = R; g.userData.face = R.bones.head; g.userData.hasEyes = false;
@@ -1080,6 +1100,7 @@ function mhSeated2(o) {
   sitOn(R, o.faceless || o.cap ? SIT.stiff : SIT.slump, o.mode);
   settle(R, g, 'seated', null);
   Object.assign(g.userData, { seat: o.mode, faceless: o.faceless, cap: o.cap, height: g.userData.headY + (o.cap ? 0.2 : 0.14) });
+  if (o.build) g.userData.build = o.build;
   g.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
   return g;
 }
@@ -1175,6 +1196,7 @@ function seatedProc2(o) {
   const P = bodyGeo(J, d, { footFwd: -0.07 });
   const mats = o.senior ? [cloth('#262c3a', 'plain'), cloth('#222428', 'plain'), plainM(0x65564b), plainM(0x151515)]
     : o.cap ? [plainM(0x1c202c), plainM(0x1c202c), plainM(o.faceless ? 0xb8ae9f : 0x806a5d), plainM(0x0f0f0f)]
+    : o.faceless && o.build === 'man' ? [cloth(FACELESS_MAN.top, 'plain'), cloth(FACELESS_MAN.bottom, 'plain'), plainM(FACELESS_MAN.skin), plainM(FACELESS_MAN.shoe)]
     : o.faceless ? [cloth('#3a3530', 'coat'), cloth('#1e1c1d', 'plain'), plainM(0xb8ae9f), plainM(0x141414)]
     : [cloth('#2f3438', 'plain'), cloth('#26272c', 'plain'), plainM(0x806a5d), plainM(0x141414)];
   if (o.senior) P.more = [[cloth('#3c3f37', 'vest'), [limb(J.pel.clone().add(V(0, 0.08, 0)), J.chest.clone().add(V(0, -0.02, 0)), d.waistR + 0.018, d.chestR + 0.012, 8, d.depth + 0.04)]]];
@@ -1185,6 +1207,7 @@ function seatedProc2(o) {
   if (o.cap) procCap1985(head, d, o.faceless);
   if (S.cz) for (const c of g.children) c.position.z += S.cz;
   Object.assign(g.userData, { face: head, hasEyes: false, headY: J.head.y, headFwd: -(J.head.z + S.cz), height: J.head.y + 0.13 + (o.cap ? 0.06 : 0), seat: o.mode, faceless: !!o.faceless, cap: o.cap || null });
+  if (o.build) g.userData.build = o.build;
   shadeAll(g);
   return g;
 }

@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { TRAIN, ANCHORS, STOPS, RUN } from './data.js';
 import { PALETTE } from '../const.js';
-import { tex, CAR_ATLAS, stationSignTex } from '../textures.js';
+import { tex, CAR_ATLAS, CAR_ATLAS_SIZE, stationSignTex } from '../textures.js';
 import { createKit } from '../worldkit.js';
 import { buildPlatformBlock, platformFixtures, stairFloor, PLATFORM_CEIL } from '../ch1/station.js';
 
@@ -156,7 +156,7 @@ export function buildWorld(scene) {
   const { root, Z, zmat, face, box, plate, quad, solo, interact, hitBox, halo, colliders, dynamicCols, interactables, seg, updateZones, occluders } = kit;
 
   // 아틀라스 칸 → kit 면 spec(r = UV 범위). 단색 칸은 가운데만 찍음
-  const AW = 256, AH = 128;
+  const [AW, AH] = CAR_ATLAS_SIZE;
   const AT = (k, o = {}) => { const [x, y, w, h] = CAR_ATLAS[k], e = w <= 4 ? 1.2 : 0.06; return Object.assign({ t: 'carAtlas', r: [(x + e) / AW, 1 - (y + h - e) / AH, (x + w - e) / AW, 1 - (y + e) / AH] }, o); };
   const ATr = k => AT(k).r;
   const WALL_IN = { t: 'carWallIn', yb: FY }, BODY = { t: 'carBody', yb: SKIRT };
@@ -220,6 +220,24 @@ export function buildWorld(scene) {
   const inCab = (id, x) => { const s = cabSpan(id); return !!s && x > s[0] && x < s[1]; };
   const CAB_WALL = { t: 'cabWall', yb: FY };
 
+  // ───────── 방석 윗면(좌석 칸마다) + world.cushion ─────────
+  // 칸 하나 윗면 = x 3줄(양 가장자리 CU_RIM, 가운데) × z 3줄(뒤 끝 CU_BACK, 가운데, 앞 끝 CU_LIP). 꺼질 때는 안쪽 네 점만 내려감 →
+  // 테두리는 높이 그대로라 이웃 칸·등받이 쪽과 틈이 없고, 비탈 조각의 법선을 다시 셈해 형광등 아래 움푹 팬 그늘이 읽힘
+  // CU_DROP: 보이는 방석(천 씌운 판 + 밑 틀) 두께 0.15m의 30% — scale.y 1 → 0.7. 0.09m 판만 쳐서 2.7cm였을 땐 저해상도에서 안 읽혔음
+  const CU_RIM = 0.08, CU_LIP = 0.12, CU_BACK = 0.07, CU_DROP = 0.15 * 0.3;
+  const seatCells = [];
+  function cushionTops(id, side, X0, X1, n, zw, zf, spec) {
+    const y = FY + T.seat.h, w = (X1 - X0) / n, D = Math.abs(zf - zw), sg = Math.sign(zf - zw), zs = [zw, zw + sg * CU_BACK, zf - sg * CU_LIP, zf];
+    for (let k = 0; k < n; k++) {
+      const a = X0 + k * w, b = a + w, xs = [a, a + CU_RIM, b - CU_RIM, b];
+      const U = x => { const t = (x - X0) / (X1 - X0); return (side === 'S' ? t : 1 - t) * n / 2; }, Vv = z => 1 - Math.abs(z - zw) / D;   // 원래 한 장 윗면과 같은 UV(앞 끝 v 0)
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+        const xa = xs[i], xb = xs[i + 1], za = zs[j], zb = zs[j + 1], zmax = Math.max(za, zb), zmin = Math.min(za, zb);
+        quad([[xa, y, zmax], [xb, y, zmax], [xb, y, zmin], [xa, y, zmin]], [[U(xa), Vv(zmax)], [U(xb), Vv(zmax)], [U(xb), Vv(zmin)], [U(xa), Vv(zmin)]], spec);
+      }
+      seatCells.push({ car: id, side, part: spec.part, key: id + ':' + side + ':' + seatCells.length, x0: a, x1: b, xi: [a + CU_RIM, b - CU_RIM], zi: [zs[1], zs[2]], zw, zf, y, k: 0, mesh: null, verts: null, quads: null });
+    }
+  }
   function buildCar(id, ci) {
     const c = C[id], x0 = c.x0, x1 = c.x1, mid = (x0 + x1) / 2, cab = cabSpan(id);
     const doorsX = T.doors.map(d => x0 + d), wins = carWindows(id).map(([a, b]) => [x0 + a, x0 + b]);
@@ -268,8 +286,9 @@ export function buildWorld(scene) {
       for (const [a, b, n] of carBenches(id)) {
         const X0 = x0 + a, X1 = x0 + b, moq = { t: 'seatMoq', uv: 'f', ru: n / 2, rot: side === 'S' ? 0 : 2 };
         const mq = (x, o) => inZ(id, x, Object.assign({}, moq, o));
-        // 방석
-        box(X0, FY + T.seat.h - 0.09, zlo, X1, FY + T.seat.h, zhi, { top: mq((X0 + X1) / 2), [frontK]: mq((X0 + X1) / 2, { rot: 0 }), [backK]: null, px: AT('steelDark'), nx: AT('steelDark'), bot: null });
+        // 방석: 앞면·양 끝은 상자 면, 윗면은 좌석 한 칸(0.45m)마다 3×2 조각(world.cushion이 그 칸 안쪽 점만 내려 '꺼짐'을 만듦)
+        box(X0, FY + T.seat.h - 0.09, zlo, X1, FY + T.seat.h, zhi, { top: null, [frontK]: mq((X0 + X1) / 2, { rot: 0 }), [backK]: null, px: AT('steelDark'), nx: AT('steelDark'), bot: null });
+        cushionTops(id, side, X0, X1, n, zw, zf, mq((X0 + X1) / 2, { r: null, uv: null }));
         // 방석 밑 판(난방기 망)
         const zb = zw + sg * (T.seat.d - 0.07);
         box(X0 + 0.03, FY + 0.03, Math.min(zw, zb), X1 - 0.03, FY + T.seat.h - 0.09, Math.max(zw, zb), { [frontK]: { t: 'carAtlas', r: ATr('vent'), uv: 'f' }, top: null, bot: null, px: AT('steelDark'), nx: AT('steelDark'), [backK]: null });
@@ -293,11 +312,12 @@ export function buildWorld(scene) {
         for (const xs of [X0 + 0.1, X1 - 0.1]) box(xs - 0.012, yR, zr - 0.012, xs + 0.012, CY, zr + 0.012, inZ(id, xs, AT('steel')), { occl: false });
         for (let k = 0; k < n; k++) {
           const hx = X0 + T.seat.w * (k + 0.5), hs = inZ(id, hx, AT('handle')), hz = zr, yt = yR - 0.02, yb = yR - 0.2;
-          box(hx - 0.012, yb, hz - 0.004, hx + 0.012, yt, hz + 0.004, hs, { occl: false });
-          box(hx - 0.05, yb - 0.012, hz - 0.006, hx + 0.05, yb, hz + 0.006, hs, { occl: false });
-          box(hx - 0.05, yb - 0.11, hz - 0.006, hx + 0.05, yb - 0.098, hz + 0.006, hs, { occl: false });
-          box(hx - 0.05, yb - 0.11, hz - 0.006, hx - 0.038, yb, hz + 0.006, hs, { occl: false });
-          box(hx + 0.038, yb - 0.11, hz - 0.006, hx + 0.05, yb, hz + 0.006, hs, { occl: false });
+          // 띠 + 네모 고리: 안 보이는 면(띠 위·아래, 고리 모서리끼리 맞닿는 면)은 빼고 손잡이 하나 20면(예전 30면) — 손잡이가 칸 면 수의 절반이었음
+          box(hx - 0.012, yb, hz - 0.004, hx + 0.012, yt, hz + 0.004, { side: hs, top: null, bot: null }, { occl: false });
+          box(hx - 0.038, yb - 0.012, hz - 0.006, hx + 0.038, yb, hz + 0.006, { pz: hs, nz: hs, py: hs, ny: hs }, { occl: false });
+          box(hx - 0.038, yb - 0.11, hz - 0.006, hx + 0.038, yb - 0.098, hz + 0.006, { pz: hs, nz: hs, py: hs, ny: hs }, { occl: false });
+          box(hx - 0.05, yb - 0.11, hz - 0.006, hx - 0.038, yb, hz + 0.006, { pz: hs, nz: hs, px: hs, nx: hs }, { occl: false });
+          box(hx + 0.038, yb - 0.11, hz - 0.006, hx + 0.05, yb, hz + 0.006, { pz: hs, nz: hs, px: hs, nx: hs }, { occl: false });
         }
         if (n === 3) plate(frontK === 'pz' ? 'pz' : 'nz', (X0 + X1) / 2, FY + 1.86, zw + sg * 0.006, 0.5, 0.125, inZ(id, (X0 + X1) / 2, AT('seatSign')));
       }
@@ -308,6 +328,8 @@ export function buildWorld(scene) {
         const wk = side === 'S' ? 'pz' : 'nz', zp = zw + sg * 0.008, lft = side === 'S' ? -1 : 1;   // 객실에서 문을 볼 때 왼쪽
         if (k === 1 || k === 2) plate(wk, d, CY - 0.18, zp, 0.8, 0.14, inZ(id, d, AT('route')));
         plate(wk, d + lft * 0.55, DH + 0.1, zp, 0.15, 0.11, inZ(id, d, AT('doorNo' + ((2 - ci) * 4 + k))));            // '3-3' 꼴(호차-문), 문 위 왼쪽
+        { const xs = d + (side === 'S' ? 0.64 : 0.9);                                                                    // N면은 +x 쪽에 호차-문 번호가 있어 그 너머
+          plate(wk, xs, DH + 0.1, zp, 0.48, 0.105, inZ(id, xs, AT(side === 'S' ? 'dirR' : 'dirL'))); }                  // 진행 방향 스티커: 문 위 열차 앞(+x) 쪽, 화살표가 +x를 가리킴
         if (k === 0 || k === 3) plate(wk, d + (k === 0 ? -1 : 1) * (DW + 0.16), FY + 1.05, zp, 0.13, 0.1, inZ(id, d, AT('emergency')));
       });
     }
@@ -347,8 +369,8 @@ export function buildWorld(scene) {
         wallPlane(inK, xi, TZ.inS, TZ.inN, FY, CY, hole, WALL_IN);
         wallPlane(outK, xo, TZ.outS, TZ.outN, SKIRT, RY, [[gz0 - 0.05, gz1 + 0.05, FY, FY + GD.h + 0.05]], BODY);
         reveals(false, Math.min(xi, xo), Math.max(xi, xo), hole, z => inZ(id, (xi + xo) / 2 + (end === 'rear' ? 0.01 : -0.01), AT('steel')));
-        // 위 칸 번호판(안쪽)
-        plate(inK, xi + (end === 'rear' ? 0.006 : -0.006), FY + GD.h + 0.14, TZ.aisle, 0.48, 0.12, inZ(id, xi, AT('carNo' + (2 - ci))));
+        // 위 호차 표지(안쪽): '3호차' 큰 숫자 + 칸 번호(처음 하는 사람이 저해상도에서 못 읽던 0.48m 번호판을 키움)
+        plate(inK, xi + (end === 'rear' ? 0.006 : -0.006), FY + GD.h + 0.19, TZ.aisle, 0.72, 0.27, inZ(id, xi, AT('carBig' + (2 - ci))));
         colliders.push({ x0: Math.min(xi, xo), z0: TZ.outS, x1: Math.max(xi, xo), z1: gz0 }, { x0: Math.min(xi, xo), z0: gz1, x1: Math.max(xi, xo), z1: TZ.outN });
       } else {
         // 운전실 앞벽(열차 끝): 운전석 창·가운데 비상문 창·조수석 창
@@ -391,6 +413,7 @@ export function buildWorld(scene) {
     wallPlane(pCab, px + pt, TZ.inS, TZ.inN, FY, CY, hole, CAB_WALL);
     reveals(false, Math.min(px, px + pt), Math.max(px, px + pt), hole, () => inZ(id, px - pt, AT('steel')));
     plate(pIn, px + (rear ? 0.006 : -0.006), FY + CD.h + 0.16, TZ.aisle, 0.48, 0.12, inZ(id, px - pt * 2, AT('cabSign')));
+    plate(pIn, px + (rear ? 0.006 : -0.006), FY + 1.75, rear ? TZ.aisle + 0.95 : TZ.aisle - 0.95, 0.72, 0.27, inZ(id, px - pt * 2, AT('carBig' + (2 - ci))));   // 호차 표지(문 옆 벽)
     colliders.push({ x0: Math.min(px, px + pt), z0: TZ.inS, x1: Math.max(px, px + pt), z1: dz0 }, { x0: Math.min(px, px + pt), z0: dz1, x1: Math.max(px, px + pt), z1: TZ.inN });
     // 운전대: 앞창 아래, 운전석 쪽(뒤 운전실 = 남, 앞 운전실 = 북)에 비스듬한 계기판
     const fx = rear ? ca + 0.1 : cb - 0.1, dir = rear ? 1 : -1;            // 앞벽 안쪽 면 x, 운전실 안쪽 방향
@@ -406,7 +429,7 @@ export function buildWorld(scene) {
       const px_ = xa + (xc - xa) * v, py_ = yb + (yt - yb) * v;
       const tilt = new THREE.Group(), spin = new THREE.Group(); tilt.position.set(px_, py_ + 0.004, zA);
       const th = Math.atan2(yt - yb, Math.abs(xc - xa)); tilt.rotation.z = rear ? -th : th;      // 판 기울기(운전석 쪽을 봄)
-      const nd = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.003, 0.034).translate(0, 0, -0.012), new THREE.MeshBasicMaterial({ color: 0xa8321f }));
+      const nd = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.003, 0.046).translate(0, 0, -0.017), new THREE.MeshBasicMaterial({ color: 0xd89a3a }));   // 야광 호박색(빨강은 수칙·비상등·이름에만)
       nd.name = 'gaugeNeedle:' + id; nd.castShadow = false; spin.add(nd); tilt.add(spin); root.add(tilt);
       needles.push({ id, spin, base: -0.6, t: 0 });
     }
@@ -455,10 +478,11 @@ export function buildWorld(scene) {
     const wr = ATr('doorWarn'); leafIn.face('pz', [-0.13, 0.78, 0.002], [0.13, 0.88, 0.002], wr);
   }
   const leafGeoIn = leafIn.build(), leafGeoOut = leafOut.build();
-  const leafInMesh = {}, leafOutMesh = new THREE.InstancedMesh(leafGeoOut, zmat('outside', 0, 'carBody'), 48);
-  leafOutMesh.name = 'doorLeaves:out'; leafOutMesh.castShadow = leafOutMesh.receiveShadow = true; root.add(leafOutMesh); occluders.push(leafOutMesh);
+  // 재질은 병합 메시와 따로(variant 'inst'): 같은 재질을 인스턴스·병합 메시가 같이 쓰면 그릴 때마다 셰이더 프로그램이 바뀜(수정 1라운드)
+  const leafInMesh = {}, leafOutMesh = new THREE.InstancedMesh(leafGeoOut, zmat('outside', 0, 'carBody', 'inst'), 48);
+  leafOutMesh.name = 'doorLeaves:out'; leafOutMesh.castShadow = leafOutMesh.receiveShadow = true; leafOutMesh.userData.noMirror = true; root.add(leafOutMesh); occluders.push(leafOutMesh);
   for (const id of CARS) for (const p of [0, 1]) {
-    const m = new THREE.InstancedMesh(leafGeoIn, zmat(id, p, 'carAtlas'), 8); m.name = 'doorLeaves:' + id + ':' + p; m.castShadow = m.receiveShadow = true;
+    const m = new THREE.InstancedMesh(leafGeoIn, zmat(id, p, 'carAtlas', 'inst'), 8); m.name = 'doorLeaves:' + id + ':' + p; m.castShadow = m.receiveShadow = true;
     leafInMesh[id + p] = { m, n: 0 }; root.add(m); occluders.push(m);
   }
   CARS.forEach((id, ci) => {
@@ -504,7 +528,12 @@ export function buildWorld(scene) {
   for (const gid in GANG) {
     const G = GANG[gid], rc = C[G.rear], xw = rc.x1 - 0.05, za = TZ.aisle - GD.w / 2, zb = TZ.aisle + GD.w / 2;
     const win = [TZ.aisle - GD.win[0] / 2, TZ.aisle + GD.win[0] / 2, GD.winY, GD.winY + GD.win[1]];
-    const grp = solo('gangDoor:' + gid, () => panelWithWindow(xw - 0.025, xw + 0.025, za, zb, GD.h, win, inZ(G.rear, rc.x1 - 0.3, AT('doorPaint')), { t: 'carAtlas', r: ATr('doorPaint'), zone: 'outside' }, { zone: G.rear, part: 1 }), { occl: true });
+    const cn = 'carDoor' + (2 - CARS.indexOf(G.rear));                                  // 이 문이 속한 칸(뒤 칸) 번호 — 양쪽 면에 같은 숫자('3호차 쪽 문')
+    const grp = solo('gangDoor:' + gid, () => {
+      panelWithWindow(xw - 0.025, xw + 0.025, za, zb, GD.h, win, inZ(G.rear, rc.x1 - 0.3, AT('doorPaint')), { t: 'carAtlas', r: ATr('doorPaint'), zone: 'outside' }, { zone: G.rear, part: 1 });
+      plate('nx', xw - 0.027, FY + 0.7, TZ.aisle, 0.27, 0.36, inZ(G.rear, rc.x1 - 0.3, AT(cn)));
+      plate('px', xw + 0.027, FY + 0.7, TZ.aisle, 0.27, 0.36, { t: 'carAtlas', r: ATr(cn), zone: 'outside' });
+    }, { occl: true });
     grp.add(glassPanel(xw, win[0], win[1], FY + win[2], FY + win[3]));
     { const h = hitBox(G.iid, '연결문 (꾹)', xw, FY + GD.h / 2, TZ.aisle, 0.3, GD.h, GD.w + 0.1); grp.add(h); }
     root.add(grp); occluders.push(...grp.children.filter(m => m.isMesh && m.material !== smallGlassMat && m.name.indexOf('hit:') !== 0));
@@ -629,7 +658,7 @@ export function buildWorld(scene) {
       for (let x = X0 + 8; x < X1 - 4; x += 12) plate(fk, x, -4.35, far + (south ? -0.02 : 0.02), 2.4, 0.9, sign);
       for (let x = X0 + 14; x < X1 - 4; x += 24) plate(pk, x, -4.35, back + (south ? 0.02 : -0.02), 2.4, 0.9, sign);
       // 건너편 벽 광고 라이트박스(빈터는 불 꺼지고 찢김)
-      for (const [x, ad] of [[X0 + 20, 'adDentist'], [X0 + 44, 'adAcademy']]) {
+      for (const [x, ad] of [[X0 + 20, 'adDentist'], [X0 + 44, 'adAcademy2']]) {
         const zf = far + (south ? -0.1 : 0.1);
         box(x - 0.5, -5.3, Math.min(far, zf), x + 0.5, -3.86, Math.max(far, zf), { [fk]: null, side: 'lightbox', top: 'lightbox', bot: 'lightbox' }, { occl: false });
         if (S.look !== 'dying') plate(fk, x, -4.58, zf + (south ? -0.002 : 0.002), 0.92, 1.29, { t: ad, glow: S.look === 'oneRow' ? 0.12 : 0.06 });
@@ -702,7 +731,7 @@ export function buildWorld(scene) {
     for (let k = 0; k < 14; k++) { const x = k * TG / 14 + 0.06; g.box([x, -7.4, 32.55], [x + 0.24, -7.22, 35.45], P => P.map(p => [p[0] * 2, p[2] * 0.4])); }   // 침목(틈 사이로 강이 보임)
     for (const rz of RAIL_Z) g.box([0, -7.22, rz - 0.035], [TG, RAIL_TOP, rz + 0.035], uv);
     for (const [za, zb] of [[31.1, 31.2], [36.8, 36.9]]) g.box([0, -7.4, za], [TG, -6.4, zb], P => P.map(p => [p[0] / 0.6, p[1] / 0.6]));   // 낮은 난간 판
-    const m = new THREE.InstancedMesh(g.build(), zmat('outside', 0, 'truss'), 40); m.name = 'bridgeTruss'; m.count = 0; m.castShadow = false; m.receiveShadow = true; m.frustumCulled = false;
+    const m = new THREE.InstancedMesh(g.build(), zmat('outside', 0, 'truss', 'inst'), 40); m.name = 'bridgeTruss'; m.count = 0; m.castShadow = false; m.receiveShadow = true; m.frustumCulled = false;
     bridgeG.add(m); return m;
   })();
   // 갱도 입구(철교 앞뒤): 콘크리트 머리벽 + 명판. 로컬 x = 0이 입구 면
@@ -738,7 +767,8 @@ export function buildWorld(scene) {
   };
   for (const k in runMat) runMat[k].userData.fillK = 0;      // 터널은 채움 없이 늘 어둡게(등 빛만)
   for (const n of ['carBody', 'carRoof', 'bellows', 'darkMetal']) zmat('outside', 0, n).userData.fillK = 0.45;
-  zmat('outside', 0, 'truss').userData.fillK = 1; zmat('outside', 0, 'river').userData.fillK = 0.6;
+  zmat('outside', 0, 'truss').userData.fillK = 1; zmat('outside', 0, 'truss', 'inst').userData.fillK = 1; zmat('outside', 0, 'river').userData.fillK = 0.6;
+  zmat('outside', 0, 'carBody', 'inst').userData.fillK = 0.45;
   zmat('c3', 0, 'cabWall').userData.fillK = 0.55; zmat('c1', 1, 'cabWall').userData.fillK = 0.55;
   const runWall = new Dyn(48, runMat.wall, 'tunnelRun:walls', { receive: true });
   const runTrack = new Dyn(8, runMat.track, 'tunnelRun:track', { receive: true });
@@ -785,7 +815,7 @@ export function buildWorld(scene) {
 	  if ( yv > 0.0 ) for ( int i = 0; i < ${NW}; i ++ ) { vec3 w = uWin[ i ]; if ( w.z <= 0.0 ) continue; wl += w.z * smoothstep( w.x - 0.5, w.x + 0.15, vWPos.x ) * ( 1.0 - smoothstep( w.y - 0.15, w.y + 0.5, vWPos.x ) ); }
 	  reflectedLight.indirectDiffuse += uWinC * ( wl * yv ) * diffuseColor.rgb; }`);
   } };
-  const winLit = new Set([runMat.wall, zmat('outside', 0, 'truss'), zmat('outside', 0, 'plate1985')]);   // 창 바로 바깥에서 창 빛을 받는 것(터널 벽·철교 트러스·명판)
+  const winLit = new Set([runMat.wall, zmat('outside', 0, 'truss'), zmat('outside', 0, 'truss', 'inst'), zmat('outside', 0, 'plate1985')]);   // 창 바로 바깥에서 창 빛을 받는 것(터널 벽·철교 트러스·명판)
   for (const m of Z.outside.mats[0]) { const run = Object.values(runMat).includes(m); lightMask(m, run ? [L_OUT, L_OUT] : [L_OUT, L_PLAT], run ? 0.05 : 0.28, winLit.has(m) ? WIN_PATCH : null); }
   function updateWinLight() {
     let i = 0;
@@ -797,6 +827,61 @@ export function buildWorld(scene) {
     for (; i < NW; i++) winU.value[i].set(0, 0, 0);
   }
   const WIN_K = 1.5;
+
+  // ───────── world.cushion(pos, k): 빈자리 방석이 꺼짐 ─────────
+  // pos(Vector3 또는 [x,y,z])에 가장 가까운 좌석 칸(같은 칸·같은 쪽, 0.3m 안). k 0..1 → 가운데가 방석 두께의 30%만큼 내려감(scale.y 1 → 0.7).
+  // 방석 윗면은 병합 메시 안의 칸별 조각이라 그 칸 점만 옮기고 비탈 조각 법선을 다시 셈(draw call 그대로). k를 빼면 지금 k. 칸이 없으면 null
+  function cellAt(pos) {
+    if (!pos) return null;
+    const x = pos.x ?? pos[0], z = pos.z ?? pos[2], car = carOf(x), side = z > TZ.aisle ? 'N' : 'S';
+    let best = null, bd = 0.3;
+    for (const c of seatCells) { if (c.car !== car || c.side !== side) continue; if (Math.abs(z - (c.zw + c.zf) / 2) > T.seat.d / 2 + 0.4) return null; const d = x < c.x0 ? c.x0 - x : x > c.x1 ? x - c.x1 : 0; if (d < bd || (d === 0 && best && bd === 0 && Math.abs(x - (c.x0 + c.x1) / 2) < Math.abs(x - (best.x0 + best.x1) / 2))) { bd = d; best = c; } }
+    return best;
+  }
+  function bindCell(c) {
+    if (c.verts) return true;
+    const E = 1e-4, zlo = Math.min(c.zw, c.zf) - E, zhi = Math.max(c.zw, c.zf) + E, inCell = (P, i) => Math.abs(P[i * 3 + 1] - c.y) < E && P[i * 3] > c.x0 - E && P[i * 3] < c.x1 + E && P[i * 3 + 2] > zlo && P[i * 3 + 2] < zhi;
+    for (const m of root.children) {
+      if (!m.isMesh || m.name !== c.car + '|' + c.part + '|seatMoq') continue;
+      const P = m.geometry.attributes.position.array, n = P.length / 3, quads = [], verts = [];
+      for (let q = 0; q + 3 < n; q += 4) {
+        if (!(inCell(P, q) && inCell(P, q + 1) && inCell(P, q + 2) && inCell(P, q + 3))) continue;
+        quads.push(q);
+        for (let i = q; i < q + 4; i++) if ((Math.abs(P[i * 3] - c.xi[0]) < E || Math.abs(P[i * 3] - c.xi[1]) < E) && (Math.abs(P[i * 3 + 2] - c.zi[0]) < E || Math.abs(P[i * 3 + 2] - c.zi[1]) < E)) verts.push(i);
+      }
+      if (quads.length) { c.mesh = m; c.quads = quads; c.verts = verts; return true; }
+    }
+    return false;
+  }
+  const _ca = new THREE.Vector3(), _cb = new THREE.Vector3(), _cn = new THREE.Vector3();
+  function setCushion(c, k) {
+    k = clamp(+k || 0, 0, 1);
+    if (!bindCell(c)) return null;
+    if (Math.abs(k - c.k) < 1e-4) return c.k;
+    c.k = k;
+    const g = c.mesh.geometry, P = g.attributes.position.array, N = g.attributes.normal.array, y = c.y - CU_DROP * k;
+    for (const i of c.verts) P[i * 3 + 1] = y;
+    for (const q of c.quads) {   // 대각선 둘의 외적 = 휜 조각의 평균 법선
+      _ca.set(P[(q + 2) * 3] - P[q * 3], P[(q + 2) * 3 + 1] - P[q * 3 + 1], P[(q + 2) * 3 + 2] - P[q * 3 + 2]);
+      _cb.set(P[(q + 3) * 3] - P[(q + 1) * 3], P[(q + 3) * 3 + 1] - P[(q + 1) * 3 + 1], P[(q + 3) * 3 + 2] - P[(q + 1) * 3 + 2]);
+      _cn.crossVectors(_ca, _cb).normalize();
+      for (let i = q; i < q + 4; i++) { N[i * 3] = _cn.x; N[i * 3 + 1] = _cn.y; N[i * 3 + 2] = _cn.z; }
+    }
+    g.attributes.position.needsUpdate = true; g.attributes.normal.needsUpdate = true;
+    // 팬 자리 그늘(검은 둥근 알파 판, 팬 바닥 바로 위): 비탈에 가장자리가 묻혀 움푹한 곳 바닥만 어두워짐 — 형광등 채움이 비탈 음영을 덮어도 읽히게
+    if (!c.decal && k > 0) {
+      const w = c.xi[1] - c.xi[0], d = Math.abs(c.zi[1] - c.zi[0]);
+      c.decal = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.05, d * 1.05).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x000000, alphaMap: haloT, transparent: true, opacity: 0, depthWrite: false }));
+      c.decal.position.set((c.x0 + c.x1) / 2, y, (c.zi[0] + c.zi[1]) / 2); c.decal.name = 'cushionDent:' + c.key; c.decal.renderOrder = 1; c.decal.raycast = () => {}; c.decal.castShadow = c.decal.receiveShadow = false;
+      root.add(c.decal);
+    }
+    if (c.decal) { c.decal.visible = k > 0.01; c.decal.position.y = y + 0.004; c.decal.material.opacity = 0.7 * k; }
+    return c.k;
+  }
+  function cushion(pos, k) {
+    const c = cellAt(pos); if (!c) return null;
+    return k === undefined ? c.k : setCushion(c, k);
+  }
 
   // ───────── 상호작용 물건·판정 프록시(1장 방식: visible=false 재질) ─────────
   const A = ANCHORS;
@@ -812,7 +897,7 @@ export function buildWorld(scene) {
     phone.position.set(px, py, pz); phone.rotation.y = 0.5;
     const glow = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), new THREE.MeshBasicMaterial({ map: haloT, color: 0x5a7a96, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
     glow.rotation.x = -Math.PI / 2; glow.position.set(0, 0.003, -0.05); glow.renderOrder = 3; glow.name = 'phoneGlow'; phone.add(glow);
-    const hb = hitBox('phone', '휴대폰 줍기', px, py + 0.06, pz, 0.36, 0.16, 0.36); hb.position.sub(phone.position); hb.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), -0.5); phone.add(hb);
+    const hb = hitBox('phone', '휴대폰 줍기', px, py + 0.2, pz, 0.7, 0.4, 0.7); hb.position.sub(phone.position); hb.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), -0.5); phone.add(hb);   // 바닥을 대충 내려다봐도 걸리게(0.36 → 0.7m)
     phone.userData.lit = true;
     phone.userData.setLit = on => { phone.userData.lit = !!on; scr.color.set(on ? 0xb8d4e8 : 0x101418); glow.visible = !!on; };
     blockG.add(phone); interact(phone, 'phone', '휴대폰 줍기');
@@ -821,7 +906,17 @@ export function buildWorld(scene) {
   const clip2 = solo('clip2', () => { const [cx, cy, cz] = A.clip2; box(cx - 0.12, cy - 0.005, cz - 0.16, cx + 0.12, cy + 0.01, cz + 0.16, { top: { t: 'clipboard', rot: 3 }, side: 'deskTop', bot: null }, { occl: false }); }, { zone: ['c3', 0] });
   { const [cx, cy, cz] = A.clip2, h = hitBox('clip2', '수칙지 줍기', cx, cy + 0.04, cz, 0.36, 0.14, 0.42); clip2.add(h); }
   root.add(clip2); interact(clip2, 'clip2', '수칙지 줍기');
-  { const [x, y, z] = A.phonePlace, h = hitBox('phonePlace', '휴대폰 두기', x, y + 0.06, z, 0.5, 0.16, 0.5); interact(h, 'phonePlace', '휴대폰 두기'); }
+  // 휴대폰 둘 자리: 판정 = 그 좌석 한 칸 전체(0.45 × 0.5, 방석 위 0.5m 높이) — 처음 하는 사람이 0.5m 상자를 못 맞혀 42초 막혔음.
+  // 방석 위에 아주 희미한 빛 웅덩이(가산, 1호차 객실등 밝기를 따름): '여기'가 저절로 눈에 들어오게. 반사에도 비침
+  const placeCell = (() => { const [x, , z] = A.phonePlace, side = z > TZ.aisle ? 'N' : 'S'; return seatCells.find(c => c.side === side && x >= c.x0 - 1e-3 && x <= c.x1 + 1e-3 && carOf(x) === c.car) || null; })();
+  const placeGlow = (() => {
+    const [x, , z] = A.phonePlace, cx = placeCell ? (placeCell.x0 + placeCell.x1) / 2 : x, cz = placeCell ? (placeCell.zw + placeCell.zf) / 2 : z;
+    const h = hitBox('phonePlace', '휴대폰 두기', cx, FY + T.seat.h + 0.25, cz, T.seat.w, 0.5, T.seat.d); interact(h, 'phonePlace', '휴대폰 두기');
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.7).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: haloT, color: 0x000000, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    m.position.set(cx, FY + T.seat.h + 0.004, cz); m.renderOrder = 3; m.name = 'phonePlaceGlow'; m.castShadow = m.receiveShadow = false; m.raycast = () => {};
+    m.userData.base = new THREE.Color(0x6a6458); m.userData.on = true; root.add(m);
+    return m;
+  })();
   const boardHit = (() => { const [x, , z] = A.boardDoor, h = hitBox('boardDoor', '타기', x, FY + 0.95, z, T.doorW, T.doorH, 0.3); interact(h, 'boardDoor', '타기'); return h; })();
   const boardDoorO = () => doorList.find(o => o.side === 'S' && o.car === 'c3' && Math.abs(o.x - A.boardDoor[0]) < 0.1);
   // rig가 물건 그룹을 숨기면(visible = false) 판정 상자도 같이 숨김: 레이캐스터는 부모가 숨어도 자식을 맞히고, game은 맞은 메시 자신의 visible만 봄
@@ -902,7 +997,7 @@ export function buildWorld(scene) {
       const a = c.cab === 'rear' ? cab[1] : c.x0 + 0.1, b = c.cab === 'front' ? cab[0] : c.x1 - 0.1;
       if (z >= TZ.inS && z <= TZ.inN) {
         if (x >= a && x <= b) return FY;
-        if (cab && x > c.x0 + 0.1 && x < c.x1 - 0.1) { const st = cabState[id]; if (st && Math.abs(st.ang) > 0.9) return FY; }   // 열린 운전실
+        // 운전실(수칙 7)은 문이 열려도 바닥이 없음: 문간에서 들여다볼 수만 있다(안은 비어 있고 계기 바늘만 떪). 걸어 들어가 계기판 앞에 서던 것 막음
       }
     }
     // 연결 통로(연결문이 열렸을 때만)
@@ -936,7 +1031,7 @@ export function buildWorld(scene) {
   // 12. 달리는 바깥(scenery): s, v, 구간, 터널 기하, outside 라이트, 창 빛, 철교, 안개
   // ════════════════════════════════════════════
   // sc.stations[key] = sStop(그 역에 맞춰 섰을 때의 s) | null. 역 구간 u = [sStop + STOP_PLAT.x0 - 0.5, sStop + STOP_PLAT.x1 + 0.5]
-  const sc = { s: 0, v: 0, phase: 'stopped', stopAt: 'solgogae', target: null, blockOn: true, bridge: null, stations: { saeteo: null, angol: null, binteo: null }, focus: null, lastStep: -1, t: 0, fogK: 0 };
+  const sc = { s: 0, v: 0, phase: 'stopped', stopAt: 'solgogae', target: null, blockOn: true, bridge: null, stations: { saeteo: null, angol: null, binteo: null }, focus: null, t: 0, fogK: 0 };
   const listeners = {};
   const emit = (ev, a) => { for (const fn of listeners[ev] || []) { try { fn(a); } catch (e) { console.error('[train] scenery.' + ev, e); } } };
   const FRONT = C.c1.x1, REAR = C.c3.x0;
@@ -1028,8 +1123,8 @@ export function buildWorld(scene) {
       else { sc.s = Math.max(sc.s, BLOCK_GONE + 400); sc.blockOn = false; sc.stations[key] = sc.s; sc.stopAt = key; }
       apply(true); return true;
     },
-    // 게임 시간으로 진행(rig가 매 스텝 부름). 안 부르면 world.update가 실제 시간으로 진행
-    step(dt) { sc.lastStep = performance.now(); advance(dt); },
+    // 게임 시간으로 진행(rig가 매 스텝 부름). 이것만이 열차를 움직인다 — 멈춤·게임오버 카드·체크포인트 중엔 안 불리므로 열차도 선다
+    step(dt) { advance(Math.min(Math.max(+dt || 0, 0), 0.1)); },
     eta() { if (!sc.target) return sc.phase === 'stopped' ? 0 : null; const d = sc.target.sStop - sc.s; return sc.v > 0.1 ? d / Math.max(0.5, sc.v) + sc.v / (2 * RUN.decel) : d / 4; },
     outsideAt: x => outsideAt(x),
     // 바깥 밝기 0..1(그 x 창밖): 정차역 형광등 0.25~0.75, 터널 등이 지나갈 때 살짝, 철교 0.05
@@ -1270,6 +1365,14 @@ export function buildWorld(scene) {
     syncBlockCols();
   }
 
+  // ───────── 거울 패스에서 뺄 것(userData.noMirror, render가 그 아래 전부를 건너뜀) ─────────
+  // 반사는 객실 안쪽만 비추므로(창밖은 클리핑) 차체 바깥·터널·정차역·철교·창 빛 웅덩이는 패스마다 그려 봐야 버려짐.
+  // 특히 frustumCulled = false인 터널 Dyn 메시는 객실 판 밖 빼기(slab cull)에도 안 걸려 패스마다 그려졌음.
+  // 남김: 객실 안쪽 면·좌석·봉·손잡이·문짝 안쪽·연결문·운전실, 바깥 얇은 유리(건너편 창 속에 비침), 'outside|0|carAtlas'(연결 통로 바닥이 반사 속 끝 문간에 보임)
+  const MIRROR_SKIP = new Set(['outside|0|carBody', 'outside|0|carRoof', 'outside|0|darkMetal', 'outside|0|bellows', 'basic|destSign', 'basic|signal', 'halos']);
+  for (const o of root.children) if (o.isMesh && MIRROR_SKIP.has(o.name)) o.userData.noMirror = true;
+  for (const o of [blockG, bridgeG, ...Object.values(stops).map(st => st.g), runWall.mesh, runTrack.mesh, runRail.mesh, runLamps.mesh, runHalos.mesh, spill.mesh, sigLamp.mesh, leafOutMesh]) o.userData.noMirror = true;
+
   // ───────── 매 프레임 ─────────
   function update(dt = 1 / 60) {
     dt = Math.min(Math.max(dt || 0, 0), 0.1);
@@ -1280,10 +1383,10 @@ export function buildWorld(scene) {
     { const o = boardDoorO(); boardHit.visible = !!o && o.f > 0.5 && sc.blockOn && sc.s < 0.01; }   // '타기'는 솔고개에서 문③이 열려 있을 때만
     for (const gid in gangState) { const st = gangState[gid], g = gangways[gid].mesh; if (st.f !== st.target) { st.f = st.target ? Math.min(1, st.f + dt / 0.6) : Math.max(0, st.f - dt / 0.6); } g.position.z = smooth(st.f) * GD.w * 0.98; }
     for (const id in cabState) { const st = cabState[id], d = st.target - st.ang; st.ang = Math.abs(d) < 1e-3 ? st.target : st.ang + d * Math.min(1, dt * 5); cabDoors[id].pivot.rotation.y = st.ang; }
-    for (const n of needles) { n.t += dt; const jit = n.id === 'c1' ? 0.06 * Math.sin(n.t * 37) + 0.03 * Math.sin(n.t * 91 + 1) : 0.008 * Math.sin(n.t * 23); n.spin.rotation.y = n.base + jit + (n.id === 'c1' ? 0 : sc.v / RUN.tunnel * 1.2); }   // 1호차 바늘만 혼자 떪
-    // 풍경: rig가 scenery.step(dt)로 게임 시간을 주면 그걸 따르고, 0.4초 넘게 안 오면 여기서 실제 시간으로
-    if (performance.now() - sc.lastStep > 400) advance(dt);
+    for (const n of needles) { n.t += dt; const jit = n.id === 'c1' ? 0.11 * Math.sin(n.t * 37) + 0.05 * Math.sin(n.t * 91 + 1) : 0.008 * Math.sin(n.t * 23); n.spin.rotation.y = n.base + jit + (n.id === 'c1' ? 0 : sc.v / RUN.tunnel * 1.2); }   // 1호차 바늘만 혼자 떪(문간에서 보이게 폭을 키움)
+    // 풍경 위치(s)는 scenery.step(dt)만 옮김(실제 시간 대체 경로 없음 — 멈춤 중 열차가 가던 것). 여기선 지금 s대로 다시 그리기만
     computeFree(); placeSections(); buildRun(); buildSignals(); blockLight(); outsideLight(); buildSpill(); updateWinLight(); fogStep(dt);
+    { const zc = placeCell ? kit.zones[placeCell.car] : null, b = placeGlow.userData.on && zc ? zc.bright() : 0; placeGlow.material.color.copy(placeGlow.userData.base).multiplyScalar(b); placeGlow.visible = b > 0.01; }
   }
   apply(true);
 
@@ -1297,8 +1400,12 @@ export function buildWorld(scene) {
     walkMode: () => walkMode,
     platformBlock: blockG, stops: Object.fromEntries(Object.entries(stops).map(([k, v]) => [k, v.g])), bridge: bridgeG,
     phone, clip2,
-    // 체크포인트 한 번에: 문·연결문·운전실 문·칸·걷기·내리기·풍경
-    snapshot() { return { doors: doors.snapshot(), gang: Object.fromEntries(Object.entries(gangState).map(([k, v]) => [k, [v.target, v.f]])), cab: Object.fromEntries(Object.entries(cabState).map(([k, v]) => [k, [v.locked, v.target, v.ang]])), car: curCar, walk: walkMode, exit: exitOK, scenery: scenery.snapshot() }; },
+    cushion,                                   // (pos, k 0..1) → 그 칸의 k | null. 수칙 1 경고 '빈자리가 꺼진다'
+    cushions: () => seatCells.filter(c => c.k > 0).map(c => ({ key: c.key, car: c.car, side: c.side, x0: +c.x0.toFixed(3), x1: +c.x1.toFixed(3), k: +c.k.toFixed(3) })),
+    seatCells: () => seatCells.map(c => ({ key: c.key, car: c.car, side: c.side, x0: c.x0, x1: c.x1, z: (c.zw + c.zf) / 2 })),
+    phonePlaceGlow: placeGlow,                 // 휴대폰 둘 자리 빛(userData.on = false로 끔)
+    // 체크포인트 한 번에: 문·연결문·운전실 문·칸·걷기·내리기·풍경·꺼진 방석
+    snapshot() { return { doors: doors.snapshot(), gang: Object.fromEntries(Object.entries(gangState).map(([k, v]) => [k, [v.target, v.f]])), cab: Object.fromEntries(Object.entries(cabState).map(([k, v]) => [k, [v.locked, v.target, v.ang]])), car: curCar, walk: walkMode, exit: exitOK, scenery: scenery.snapshot(), cushion: Object.fromEntries(seatCells.filter(c => c.k > 0).map(c => [c.key, c.k])) }; },
     restore(o) {
       if (!o) return false;
       if (o.scenery) scenery.restore(o.scenery);
@@ -1306,6 +1413,7 @@ export function buildWorld(scene) {
       if (o.gang) for (const k in o.gang) if (gangState[k]) { gangState[k].target = o.gang[k][0]; gangState[k].f = o.gang[k][1]; }
       if (o.cab) for (const k in o.cab) if (cabState[k]) { [cabState[k].locked, cabState[k].target, cabState[k].ang] = o.cab[k]; }
       if (o.car) setCar(o.car); if (o.walk) walk(o.walk); exitOK = !!o.exit;
+      if (o.cushion || o.doors) { const want = o.cushion || {}; for (const c of seatCells) if (c.k > 0 || want[c.key]) setCushion(c, want[c.key] || 0); }   // 체크포인트 뒤 꺼진 방석 되돌림
       update(0); return true;
     },
   });

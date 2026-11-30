@@ -170,8 +170,17 @@ const SCENES = {
   phoneLock: async () => { ch2(); hud2(); ui.objective('휴대폰 돌려주기'); ui.phone.show(CH2.PHONE); await sleep(1300); },
   phoneThread: async () => { ch2(); hud2(); ui.objective('휴대폰 돌려주기'); ui.phone.show(CH2.PHONE); await sleep(3600); },
   phoneSub: async () => { ch2(); hud2(); ui.objective('휴대폰 돌려주기'); ui.phone.show(CH2.PHONE, { screen: 'thread' }); say(CH2.SCRIPT.waitPA, { ms: 99999 }); await sleep(900); },
-  phoneReadBefore: async () => { ch2(); hud2('b0336'); ui.phone.read(CH2.PHONE, { time: CH2.CLOCK.b0336 }); await sleep(720); },
-  phoneReadAfter: async () => { ch2(); hud2('b0336'); ui.phone.read(CH2.PHONE, { time: CH2.CLOCK.b0336 }); await sleep(1500); },
+  // read(기본 4.5초): 1.8초에 '1'이 툭 꺼짐 → 2.8초에 화면 아래 'E 닫기' → E(hide)까지 남음
+  phoneReadBefore: async () => { ch2(); hud2('b0336'); ui.phone.read(CH2.PHONE, { time: CH2.CLOCK.b0336 }); await sleep(1100); },
+  phoneReadGone: async () => { ch2(); hud2('b0336'); ui.phone.read(CH2.PHONE, { time: CH2.CLOCK.b0336 }); await sleep(2100); },   // 꺼진 직후(안내 전)
+  phoneReadAfter: async () => { ch2(); hud2('b0336'); ui.phone.read(CH2.PHONE, { time: CH2.CLOCK.b0336 }); await sleep(3600); },  // 닫기 안내까지
+  pause2Confirm: async () => { ch2(); hud2('b0317'); ui.objective('맨 앞 칸으로'); ui.pause(true, { resume: () => log('resume'), restart: () => log('restart') }); await sleep(100); document.querySelector('.u-pause [data-act=restart]').click(); await sleep(400); },   // 2장: '이 장 처음부터'
+  game2: async () => { ch2(); hud2('b0317'); ui.objective('맨 앞 칸으로'); await sleep(500); },   // 2장 게임 중: 머리말·조작법 줄(CCTV 없음)
+  subTrain: async () => {   // 2장 소리 자막 + 방송(밝은 바닥 위)
+    paint(true); ch2(); hud2('b0322'); ui.objective('맨 앞 칸으로');
+    ui.subtitle('열차가 멈춘다', { src: 'sound', ms: 99999 }); say(CH2.SCRIPT.nextSaeteo, { ms: 99999 }); await sleep(400);
+  },
+  subGlare: async () => { paint(true); ch2(); hud2('b0336', true); ui.subtitle('(창이 하얗게 지워진다)', { src: 'sound', ms: 99999 }); await sleep(400); },
   clipboard2: async () => { ch2(); hud2('b0317'); ui.objective('수칙지 확인 (Q)'); ui.clipboard.open(clip2()); await sleep(1200); },
   clipSwapMid: async () => {   // b0336: 닫힌 채 5번이 바뀜 → 열면 그 줄만 번짐(한가운데)
     ch2(); hud2('b0336'); ui.objective('수칙지 확인 (Q)');
@@ -671,35 +680,83 @@ window.T = {
     const pxs = q('.ph-photo').getContext('2d').getImageData(0, 0, 72, 96).data;
     let lo = 765, hi = 0; for (let i = 0; i < pxs.length; i += 4) { const l = pxs[i] + pxs[i + 1] + pxs[i + 2]; lo = Math.min(lo, l); hi = Math.max(hi, l); }
     ok('잠금 화면 사진: 72×96에 그려짐, 픽셀 그대로', q('.ph-photo').width === 72 && hi - lo > 300 && getComputedStyle(q('.ph-photo')).imageRendering === 'pixelated', `${lo}..${hi}`);
-    ok('액정 글씨: Galmuri, 12px 배수(픽셀이 뭉개지지 않게)', /Galmuri/.test(getComputedStyle(q('.ph-lcd')).fontFamily) && parseFloat(getComputedStyle(q('.ph-lcd')).fontSize) % 12 === 0, getComputedStyle(q('.ph-lcd')).fontSize);
+    ok('액정 글씨: Galmuri, 6px 배수(12·18·24…), 작은 글씨는 12px 배수', /Galmuri/.test(getComputedStyle(q('.ph-lcd')).fontFamily) && parseFloat(getComputedStyle(q('.ph-lcd')).fontSize) % 6 === 0 && parseFloat(getComputedStyle(q('.ph-d') || q('.ph-date')).fontSize) % 12 === 0, getComputedStyle(q('.ph-lcd')).fontSize);
     ok('휴대폰을 보는 동안 가운데 점·E 안내 숨김, 닫기 안내', (ui.isCapture() || await until(() => getComputedStyle(q('.u-dot')).opacity === '0')) && q('#overlay').classList.contains('has-phone') && q('.ph-hint').textContent.includes('닫기'));
     ok('2.8초 뒤 문자 화면', await until(() => ph.dataset.screen === 'thread', 3500));
     const bubbles = [...document.querySelectorAll('.ph-msgs .ph-b')];
     ok('문자 화면: 지우 · 88 · 말풍선 4 + 사이 …', q('.ph-to').textContent === '지우' && q('.ph-cnt').textContent === '88' && bubbles.length === 4 && bubbles.every(b => b.textContent === '밥은 먹고 다니냐.') && !!q('.ph-gap') && q('.ph-head').getAttribute('aria-label') === '지우에게 보낸 메시지 88개');
     ok("마지막 줄만 읽지 않음 '1'", document.querySelectorAll('.ph-1').length === 1 && !!q('.ph-msgs .ph-m:last-child .ph-1') && q('.ph-msgs .ph-m:last-child').textContent.includes('(읽지 않음)'));
     ok('말풍선은 한 줄(줄바꿈 없음)', bubbles.every(b => b.getBoundingClientRect().height < parseFloat(getComputedStyle(b).fontSize) * 2), bubbles.map(b => Math.round(b.getBoundingClientRect().height)).join(','));
+    // 판독성(2장 리뷰): 문자 본문 13px 이상 — 지금 창(1280×800)과 게임 화면 가로 1070px(1280×720)·979px(1024×768)에서도. 말풍선 한 줄, '1'과 함께 액정 안
+    const scrEl = q('#screen'), sizes = [];
+    const lcdFit = () => {
+      const L = q('.ph-lcd').getBoundingClientRect(), o = q('.ph-1').getBoundingClientRect();
+      return o.left >= L.left - 2 && [...document.querySelectorAll('.ph-b')].every(b => { const r = b.getBoundingClientRect(); return r.right <= L.right + 2 && r.height < parseFloat(getComputedStyle(b).fontSize) * 2; });
+    };
+    for (const w of [null, 1070, 979]) {
+      scrEl.style.width = w ? w + 'px' : ''; await sleep(40);
+      sizes.push({ w: Math.round(scrEl.getBoundingClientRect().width), fs: parseFloat(getComputedStyle(q('.ph-b')).fontSize), fit: lcdFit() });
+    }
+    scrEl.style.width = ''; await sleep(20);
+    ok('문자 본문 13px 이상(화면 가로 1212·1070·979px), 말풍선 한 줄·액정 안', sizes.every(z => z.fs >= 13 && z.fit) && sizes[1].fs === 18, JSON.stringify(sizes));
     ui.phone.hide(); await sleep(30);
     ok('hide: 닫힘, inert 풀림, 포커스는 원래 자리(캔버스)', !on('.u-phone') && !ui.phone.isOpen() && ph.inert && !q('#game').inert && !q('header.top').inert && !q('#overlay').classList.contains('has-phone') && document.activeElement === q('#game'));
+
+    // read: 2장 감정의 정점. ms(기본 4.5초)의 40%에 '1'이 툭 꺼짐 → 1초 뒤 화면 아래 작게 'E 닫기' → 스스로 닫지 않고 E(hide)에 resolve
     const t25 = performance.now(); let rdone = false;
     const prd = ui.phone.read(CH2.PHONE, { time: CH2.CLOCK.b0336 }); prd.then(() => { rdone = true; });
     await sleep(80);
-    ok('read: 문자 화면으로 올라옴(대화상자 아님 — 입력 안 막음), isReading', on('.u-phone') && ph.dataset.screen === 'thread' && !ph.hasAttribute('aria-modal') && ui.phone.isReading() && !ui.phone.isOpen() && !q('#game').inert && q('.ph-clk').textContent === CH2.CLOCK.b0336);
-    ok("read: 처음엔 '1'이 보임", !!q('.ph-1') && parseFloat(getComputedStyle(q('.ph-1')).opacity) === 1);
-    await until(() => ph.classList.contains('read'), 1600);
-    const tg = performance.now() - t25;
-    ok("read: 1.1초 무렵 '1'이 꺼짐", tg > 1000 && tg < 1350, Math.round(tg));
-    await sleep(250);
-    ok("'1'이 사라짐(불투명도 0), 화면 읽기 문구", parseFloat(getComputedStyle(q('.ph-1')).opacity) === 0 && /1이 사라졌습니다/.test(q('.u-say').textContent) && !q('.ph-msgs .ph-m:last-child').textContent.includes('읽지 않음'));
-    await prd;
-    const tr = performance.now() - t25;
-    ok('read: 2초에 resolve, 스스로 내려감', rdone && tr >= 1950 && tr < 2500 && !on('.u-phone') && !ui.phone.isReading(), Math.round(tr));
+    ok('read: 문자 화면으로 올라옴, show와 같은 대화상자(aria-modal·포커스 안), isOpen·isReading', on('.u-phone') && ph.dataset.screen === 'thread' && ph.getAttribute('aria-modal') === 'true' && await until(() => ph.contains(document.activeElement), 800) && q('#game').inert && !q('.u-subs').inert && ui.phone.isReading() && ui.phone.isOpen() && q('.ph-clk').textContent === CH2.CLOCK.b0336);
+    const one = q('.ph-1'), oneCS = getComputedStyle(one), oneFs = parseFloat(oneCS.fontSize), smallFs = parseFloat(getComputedStyle(q('.ph-d')).fontSize);
+    ok("read: 처음엔 '1'이 보임, 휴대폰 옆·화면 아래 닫기 안내 없음", oneCS.visibility === 'visible' && parseFloat(oneCS.opacity) === 1 && ph.classList.contains('reading') && await until(() => getComputedStyle(q('.ph-hint')).opacity === '0', 800) && !on('.u-phclose'), getComputedStyle(q('.ph-hint')).opacity);
+    ok("'1' 크기: 작은 글씨(날짜 12px)의 2배, 24px 이상", oneFs === smallFs * 2 && oneFs >= 24, `${oneFs} / ${smallFs}`);
+    const [r1, g1, b1] = oneCS.color.match(/[\d.]+/g).map(Number);
+    ok("'1' 진하게: 글꼴 한 픽셀 덧칠(굵게), 호박색 유지(빨강>초록>파랑, 채도 높음), 예전(#9a6f0e)보다 밝지 않음", /\dpx 0px 0px/.test(oneCS.textShadow) && r1 > g1 && g1 > b1 && r1 - b1 >= 140 && lum(oneCS.color) <= lum('rgb(154, 111, 14)'), `${oneCS.color} | ${oneCS.textShadow}`);
+    await until(() => ph.classList.contains('read'), 2600);
+    const tg = performance.now() - t25, oneA = getComputedStyle(q('.ph-1'));
+    ok("read: 4.5초의 40%(1.8초) 무렵 '1'이 꺼짐", tg > 1700 && tg < 2300, Math.round(tg));
+    ok("꺼지는 순간은 툭(페이드·애니메이션 없음), 자리는 그대로", oneA.visibility === 'hidden' && oneA.animationName === 'none' && oneA.transitionDuration.split(',').every(x => parseFloat(x) === 0) && q('.ph-1').getBoundingClientRect().width > 0, `${oneA.visibility} ${oneA.animationName} ${oneA.transitionDuration}`);
+    ok("화면 읽기 문구, '(읽지 않음)' 지움", /1이 사라졌습니다/.test(q('.u-say').textContent) && !q('.ph-msgs .ph-m:last-child').textContent.includes('읽지 않음'));
+    await sleep(500);
+    ok("꺼지고 0.5초: 아직 닫기 안내 없음", !on('.u-phclose') && getComputedStyle(q('.ph-hint')).opacity === '0');
+    const hintOn = await until(() => on('.u-phclose'), 1200), th = performance.now() - t25;
+    const scrR = q('#screen').getBoundingClientRect(), hR = q('.u-phclose').getBoundingClientRect();
+    ok("꺼지고 1초 뒤 화면 아래에 작게 'E 닫기'", hintOn && th - tg >= 950 && th - tg < 1500 && q('.u-phclose').textContent.trim() === 'E 닫기' && parseFloat(getComputedStyle(q('.u-phclose')).fontSize) <= 16 && hR.bottom > scrR.bottom - scrR.height * .12 && hR.bottom <= scrR.bottom, `${Math.round(th - tg)}ms ${Math.round(hR.bottom - scrR.top)}/${Math.round(scrR.height)}`);
+    while (performance.now() - t25 < 5100) await sleep(50);
+    ok('read: 4.5초가 지나도 스스로 닫지 않음(아직 resolve 전)', !rdone && on('.u-phone') && ui.phone.isReading() && ui.phone.isOpen() && on('.u-phclose'));
+    ui.phone.hide(); await sleep(30);
+    ok('E(hide)로 닫으면 resolve, 안내 꺼짐, 포커스는 원래 자리', rdone && !on('.u-phone') && !ui.phone.isReading() && !ui.phone.isOpen() && !on('.u-phclose') && !q('#game').inert && document.activeElement === q('#game'));
+    // 급히 누른 E: '1'이 꺼지기 전의 hide()는 꺼지는 걸 보여 주고 0.7초 뒤 닫음(Promise도 그때). hide(true)는 바로
+    ui.reset(); ch2(); await sleep(20);
+    const t25b = performance.now(); let rdone2 = false;
+    ui.phone.read(CH2.PHONE, { ms: 1500 }).then(() => { rdone2 = true; });
+    await sleep(200); ui.phone.hide(); await sleep(50);
+    ok("'1'이 꺼지기 전 E: 바로 닫지 않음", on('.u-phone') && ui.phone.isReading() && !rdone2 && !ph.classList.contains('read'));
+    await until(() => ph.classList.contains('read'), 1500);
+    const tg2 = performance.now() - t25b;
+    ok('read(ms 1500): 40%(0.6초)에 꺼짐', tg2 > 520 && tg2 < 1000, Math.round(tg2));
+    await until(() => rdone2, 1500);
+    const tc2 = performance.now() - t25b;
+    ok("일찍 누른 E: '1'이 꺼지고 0.7초 뒤 닫힘·resolve(닫기 안내 없이)", rdone2 && !on('.u-phone') && tc2 - tg2 >= 640 && tc2 - tg2 < 1150 && !on('.u-phclose'), Math.round(tc2 - tg2) + 'ms');
+    let rdone3 = false; ui.phone.read(CH2.PHONE).then(() => { rdone3 = true; }); await sleep(100);
+    ui.phone.hide(true); await sleep(20);
+    ok('hide(true): 미루지 않고 바로 닫힘·resolve', rdone3 && !on('.u-phone') && !ui.phone.isReading());
+    // 멈춤 동안은 '1'도 멈춤
+    let rdone4 = false; ui.phone.read(CH2.PHONE, { ms: 1000 }).then(() => { rdone4 = true; }); await sleep(100);
+    ui.pause(true); await sleep(600);
+    ok("멈춤 중엔 '1'이 꺼지지 않음", !ph.classList.contains('read') && on('.u-phone'));
+    ui.pause(false);
+    ok("재개 뒤 남은 시간에 꺼짐", await until(() => ph.classList.contains('read'), 1000));
+    ui.phone.hide(); await sleep(20);
+    ok('닫힘·resolve', rdone4 && !on('.u-phone'));
     ui.phone.show(CH2.PHONE, { screen: 'thread' }); await sleep(30);
-    ok("읽은 뒤 다시 들면 '1' 없음", !q('.ph-1') && ph.dataset.screen === 'thread');
-    await ui.phone.read();
-    ok('열린 채 read → 끝나도 열려 있음', on('.u-phone') && ui.phone.isOpen() && ph.getAttribute('aria-modal') === 'true');
-    let rd4 = false; ui.phone.read().then(() => { rd4 = true; }); await sleep(100);
+    ok("읽은 뒤 다시 들면 '1' 없음, 옆 안내만", !q('.ph-1') && ph.dataset.screen === 'thread' && !ph.classList.contains('reading'));
+    let rd5 = false; ui.phone.read().then(() => { rd5 = true; }); await sleep(100);
+    ok("든 채 read: 대화상자 그대로, '1'이 다시 보임", on('.u-phone') && ui.phone.isOpen() && ui.phone.isReading() && ph.getAttribute('aria-modal') === 'true' && !!q('.ph-1') && !rd5);
     ui.reset(); await sleep(30);
-    ok('reset: 휴대폰 닫힘, 기다리던 read resolve', rd4 && !on('.u-phone') && !ui.phone.isOpen() && !q('#game').inert);
+    ok('reset: 휴대폰 닫힘, 기다리던 read resolve', rd5 && !on('.u-phone') && !ui.phone.isOpen() && !ui.phone.isReading() && !q('#game').inert && !on('.u-phclose'));
+    ui.phone.show(CH2.PHONE); await sleep(40); ui.reset(); await sleep(30);   // 조기 엔딩(leave): 든 채로 끝나도 reset이 닫음
+    ok('reset: show로 든 휴대폰도 닫음(대화상자·inert·has-phone 풀림)', !on('.u-phone') && !ui.phone.isOpen() && ph.inert && !ph.hasAttribute('aria-modal') && !q('#game').inert && !q('#overlay').classList.contains('has-phone'));
     ui.phone.show(CH2.PHONE, { screen: 'thread' }); await sleep(30);
     ok("reset 뒤 '1' 다시 보임(체크포인트)", !!q('.ph-1'));
     ui.pause(true); await sleep(30);
@@ -751,6 +808,50 @@ window.T = {
     ui.useChapter(CH2); await sleep(10);
     ok('장 번호 없이 2장 데이터만 넘겨도 2장 문구(PHONE·TRAIN으로 짐작)', q('.t-kick').textContent.startsWith('2장'));
     ui.useChapter(CH1, { n: 1 }); ui.title(false);
+
+    // 27b. 페이지 글(index.html data-ch): 2장이면 머리 소개·노선 표시·소개 카드가 2장 것, CCTV 키 안내는 없음. 1장으로 오면 원래대로
+    const shown = sel => [...document.querySelectorAll(sel)].filter(el => el.getClientRects().length);
+    const pageText = () => ({
+      lead: shown('header.top .lead').map(e => e.textContent).join('|'), badge: shown('header.top .badge').map(e => e.textContent).join('|'),
+      keys: shown('ul.keys li').map(e => e.textContent).join(' '), cards: shown('.cards .card h3').map(e => e.textContent).join('|'),
+    });
+    ui.reset(); ch2(); await sleep(20);
+    const p2 = pageText();
+    ok('2장 머리 소개: 03:15 0호선 회송 열차(1장 문구 없음), 노선 표시 회송', p2.lead.startsWith('03:15, 시간표에 없는 0호선 회송 열차') && !p2.lead.includes('첫 야간 근무') && p2.badge.includes('회송') && !p2.badge.includes('솔고개') && document.documentElement.dataset.chapter === '2', JSON.stringify(p2));
+    ok('2장 조작법 줄: CCTV 1·2·3·5 없음, 나머지 그대로', !/CCTV/.test(p2.keys) && /수칙지/.test(p2.keys) && /손전등/.test(p2.keys) && /무전/.test(p2.keys), p2.keys);
+    ok('2장 소개 카드: 0호선 회송 열차·승무원 수칙(솔고개역 00:30·역무실 없음), 안내 카드는 그대로', p2.cards.startsWith('0호선 회송 열차, 03:15|승무원 수칙|') && !/역무실/.test(shown('.cards .card p').map(e => e.textContent).join()), p2.cards);
+    ui.useChapter(CH1, { n: 1 }); await sleep(10);
+    const p1 = pageText();
+    ok('1장으로: 머리 소개·노선 표시·CCTV 키·카드 원래대로', p1.lead === '막차가 끊긴 솔고개역, 첫 야간 근무. 선임이 두고 간 수칙지 한 장으로 버팁니다.' && p1.badge.includes('솔고개') && /CCTV/.test(p1.keys) && p1.cards.startsWith('솔고개역, 00:30|수칙지|') && document.documentElement.dataset.chapter === '1', JSON.stringify(p1));
+
+    // 27c. 멈춤 메뉴 '처음부터': 2장은 이 장을 처음부터 → '이 장 처음부터', 확인 문구도. 1장은 그대로
+    ch2(); ui.pause(true, { restart: () => {} }); await sleep(30);
+    q('.u-pause [data-act=restart]').click(); await sleep(20);
+    ok("2장 멈춤: '이 장 처음부터' + 확인 문구(이 장을…), 확인 단추도", q('.u-pause [data-act=restart]').textContent === '이 장 처음부터' && q('#p-cq').textContent.startsWith('이 장을 처음부터 다시 할까요?') && q('.u-pause [data-act=restartYes]').textContent === '이 장 처음부터' && !q('.p-confirm').hidden, q('#p-cq').textContent);
+    q('.u-pause [data-act=restartNo]').click(); ui.pause(false); ui.useChapter(CH1, { n: 1 }); await sleep(10);
+    ok("1장 멈춤: '처음부터' 그대로", q('.u-pause [data-act=restart]').textContent === '처음부터' && q('#p-cq').textContent === '처음부터 다시 할까요? 지금까지의 근무는 남지 않습니다.' && q('.u-pause [data-act=restartYes]').textContent === '처음부터');
+    ui.reset();
+
+    // 27d. 2장 소리 자막: 게임이 괄호를 붙여 넘겨도 안 붙여도 소리 줄(.u-cap)에 괄호 한 겹, 한 줄
+    ch2(); ui.setSettings({ subs: true });
+    const capLines = () => { const ln = q('.u-cap .ln'); return ln ? ln.getClientRects().length : 0; };
+    const capOK = [];
+    for (const [t, want] of [['열차가 멈춘다', '(열차가 멈춘다)'], ['(열차가 멈춘다)', '(열차가 멈춘다)'], ['(창이 하얗게 지워진다)', '(창이 하얗게 지워진다)'], ['창이 하얗게 지워진다', '(창이 하얗게 지워진다)']]) {
+      ui.subtitle('대사', { src: 'voice', ms: 2000 }); ui.subtitle(t, { src: 'sound', ms: 2000 }); await sleep(30);
+      capOK.push({ t, got: capText(), sub: subText(), lines: capLines() });
+    }
+    ok("소리 자막 '(열차가 멈춘다)'·'(창이 하얗게 지워진다)': .u-cap에 괄호 한 겹, 대사 줄은 그대로, 한 줄", capOK.every((c, i) => c.got === ['(열차가 멈춘다)', '(열차가 멈춘다)', '(창이 하얗게 지워진다)', '(창이 하얗게 지워진다)'][i] && c.sub === '대사' && c.lines === 1), JSON.stringify(capOK));
+    ui.setSettings({ subSize: 'L' }); await sleep(20);
+    ok("자막 크게(L)에서도 '(창이 하얗게 지워진다)' 한 줄", capText() === '(창이 하얗게 지워진다)' && capLines() === 1, capLines());
+    ui.setSettings({ subSize: 'M' }); ui.subtitle(null);
+
+    // 27e. [방송] 대비: 밝은 객실(흰 바닥) 위에서도 — 판을 짙게(본문 7:1, 태그 7:1 이상). 판을 거쳐 흰색과 섞은 바탕으로 잼
+    ui.subtitle(CH2.SCRIPT.nextSaeteo.t, { speaker: 'pa', src: 'pa', ms: 2000 }); await sleep(30);
+    const crOn = (fg, a) => { const bgv = Math.round(255 * (1 - a)); const L2 = lum(`rgb(${bgv},${bgv},${bgv})`); return (lum(fg) + .05) / (L2 + .05); };
+    const plateA = parseFloat((getComputedStyle(q('.u-sub .ln')).backgroundColor.match(/[\d.]+/g) || [])[3]);
+    const crBody = crOn(getComputedStyle(q('.u-sub')).color, plateA), crTag = crOn(getComputedStyle(q('.u-sub .src')).color, plateA);
+    ok('[방송] 판 짙게(.7 이상): 흰 바닥 위 본문·태그 7:1 이상', plateA >= .7 && crBody >= 7 && crTag >= 7 && q('.u-sub .src').textContent === '[방송]', `판 ${plateA} 본문 ${crBody.toFixed(1)} 태그 ${crTag.toFixed(1)}`);
+    ui.subtitle(null); ui.useChapter(CH1, { n: 1 }); ui.reset();
 
     // 28. 연결문 꾹: ui.prompt('연결문 (꾹)') + ui.hold(0..1). 할 일의 [E]
     ui.prompt('연결문 (꾹)'); ui.hold(0.5); await sleep(30);
