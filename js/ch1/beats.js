@@ -233,6 +233,7 @@ function* endDoorWatch(g, L) {
   yield g.until(() => g.doorOpen() || L.closed);
   if (L.closed) return;
   L.opened = true;
+  if (g.memo) g.memo.doorOpened = true;   // 2장: 셋째 부름이 "…저번엔 열어 줬잖아."(진행 저장 flags.doorOpened)
   g.log('end door');
   g.fatal(6, { door: true });
 }

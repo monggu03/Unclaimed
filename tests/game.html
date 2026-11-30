@@ -16,27 +16,46 @@
 <div id="screen"><canvas id="game" width="480" height="270"></canvas><div id="overlay"></div></div>
 <script type="module">
 // 기본은 전부 가짜 모듈. ?real=render,ui,audio,world,props 로 실제 모듈을 골라 끼울 수 있음(통합 확인용).
-// 장은 1장(js/ch1/index.js의 chapter). world가 가짜면 bootGame에 buildWorld를 따로 넘겨 장의 역 대신 씀.
+// 장: ?ch=1(기본, js/ch1/index.js) | ?ch=2(js/ch2). world가 가짜면 bootGame에 buildWorld를 따로 넘겨 장의 무대 대신 씀
+//   (1장 = mocks.buildWorld 가짜 역, 2장 = mocks.buildTrainWorld 가짜 열차).
+// 2장 앞 장에서 넘어온 것: ?carry=v[,opened] (예: ?carry=2,1) — 없으면 main.js처럼 localStorage 진행 저장, 그것도 없으면 null
 import * as THREE from 'three';
 import * as M from './mocks.js';
-import { bootGame } from '../js/game.js';
-import { chapter } from '../js/ch1/index.js';
+import { bootGame, loadProgress } from '../js/game.js';
 
-const real = new Set((new URLSearchParams(location.search).get('real') || '').split(',').filter(Boolean));
-const mods = { buildWorld: M.buildWorld, Renderer: M.Renderer, audio: M.audio, ui: M.ui, makeFigure: M.makeFigure };
+const Q = new URLSearchParams(location.search);
+const ch = parseInt(Q.get('ch') || '1', 10) === 2 ? 2 : 1;
+const real = new Set((Q.get('real') || '').split(',').filter(Boolean));
+let chapter;
+if (ch === 2) {
+  // train.js(World)가 아직 없으면 index.js를 못 불러옴 → 조각(data·beats·rig)으로 직접 묶음(가짜 world로는 그대로 돌아감)
+  try { chapter = (await import('../js/ch2/index.js')).chapter; }
+  catch (e) {
+    console.log('[test] js/ch2/index.js를 못 불러옴 — 조각으로 묶음:', String(e).slice(0, 120));
+    const [data, beats, R] = await Promise.all([import('../js/ch2/data.js'), import('../js/ch2/beats.js'), import('../js/ch2/rig.js')]);
+    chapter = { id: 2, data, beats, rig: R.rig, buildWorld: null, intro: null, titleScene: { pos: [11.4, 29.0], yaw: -2.25, pitch: 0.04, dark: [] } };
+  }
+} else chapter = (await import('../js/ch1/index.js')).chapter;
+
+const mods = { buildWorld: ch === 2 ? M.buildTrainWorld : M.buildWorld, Renderer: M.Renderer, audio: M.audio, ui: M.ui, makeFigure: M.makeFigure };
 if (real.has('render')) mods.Renderer = (await import('../js/render.js')).Renderer;
 if (real.has('audio')) mods.audio = (await import('../js/audio.js')).audio;
-if (real.has('world')) mods.buildWorld = chapter.buildWorld;   // 실제 1장 역
+if (real.has('world')) mods.buildWorld = chapter.buildWorld;   // 실제 장 무대(1장 역 / 2장 열차)
 if (real.has('props')) { const P = await import('../js/props.js'); await P.loadFigureAssets(); mods.makeFigure = P.makeFigure; }
 if (real.has('ui')) {
   const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '../css/ui.css'; document.head.appendChild(l);
   mods.ui = (await import('../js/ui.js')).ui;
 }
 else document.body.classList.add('mock');
+let carry = null;
+if (Q.has('carry')) { const [v, o] = Q.get('carry').split(','); carry = { v: +v || 0, flags: { doorOpened: o === '1' } }; }
+else if (ch === 2) { const p = loadProgress(); if (p && p.chapter === 2) carry = { v: +p.v || 0, flags: p.flags || {} }; }
+const went = [];
 const canvas = document.getElementById('game');
-const { game } = bootGame({ THREE, ...mods, canvas, chapter });
+const { game } = bootGame({ THREE, ...mods, canvas, chapter, carry, goChapter: n => { went.push(n); } });
 mods.ui.title(() => { mods.audio.init(); game.start(); });
-window.MOCK = { audio: mods.audio, ui: mods.ui, real: [...real] };
+if (ch === 2 && typeof mods.ui.onContinue === 'function') mods.ui.onContinue(() => { mods.audio.init(); game.start(); });
+window.MOCK = { audio: mods.audio, ui: mods.ui, real: [...real], ch, carry, went, figLog: M.figLog };
 </script>
 </body>
 </html>

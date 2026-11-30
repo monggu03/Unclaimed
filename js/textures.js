@@ -750,4 +750,228 @@ def('extBody', 16, 16, {}, (x, W, H) => {
   F(x, 9, 5, 6, 7, '#e3dccc'); F(x, 10, 6, 4, 1, '#2a2a2a'); F(x, 10, 8, 4, 1, '#8a2a22'); F(x, 10, 10, 3, 1, '#4a4a4a');
   F(x, 0, H - 1, W, 1, '#6a1612');
 });
+
+// ─────────────────────────────────────────────
+// 2장 「회송」: 0호선 1985년형 객차(js/ch2/train.js), 터널·정차역·세나루 철교 풍경
+// 객실 벽: 바닥(v 0)~천장(v 1) 2.25m를 한 장에. 아래 걸레받이(스테인리스), 베이지 멜라민 판(1m마다 이음), 창턱 높이 0호선 쑥색 실선, 창 위 광고 띠 자리
+def('carWallIn', 32, 36, { rep: [2, 2.25] }, (x, W, H) => {
+  const base = '#b3a888', up = '#bfb596';
+  F(x, 0, 0, W, H, base);
+  for (let j = 0; j < 8; j++) F(x, 0, j, W, 1, mixc(up, '#c6bd9f', j / 8));                 // 창 위(광고 띠 아래 판)
+  speck(x, 0, 0, W, H, base, 70, 0.05);
+  F(x, 0, 7, W, 1, '#8e8468');                                                                // 창 윗틀 그늘
+  F(x, 0, 21, W, 1, LINE0D); F(x, 0, 20, W, 1, '#6f7d4b');                                    // 창턱 쑥색 실선(바닥 +0.92)
+  F(x, 0, 33, W, 3, '#7d7f7c'); F(x, 0, 33, W, 1, '#9a9c98'); F(x, 0, 35, W, 1, '#5a5c5a');    // 걸레받이
+  for (const i of [0, 16]) { F(x, i, 0, 1, 33, '#9a8f72'); P(x, i + 1, 3, '#d0c8ae'); P(x, i + 1, 27, '#d0c8ae'); }   // 판 이음 + 나사
+  streaks(x, W, 22, 4, 10, '#7a6a48');                                                        // 창턱에서 흘러내린 얼룩
+  for (let i = 0; i < 18; i++) P(x, rnd() * W, R(28, 33), sh('#6a604a', 1, R(0.3, 0.6)));     // 발길·가방 긁힘
+});
+// 객실 바닥: 갈회색 고무 타일(자갈 박힌 무늬), 닳은 자국
+def('carFloor', 24, 24, { rep: [1.2, 1.2] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#57534a');
+  for (let i = 0; i < 160; i++) P(x, rnd() * W, rnd() * H, pick(['#4a463e', '#625d52', '#6b665a', '#45423b', '#5d594f']));
+  for (let i = 0; i < 12; i++) P(x, rnd() * W, rnd() * H, '#7d776a');
+  F(x, 0, 0, W, 1, '#4b4840'); F(x, 0, 0, 1, H, '#4b4840');                                   // 타일 이음
+  blot(x, 15, 10, 4, 3, '#4a463d', 0.4);
+});
+// 객실 천장: 미색 판, 1.2m마다 이음. 가운데(z 33.65)에 환기 줄
+def('carCeil', 16, 32, { rep: [1.2, 2.8] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#bcb8a8'); speck(x, 0, 0, W, H, '#bcb8a8', 40, 0.04);
+  F(x, 0, 0, 1, H, '#9a9686');
+  F(x, 0, 14, W, 4, '#8e8b7e'); for (let i = 0; i < W; i += 2) F(x, i, 15, 1, 2, '#5a584f');  // 환기 줄(슬롯)
+  F(x, 0, 13, W, 1, '#a8a496'); F(x, 0, 18, W, 1, '#a8a496');
+  streaks(x, W, 18, 2, 8, '#8a7a52');
+});
+// 좌석 천: 쑥색 계열 모켓(0호선 띠와 같은 계열), 두 자리(0.45m씩)에 한 장. 앞 모서리 닳음, 한 자리엔 얼룩
+def('seatMoq', 32, 16, { rep: [0.9, 0.5] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#56603e');
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if ((i + j * 2) % 4 === 0) P(x, i, j, '#4a5335');   // 짠 무늬
+  for (let i = 0; i < 50; i++) P(x, rnd() * W, rnd() * H, sh('#66704a', R(0.9, 1.1)));
+  F(x, 0, 0, 1, H, '#3c432b'); F(x, 16, 0, 1, H, '#3c432b');                                 // 자리 이음
+  F(x, 0, H - 2, W, 2, '#6a7350'); for (let i = 0; i < W; i += 3) P(x, i, H - 1, '#7a8460');  // 닳은 앞 모서리(번들거림)
+  blot(x, 24, 7, 3, 2, '#3e432e', 0.6);                                                       // 얼룩
+  F(x, 4, 5, 6, 4, sh('#5d6844', 1.06));                                                       // 앉아 눌린 자리
+});
+// 객차 바깥: 바랜 아이보리 도장, 창 아래 쑥색 띠(0호선), 창 위 쑥색 가는 줄, 아래로 갈수록 때. v 0 = 차체 밑(y -6.85), v 1 = 지붕 끝(y -3.55)
+def('carBody', 48, 52, { rep: [3, 3.3] }, (x, W, H) => {
+  const iv = '#b2aa8f';
+  F(x, 0, 0, W, H, iv);
+  for (let j = 0; j < H; j++) F(x, 0, j, W, 1, sh(iv, 1 - Math.max(0, j - 30) * 0.012));   // 아래로 어두워짐
+  speck(x, 0, 0, W, H, iv, 140, 0.06);
+  F(x, 0, 0, W, 2, '#6f6a5a'); F(x, 0, 2, W, 1, '#8e8873');                                   // 지붕 끝 빗물받이
+  F(x, 0, 6, W, 1, LINE0D); F(x, 0, 7, W, 1, '#6c7a49');                                      // 창 위 가는 줄
+  F(x, 0, 24, W, 4, '#67754a'); F(x, 0, 24, W, 1, '#75825a'); F(x, 0, 27, W, 1, LINE0D);       // 창 아래 띠(y -5.35..-5.1)
+  for (let i = 0; i < W; i += 4) { P(x, i + 1, 23, '#8a846c'); P(x, i + 1, 28, '#7a745e'); }   // 리벳 줄
+  for (const i of [0, 24]) F(x, i, 3, 1, H - 8, '#8f8870');                                   // 판 이음 1.5m
+  F(x, 0, H - 5, W, 5, '#5e5949'); F(x, 0, H - 5, W, 1, '#6e6957'); F(x, 0, H - 1, W, 1, '#3d3a31');   // 스커트
+  streaks(x, W, 8, 6, 14, '#7a6236'); streaks(x, W, 28, 8, 18, '#5a4a2e');                    // 녹물
+  for (let i = 0; i < 60; i++) P(x, rnd() * W, R(36, H - 5), sh('#4a4536', 1, R(0.3, 0.6)));   // 바퀴 쪽 튄 때
+});
+def('carRoof', 16, 16, { rep: [2, 2] }, (x, W, H) => { F(x, 0, 0, W, H, '#55534c'); speck(x, 0, 0, W, H, '#55534c', 60, 0.15); for (let j = 0; j < H; j += 8) F(x, 0, j, W, 1, '#45433d'); });
+def('bellows', 4, 16, { rep: [0.12, 2] }, (x, W, H) => { F(x, 0, 0, W, H, '#1c1c1d'); F(x, 0, 0, 2, H, '#2a2a2b'); P(x, 0, 3, '#3a3a3a'); P(x, 2, 9, '#111'); });
+// 행선 표시(바깥, 발광): 검은 바탕 주황 LED '회송'
+def('destSign', 40, 12, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#0c0a08'); F(x, 0, 0, W, 1, '#2a2622'); F(x, 0, H - 1, W, 1, '#2a2622');
+  text(x, '회송', W / 2, 0, 12, '#ff9a2a', { align: 'center', th: 110 });
+  for (let j = 1; j < H - 1; j += 2) for (let i = 0; i < W; i++) if (i % 2) P(x, i, j, 'rgba(12,10,8,0.55)');   // LED 점 격자
+});
+// 객차 부품 아틀라스(한 재질 = 한 draw call). 칸: [x, y, w, h] (캔버스 픽셀, 256×128)
+export const CAR_ATLAS = {
+  steel: [0, 0, 4, 4], steelDark: [4, 0, 4, 4], rubber: [8, 0, 4, 4], alu: [12, 0, 4, 4], doorPaint: [16, 0, 4, 4], cabPaint: [20, 0, 4, 4],
+  cabSeat: [24, 0, 4, 4], handle: [28, 0, 4, 4], threshold: [32, 0, 4, 4], floorDark: [36, 0, 4, 4], consoleTop: [40, 0, 4, 4], red: [44, 0, 4, 4],
+  black: [48, 0, 4, 4], cream: [52, 0, 4, 4], line0: [56, 0, 4, 4], frameDark: [60, 0, 4, 4], needle: [64, 0, 4, 4], bogie: [68, 0, 4, 4],
+  wheel: [72, 0, 4, 4], amber: [76, 0, 4, 4], lens: [80, 0, 4, 4], paper: [84, 0, 4, 4],
+  carNo0: [0, 8, 48, 12], carNo1: [48, 8, 48, 12], carNo2: [96, 8, 48, 12], seatSign: [144, 8, 48, 12], cabSign: [192, 8, 48, 12],
+  emergency: [192, 20, 16, 12], speaker: [208, 20, 16, 12], intercom: [224, 20, 16, 12],
+  doorWarn: [0, 32, 64, 24], route: [64, 32, 160, 24], fan: [224, 32, 24, 24],
+  ad0: [0, 56, 60, 24], ad1: [60, 56, 60, 24], ad2: [120, 56, 60, 24], ad3: [180, 56, 60, 24],
+  console: [0, 80, 64, 32], cabBack: [64, 80, 48, 16], headlight: [0, 112, 16, 8], tail: [16, 112, 8, 8], vent: [24, 112, 16, 8], plateBack: [40, 112, 24, 8],
+};
+for (let k = 0; k < 12; k++) CAR_ATLAS['doorNo' + k] = [16 * k, 20, 16, 12];   // 호차-문 번호 '1-1'..'3-4' (k = 호차 순서(1호차 0)×4 + 문)
+export const CAR_NUMBERS = ['0-0301', '0-0302', '0-0303'];                       // 1·2·3호차 칸 번호판
+def('carAtlas', 256, 128, { alpha: true, text: true }, (x) => {
+  const A = CAR_ATLAS, box = (k, c) => { const [X, Y, W, H] = A[k]; F(x, X, Y, W, H, c); return [X, Y, W, H]; };
+  for (const [k, c] of [['steel', '#a7aaa6'], ['steelDark', '#5e605e'], ['rubber', '#1e1e1f'], ['alu', '#8e918c'], ['doorPaint', '#9c9a8a'], ['cabPaint', '#4d564c'],
+    ['cabSeat', '#2a3448'], ['handle', '#cfc8b0'], ['threshold', '#8a8c86'], ['floorDark', '#3e3b35'], ['consoleTop', '#3a3f3a'], ['red', '#8e2a22'],
+    ['black', '#121212'], ['cream', '#d6cfb6'], ['line0', '#6c7a49'], ['frameDark', '#3a3b38'], ['needle', '#c83a2a'], ['bogie', '#2a2826'], ['wheel', '#3c3a37'],
+    ['amber', '#d08a2a'], ['lens', '#d9d2b0'], ['paper', '#d8d2bd']]) box(k, c);
+  { const [X, Y] = A.steel; P(x, X, Y, '#c4c6c2'); P(x, X + 2, Y + 1, '#c4c6c2'); }
+  { const [X, Y] = A.threshold; for (let i = 0; i < 4; i += 2) F(x, X + i, Y, 1, 4, '#6a6c66'); }
+  // 칸 번호판: 검은 판 흰 글씨 '0-0301' (아틀라스 칸 = 1·2·3호차)
+  CAR_NUMBERS.forEach((t, k) => { const [X, Y, W, H] = box('carNo' + k, '#1d2126'); F(x, X, Y, W, 1, '#3a3f46'); text(x, t, X + W / 2, Y + 1, 10, '#e6e4da', { align: 'center', font: 'Galmuri9' }); });
+  // 호차-문 번호(문 옆 비상 위치 표시): 쑥색 바탕 흰 글씨
+  for (let k = 0; k < 12; k++) { const [X, Y, W, H] = box('doorNo' + k, LINE0D); F(x, X + 1, Y + 1, W - 2, H - 2, '#6c7a49'); text(x, `${(k >> 2) + 1}-${(k & 3) + 1}`, X + W / 2, Y + 1, 10, '#f2f0e6', { align: 'center', font: 'Galmuri9' }); }
+  { const [X, Y, W] = box('seatSign', '#e4dfcf'); F(x, X, Y, W, 2, '#8a5a2a'); text(x, '노약자석', X + W / 2, Y + 2, 10, '#3a2a1a', { align: 'center', font: 'Galmuri9', maxW: W - 2 }); }
+  { const [X, Y, W] = box('cabSign', '#cfc8b0'); text(x, '승무원 전용', X + W / 2, Y + 1, 10, '#7a1e18', { align: 'center', font: 'Galmuri9', maxW: W - 2 }); }
+  { const [X, Y, W, H] = box('emergency', '#8e2a22'); F(x, X + 2, Y + 2, W - 4, H - 4, '#b0352a'); F(x, X + 6, Y + 4, 4, 4, '#e6e0cc'); }
+  { const [X, Y, W, H] = box('speaker', '#bdb8a6'); for (let j = 2; j < H - 1; j += 2) F(x, X + 2, Y + j, W - 4, 1, '#6e6a5e'); }
+  { const [X, Y, W, H] = box('intercom', '#9a9c98'); F(x, X + 3, Y + 2, W - 6, 4, '#3a3c3a'); disc(x, X + 8, Y + 8.5, 1.6, '#2a5a8a'); }
+  // '문에 기대지 마시오' 스티커(1985년 말투)
+  { const [X, Y, W, H] = box('doorWarn', '#e3ddc8'); F(x, X, Y, W, 1, '#b8352a'); F(x, X, Y + H - 1, W, 1, '#b8352a');
+    text(x, '문에 기대지', X + W / 2, Y + 1, 10, '#a3241d', { align: 'center', font: 'Galmuri9' }); text(x, '마시오', X + W / 2, Y + 12, 10, '#a3241d', { align: 'center', font: 'Galmuri9' }); }
+  // 0호선 노선도(가상): 쑥색 줄, 역 점, 지금 역(솔고개)만 빨강. 이름은 닳아 몇 개만 읽힘
+  { const [X, Y, W, H] = box('route', '#e2ddcc'); F(x, X, Y, W, 1, '#9a9684');
+    disc(x, X + 5.5, Y + 7, 5, LINE0); text(x, '0', X + 3, Y + 2, 10, '#f2f0e6', { font: 'Galmuri9' });
+    F(x, X + 14, Y + 15, W - 18, 2, '#6c7a49');
+    const st = [[18, ''], [36, '솔고개'], [64, '새터말'], [92, '안골'], [112, ''], [132, '빈터'], [152, '']];
+    st.forEach(([sx, n], k) => { disc(x, X + sx, Y + 15.5, 1.8, k === 1 ? '#b8322a' : '#f1eee2'); if (k !== 1) ring(x, X + sx, Y + 15.5, 1.8, LINE0D); if (n) text(x, n, X + sx, Y + 3, 10, k === 1 ? '#8a2a22' : '#3a3f30', { align: 'center', font: 'Galmuri9', wear: k > 3 ? 0.35 : 0.1 }); });
+    for (let i = 0; i < 4; i++) P(x, X + 112 + i * 2 - 3, Y + 6, '#8a8678');                 // 철교 자리(이름 지워짐)
+    F(x, X, Y, W, H, 'rgba(235,225,190,0.14)'); }
+  // 천장 선풍기 망(1985년 객차), 광고 4장(가상, 바램), 운전대
+  { const [X, Y, W] = A.fan, c = X + W / 2 - 0.5; disc(x, c, Y + W / 2 - 0.5, 11, '#b8b4a4'); ring(x, c, Y + W / 2 - 0.5, 11, '#7a776a'); ring(x, c, Y + W / 2 - 0.5, 7.5, '#8a877a'); ring(x, c, Y + W / 2 - 0.5, 4, '#8a877a');
+    for (let k = 0; k < 8; k++) { const a = k / 8 * 6.283; line(x, c + Math.cos(a) * 2, Y + W / 2 - 0.5 + Math.sin(a) * 2, c + Math.cos(a) * 10, Y + W / 2 - 0.5 + Math.sin(a) * 10, '#7a776a'); }
+    disc(x, c, Y + W / 2 - 0.5, 2, '#5a584f'); }
+  { const [X, Y, W, H] = box('ad0', '#c9dadc'); for (let j = 0; j < H; j++) F(x, X, Y + j, W, 1, mixc('#cfdedf', '#a9c2c6', j / H));
+    text(x, '새솔치과', X + 22, Y + 3, 10, '#3d6d92', { align: 'center', font: 'Galmuri9' }); text(x, '진료 밤 9시까지', X + 22, Y + 13, 10, '#7a96aa', { align: 'center', font: 'Galmuri9', maxW: 40, wear: 0.2 });
+    F(x, X + 46, Y + 5, 9, 12, '#eef0ea'); F(x, X + 48, Y + 15, 2, 4, '#eef0ea'); F(x, X + 52, Y + 15, 2, 4, '#eef0ea'); F(x, X, Y, W, H, 'rgba(245,240,215,0.3)'); }
+  { const [X, Y, W, H] = box('ad1', '#e7e2d2'); F(x, X, Y, 18, H, '#3f4f7a'); text(x, '명문', X + 9, Y + 2, 10, '#f0eee6', { align: 'center', font: 'Galmuri9' }); text(x, '학원', X + 9, Y + 12, 10, '#f0eee6', { align: 'center', font: 'Galmuri9' });
+    text(x, '합격', X + 40, Y + 2, 12, '#b23a30', { align: 'center' }); for (let j = 16; j < 22; j += 3) F(x, X + 22, Y + j, RI(20, 34), 1, '#8d8a80'); F(x, X, Y, W, H, 'rgba(250,245,220,0.32)'); }
+  { const [X, Y, W, H] = box('ad2', '#d9c9a6'); F(x, X + 2, Y + 2, W - 4, H - 4, '#e6dcc0');
+    text(x, '은행골 예식장', X + W / 2, Y + 3, 10, '#6a3a2a', { align: 'center', font: 'Galmuri9', maxW: W - 6 }); text(x, '주차 완비', X + W / 2, Y + 13, 10, '#8a6a4a', { align: 'center', font: 'Galmuri9', wear: 0.3 });
+    F(x, X, Y, W, H, 'rgba(240,230,200,0.3)'); }
+  { const [X, Y, W, H] = box('ad3', '#dedad0'); F(x, X, Y, W, 4, '#2a3a5a');                 // 유실물 안내(주인을 찾습니다)
+    text(x, '주인을 찾습니다', X + W / 2, Y + 5, 10, '#1e2a40', { align: 'center', font: 'Galmuri9', maxW: W - 4 }); text(x, '유실물 보관 7년', X + W / 2, Y + 14, 10, '#5a5a5a', { align: 'center', font: 'Galmuri9', maxW: W - 6, wear: 0.15 });
+    F(x, X, Y, W, H, 'rgba(240,235,215,0.22)'); }
+  // 운전대 앞면: 짙은 회녹색 판, 둥근 계기 셋(흰 바탕), 작은 단추 줄, 손잡이 홈
+  { const [X, Y, W, H] = box('console', '#3c443c'); F(x, X, Y, W, 1, '#56604f');
+    for (const [cx, r] of [[10, 6], [26, 6], [42, 5]]) { disc(x, X + cx, Y + 10, r, '#d8d2ba'); ring(x, X + cx, Y + 10, r, '#1a1a18'); for (let k = 0; k < 7; k++) { const a = Math.PI * (0.8 + k * 0.233); P(x, X + cx + Math.cos(a) * (r - 1.5), Y + 10 + Math.sin(a) * (r - 1.5), '#2a2a28'); } P(x, X + cx, Y + 10, '#1a1a18'); }
+    for (let i = 0; i < 8; i++) F(x, X + 4 + i * 7, Y + 21, 4, 3, ['#8e2a22', '#2a6a3a', '#c09030', '#5a5c58'][i % 4]);
+    F(x, X + 52, Y + 4, 8, 14, '#1a1c1a'); F(x, X + 55, Y + 5, 2, 12, '#0c0c0c');
+    for (let j = 27; j < H - 1; j += 2) F(x, X + 4, Y + j, W - 8, 1, '#323a32');
+    for (let i = 0; i < 30; i++) P(x, X + rnd() * W, Y + rnd() * H, sh('#22261f', 1, 0.5)); }
+  { const [X, Y, W, H] = box('cabBack', '#4d564c'); F(x, X + 2, Y + 2, W - 4, 5, '#1d2126'); text(x, '0-03', X + W / 2, Y + 7, 10, '#c9c2aa', { align: 'center', font: 'Galmuri9' }); }
+  { const [X, Y, W, H] = box('headlight', '#2a2a28'); disc(x, X + 4, Y + 4, 3, '#d9d2b0'); disc(x, X + 12, Y + 4, 3, '#d9d2b0'); }
+  { const [X, Y] = box('tail', '#2a2a28'); disc(x, X + 4, Y + 4, 3, '#6a1a16'); }
+  { const [X, Y, W, H] = box('vent', '#7d7f7c'); for (let i = 1; i < W; i += 2) F(x, X + i, Y + 1, 1, H - 2, '#3a3c3a'); }
+  { const [X, Y, W, H] = box('plateBack', '#3a3b38'); F(x, X + 1, Y + 1, W - 2, H - 2, '#55574f'); }
+});
+// 2장 정차역 역명판(1장 stationSign과 같은 틀): 한글 크게 / 로마자 / 한자 작게. 앞뒤 역 이름은 닳아 반쯤만 읽힘
+export function stationSignTex(key, o) {
+  const name = 'stationSign:' + key;
+  if (!DEFS[name]) def(name, 128, 48, { text: true }, (x, W, H) => {
+    F(x, 0, 0, W, H, '#e1ded2');
+    for (let i = 0; i < 180; i++) P(x, rnd() * W, rnd() * H, sh('#d3cfbf', 1, 0.8));
+    F(x, 0, 0, W, 3, LINE0); F(x, 0, 3, W, 1, LINE0D);
+    F(x, 0, 39, W, 9, LINE0); F(x, 0, 39, W, 1, LINE0D);
+    for (const [ax, dir] of [[4, -1], [W - 5, 1]]) for (let k = 0; k < 4; k++) F(x, ax + dir * k, 43 - k, 1, k * 2 + 1, '#ecebe2');
+    if (o.prev) text(x, o.prev, 12, 39, 10, 'rgba(236,235,226,0.55)', { wear: 0.6 });
+    if (o.next) text(x, o.next, W - 12, 39, 10, 'rgba(236,235,226,0.55)', { wear: 0.6, align: 'right' });
+    F(x, W / 2, 41, 1, 6, '#c8ccb4');
+    badge0(x, 13, 16, 7);
+    text(x, o.name, 62, 5, 24, '#1c1e21', { align: 'center', maxW: 70 });
+    text(x, o.hanja, 112, 9, 12, '#3b3d41', { align: 'center', font: 'Galmuri11', maxW: 28 });
+    text(x, o.roman, 62, 28, 10, '#2e3034', { align: 'center', font: 'Galmuri9' });
+    for (let i = 0; i < (o.wear || 26); i++) P(x, rnd() * W, 4 + rnd() * 34, sh('#bdb8a4', 1, 0.9));
+    if (o.grime) { streaks(x, W, 0, 10, 30, '#7a6a48'); F(x, 0, 0, W, H, 'rgba(60,50,30,0.12)'); }
+  });
+  return name;
+}
+// 빈터: '재개발 구역 출입 통제' 현수막(가상 조합명). 흰 천, 빨간 큰 글씨, 아래 작은 검은 글씨, 끈 구멍
+def('banner', 128, 24, { text: true, alpha: true }, (x, W, H) => {
+  F(x, 0, 1, W, H - 2, '#dcd8cc'); for (let i = 0; i < 90; i++) P(x, rnd() * W, 1 + rnd() * (H - 2), sh('#c9c4b4', 1, 0.8));
+  for (let j = 1; j < H - 1; j++) { P(x, 0, j, 'rgba(0,0,0,0)'); if (rnd() < 0.3) P(x, W - 1, j, 'rgba(0,0,0,0)'); }
+  text(x, '재개발 구역 출입 통제', W / 2, 1, 12, '#b0261e', { align: 'center', maxW: W - 6 });
+  text(x, '빈터1구역 주택재개발정비사업조합', W / 2, 13, 10, '#2a2a2a', { align: 'center', font: 'Galmuri9', maxW: W - 10 });
+  for (const cx of [2, W - 3]) { disc(x, cx, 3, 1, '#7a7466'); disc(x, cx, H - 4, 1, '#7a7466'); }
+  streaks(x, W, 1, 8, 14, '#8a7a5a');
+  for (let i = 0; i < 4; i++) { const cx = RI(8, W - 8); line(x, cx, 1, cx + RI(-3, 3), H - 2, 'rgba(120,110,90,0.25)'); }   // 접힌 주름
+});
+// 빈터 출구 계단 위 가로등(발광): 주황 나트륨등
+def('streetLamp', 8, 8, {}, (x, W, H) => { F(x, 0, 0, W, H, '#2a2622'); F(x, 1, 2, 6, 4, '#ffb050'); F(x, 2, 3, 4, 2, '#ffe0a0'); });
+// 터널(달리는 구간): 콘크리트 라이닝 6m × 높이 4m. 1.5m마다 이음, 2.3m 높이 케이블 선반 두 줄, 위쪽 배관, 흘러내린 물 얼룩
+def('tunnelRun', 48, 32, { rep: [6, 4] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#292826'); speck(x, 0, 0, W, H, '#292826', 260, 0.22);
+  for (let i = 0; i < W; i += 12) { F(x, i, 0, 1, H, '#191817'); F(x, i + 1, 0, 1, H, '#33312e'); }   // 라이닝 이음(1.5m)
+  F(x, 0, 2, W, 2, '#3a3936'); F(x, 0, 4, W, 1, '#1a1918');                                         // 위 배관
+  for (const y of [13, 15]) { F(x, 0, y, W, 1, '#141413'); F(x, 0, y - 1, W, 1, '#2f2e2b'); }       // 케이블 두 줄(2.3m 높이)
+  for (let i = 3; i < W; i += 6) { F(x, i, 11, 1, 6, '#55534e'); P(x, i, 11, '#77746c'); }            // 케이블 받침
+  F(x, 0, H - 4, W, 4, '#201f1d'); speck(x, 0, H - 4, W, 4, '#201f1d', 30, 0.3);                    // 아래 때
+  streaks(x, W, 5, 8, 26, '#141311');
+  for (let i = 0; i < 3; i++) blot(x, RI(4, W - 4), RI(18, 26), RI(2, 4), RI(1, 3), '#1d1c1a', 0.6);
+});
+def('trackRun', 32, 32, { rep: [1.2, 1.2] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#302d29');
+  for (let i = 0; i < 420; i++) P(x, rnd() * W, rnd() * H, pick(['#24221f', '#3e3a34', '#4a4640', '#2b2825', '#36322e']));
+  for (const sx of [3, 19]) { F(x, sx, 0, 6, H, '#4e4b45'); F(x, sx, 0, 1, H, '#403d39'); F(x, sx + 5, 0, 1, H, '#383532'); speck(x, sx, 0, 6, H, '#4e4b45', 20, 0.12); }
+});
+// 터널 등(발광면, 25m마다): 철망 덮개 속 백열등
+def('lampRun', 8, 6, {}, (x, W, H) => { F(x, 0, 0, W, H, '#3a3934'); F(x, 1, 1, W - 2, H - 2, '#ffd9a0'); F(x, 2, 2, W - 4, H - 4, '#fff1cf'); for (let i = 1; i < W - 1; i += 2) F(x, i, 1, 1, H - 2, 'rgba(58,57,52,0.6)'); });
+// 창 빛 웅덩이(가산 혼합): 가장자리가 계단처럼 풀리는 직사각형
+def('spill', 16, 16, {}, (x, W, H) => {
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+    const dx = Math.abs(i + 0.5 - W / 2) / (W / 2), dy = Math.abs(j + 0.5 - H / 2) / (H / 2);
+    const v = Math.max(0, 1 - Math.max(0, dx - 0.55) / 0.45) * Math.max(0, 1 - Math.max(0, dy - 0.45) / 0.55);
+    const q = Math.round(v * 6) / 6; if (q > 0) F(x, i, j, 1, 1, `rgb(${q * 255 | 0},${q * 255 | 0},${q * 255 | 0})`);
+  }
+});
+// 세나루 철교: 녹슨 강재, 명판, 검은 강, 불 꺼진 아파트 실루엣, 밤하늘
+def('truss', 8, 8, { rep: [0.6, 0.6] }, (x, W, H) => { F(x, 0, 0, W, H, '#2a2622'); speck(x, 0, 0, W, H, '#2a2622', 20, 0.2); P(x, 1, 1, '#4a4038'); P(x, 5, 5, '#4a4038'); P(x, 3, 6, '#5a3a24'); });
+def('plate1985', 48, 16, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#3e3528'); F(x, 1, 1, W - 2, H - 2, '#5a4c36'); F(x, 1, 1, W - 2, 1, '#6e5e44');
+  text(x, '三津橋', W / 2, 0, 12, '#b8a47a', { align: 'center', font: 'Galmuri11', maxW: W - 4 });
+  text(x, '1985', W / 2, 7, 10, '#a8946a', { align: 'center', font: 'Galmuri9' });
+  for (const [cx, cy] of [[2, 2], [W - 3, 2], [2, H - 3], [W - 3, H - 3]]) P(x, cx, cy, '#8a7a5a');
+  streaks(x, W, 2, 5, 12, '#2a3a2a');
+});
+def('river', 32, 32, { rep: [7, 7] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#06080a');
+  for (let i = 0; i < 26; i++) { const X = RI(0, W - 1), Y = RI(0, H - 1), L = RI(2, 6); F(x, X, Y, L, 1, pick(['#10161c', '#0d1217', '#151c22'])); }
+  for (let i = 0; i < 4; i++) P(x, RI(0, W - 1), RI(0, H - 1), '#202830');
+});
+def('city', 256, 64, { alpha: true }, (x, W, H) => {
+  const c = '#030304';
+  for (let i = 0; i < W; i++) { const h = 6 + Math.round(3 * Math.sin(i * 0.03) + 2 * Math.sin(i * 0.11 + 1)); F(x, i, H - h, 1, h, '#07080a'); }   // 먼 산등성이
+  let X = 0;
+  while (X < W) {
+    const w = RI(10, 22), h = RI(16, 44), gap = RI(1, 6);
+    F(x, X, H - h, w, h, c);
+    if (rnd() < 0.45) F(x, X + RI(1, w - 5), H - h - 3, RI(3, 5), 3, c);                  // 옥상 물탱크·계단실
+    if (rnd() < 0.2) F(x, X + RI(1, w - 2), H - h - 7, 1, 7, c);                           // 안테나
+    for (let j = H - h + 3; j < H - 2; j += 3) if (rnd() < 0.5) F(x, X + 1, j, w - 2, 1, '#050607');   // 층 줄(불빛 없음)
+    X += w + gap;
+  }
+  F(x, 0, H - 4, W, 4, c);
+});
+def('sky', 4, 32, {}, (x, W, H) => { for (let j = 0; j < H; j++) F(x, 0, j, W, 1, mixc('#05060a', '#11141b', Math.pow(j / (H - 1), 1.6))); });
+def('signalY', 4, 4, {}, (x, W, H) => { F(x, 0, 0, W, H, '#1a1508'); F(x, 1, 1, 2, 2, '#ffc838'); });
 export { hexOf };

@@ -20,6 +20,7 @@
 // ?capture 를 붙이면 캡처 모드(HUD 없음, 화면 1920×1080 장치 픽셀).
 import { ui } from '../js/ui.js';
 import * as CH1 from '../js/ch1/data.js';
+import * as CH2 from '../js/ch2/data.js';
 const { RULEBOOK, SCRIPT, CLOCK, JOURNAL, ENDCARD, SEVEN_LINES } = CH1;
 import { KEYMAP, createInput, clampMove } from '../js/input.js';
 
@@ -60,6 +61,17 @@ const clip = (struck = [], extra = false) => ({
 const hudBase = (t = 'b0030', light = true) => { ui.clock(CLOCK[t]); ui.radio('idle'); ui.flashlight(light); };
 const END = o => ({ rows: ENDCARD.rows, hook: ENDCARD.hook, ...o });   // game이 넘기는 모양(ENDCARD rows·hook + 시각)
 const say = (line, o = {}) => ui.subtitle(line.t, { speaker: line.s, src: line.src, where: line.where, ...o });
+// 2장: 게임처럼 장 데이터를 넘김(장 번호도). 수칙지 state는 game.clipState 모양, fake면 5번을 RULEBOOK.fake5로 갈아 끼움(rig.clipReplace)
+const ch2 = () => ui.useChapter(CH2, { n: 2 });
+const clip2 = (struck = [], fake = false) => {
+  const R2 = CH2.RULEBOOK;
+  return {
+    title: R2.title, stamp: R2.stamp, preface: R2.preface, redNote: R2.redNote,
+    lines: R2.lines.map(l => (fake && l.n === R2.fake5.n ? { ...R2.fake5 } : { ...l })).map(l => ({ n: l.n, text: l.text, font: l.font, struck: struck.includes(l.n) })),
+  };
+};
+const hud2 = (t = 'b0315', light = true) => { ui.clock(CH2.CLOCK[t]); ui.radio('idle'); ui.flashlight(light); };
+const END2 = o => ({ title: CH2.ENDCARD.title, rows: CH2.ENDCARD.rows, hook: CH2.ENDCARD.hook, time: CH2.CLOCK.end, ...o });
 
 const SCENES = {
   title: async () => { ui.title(() => log('start')); await sleep(600); },
@@ -149,6 +161,32 @@ const SCENES = {
   pauseConfirm: async () => { await SCENES.pause(); document.querySelector('.u-pause [data-act=restart]').click(); await sleep(400); },
   pauseKeys: async () => { await SCENES.pause(); document.querySelector('.u-pause [data-act=keys]').click(); await sleep(300); document.querySelector('.u-pause [data-bind=light]').click(); await sleep(300); },
   skip: async () => { ui.hud(false); await ui.fadeBlack(true, 0); say(SCRIPT.intro[0], { ms: 99999 }); ui.skipHint(.45); await sleep(400); },
+
+  // ── 2장 「회송」 ──
+  chapterCard: async () => { ch2(); ui.hud(false); await ui.fadeBlack(true, 0); ui.chapterCard({ n: 2, title: '회송', sub: '0호선 회송 열차' }, 6000); await sleep(2600); },
+  chapterCardTitle: async () => { ch2(); ui.hud(false); await ui.fadeBlack(true, 0); ui.chapterCard({ n: 2, title: '회송', sub: '0호선 회송 열차' }, 6000); await sleep(700); },   // 부제 전
+  titleContinue: async () => { ui.setProgress({ chapter: 2, v: 1 }); ui.onContinue(p => log('continue', JSON.stringify(p))); ui.title(() => log('start')); await sleep(600); },
+  title2: async () => { ch2(); ui.title(() => log('start')); await sleep(600); },   // ?ch=2로 바로 열었을 때
+  phoneLock: async () => { ch2(); hud2(); ui.objective('휴대폰 돌려주기'); ui.phone.show(CH2.PHONE); await sleep(1300); },
+  phoneThread: async () => { ch2(); hud2(); ui.objective('휴대폰 돌려주기'); ui.phone.show(CH2.PHONE); await sleep(3600); },
+  phoneSub: async () => { ch2(); hud2(); ui.objective('휴대폰 돌려주기'); ui.phone.show(CH2.PHONE, { screen: 'thread' }); say(CH2.SCRIPT.waitPA, { ms: 99999 }); await sleep(900); },
+  phoneReadBefore: async () => { ch2(); hud2('b0336'); ui.phone.read(CH2.PHONE, { time: CH2.CLOCK.b0336 }); await sleep(720); },
+  phoneReadAfter: async () => { ch2(); hud2('b0336'); ui.phone.read(CH2.PHONE, { time: CH2.CLOCK.b0336 }); await sleep(1500); },
+  clipboard2: async () => { ch2(); hud2('b0317'); ui.objective('수칙지 확인 (Q)'); ui.clipboard.open(clip2()); await sleep(1200); },
+  clipSwapMid: async () => {   // b0336: 닫힌 채 5번이 바뀜 → 열면 그 줄만 번짐(한가운데)
+    ch2(); hud2('b0336'); ui.objective('수칙지 확인 (Q)');
+    ui.clipboard.open(clip2()); await sleep(150); ui.clipboard.close(); await sleep(450);
+    ui.clipboard.update(clip2([], true)); ui.clipboard.open(clip2([], true)); await sleep(760);
+  },
+  clipSwap: async () => { await SCENES.clipSwapMid(); await sleep(900); },
+  subPA: async () => { ch2(); hud2('b0317'); ui.objective('맨 앞 칸으로'); say(CH2.SCRIPT.departPA, { ms: 99999 }); await sleep(400); },
+  subPAGuest: async () => { ch2(); hud2('b0326', false); ui.objective('맨 앞 칸으로'); say(CH2.SCRIPT.fakeCall1, { ms: 99999 }); await sleep(3200); },
+  holdGang: async () => { ch2(); hud2('b0322'); ui.objective('다음 칸으로 (연결문 [E] 꾹)'); ui.prompt('연결문 (꾹)'); ui.hold(.55); await sleep(400); },
+  gameOverRedpen: async () => { ch2(); ui.gameOver({ names: NAMES, rule: 5, redpen: CH2.REDPEN_OVER }, () => log('retry')); await sleep(6200); },
+  gameOverRedpenBefore: async () => { ch2(); ui.gameOver({ names: NAMES, rule: 5, redpen: CH2.REDPEN_OVER }, () => log('retry')); await sleep(3300); },   // 밑줄 전
+  endCard2: async () => { ch2(); ui.endCard(END2({ playTime: '13:05' }), () => log('restart')); await sleep(9000); },
+  endCard2Leave: async () => { ch2(); ui.endCard({ ...CH2.ENDCARD_LEAVE, time: CH2.CLOCK.leave, playTime: '2:51' }, () => log('restart')); await sleep(6500); },
+  endCardNext: async () => { ui.endCard(END({ violations: 0, time: '02:40', playTime: '9:12' }), () => log('restart'), { onNext: () => log('next') }); await sleep(7200); },
 };
 
 window.T = {
@@ -156,6 +194,7 @@ window.T = {
   async show(name) {
     if (!SCENES[name]) throw new Error('없는 장면: ' + name);
     ui.reset(); paint(); ui.setSettings({ subSize: 'M', subBg: true, subs: true, keys: {} });
+    ui.useChapter(CH1, { n: 1 }); ui.setProgress(undefined); ui.onContinue(null);
     await sleep(60);
     await SCENES[name]();
     return name;
@@ -513,6 +552,214 @@ window.T = {
 
     // 19. 정리한 API는 없음
     ok('정리: crosshair·isPaused·journal.isOpen 없음, pauseWait·flashlight 있음', !('crosshair' in ui) && !('isPaused' in ui) && !('isOpen' in ui.journal) && typeof ui.pauseWait === 'function' && typeof ui.flashlight === 'function');
+
+    // ═══ 2장 「회송」 ═══
+    ok('2장 API 있음: chapterCard·onContinue·setProgress·phone.{show,hide,read,isOpen,isReading}', ['chapterCard', 'onContinue', 'setProgress'].every(k => typeof ui[k] === 'function') && ['show', 'hide', 'read', 'isOpen', 'isReading'].every(k => typeof ui.phone[k] === 'function'));
+
+    // 20. 안내방송 자막 [방송]: 우선순위는 무전·전화와 같음. 손님+방송은 레이저 글씨, 한 자 150ms
+    ui.reset(); await sleep(30);
+    ui.subtitle(CH2.SCRIPT.waitPA.t, { speaker: 'pa', src: 'pa', ms: 1500 }); await sleep(50);
+    ok('방송: 머리 [방송]', subText() === '[방송]' + CH2.SCRIPT.waitPA.t && q('.u-sub').classList.contains('src-pa'), subText());
+    const pvA = ui.subtitle('목소리', { src: 'voice', ms: 3000 }); await sleep(80);
+    ok('방송이 떠 있으면 목소리는 덮지 않음', subText().startsWith('[방송]'), subText());
+    ui.subtitle('무전이 덮음', { src: 'radio', ms: 600 }); await sleep(50);
+    ok('같은 우선순위(무전)는 방송을 덮음', subText() === '[무전]무전이 덮음', subText());
+    ui.subtitle(null); await pvA;
+    ui.subtitle(CH2.SCRIPT.fakeCall1.t, { speaker: 'guest', src: 'pa', ms: 500 }); await sleep(30);
+    const gch = [...document.querySelectorAll('.u-sub .ch')];
+    ok('손님+방송: [방송] + 레이저(guest), 한 자 150ms', q('.u-sub').classList.contains('guest') && subText().startsWith('[방송]') && gch.length > 10 && parseInt(gch[2].style.getPropertyValue('--d')) >= 300, gch[2] && gch[2].style.cssText);
+    ui.subtitle(null);
+
+    // 21. 장 카드: 검은 판 + '2장' · 제목(Song Myung) · 부제. 끝나면 resolve, 바로 timeCard면 검은 판이 끊기지 않음
+    let cc = false; const t21 = performance.now();
+    const pc = ui.chapterCard({ n: 2, title: '회송', sub: '0호선 회송 열차' }, 1400); pc.then(() => { cc = true; });
+    await sleep(60);
+    ok('장 카드: 검은 판 위 2장 · 회송 · 부제', on('.u-card') && q('.u-card').classList.contains('chap') && q('.u-chap .ch-n').textContent === '2장' && q('.u-chap .ch-t').textContent === '회송' && q('.u-chap .ch-s').textContent === '0호선 회송 열차');
+    ok('장 카드 제목 Song Myung, Promise를 돌려줌', /Song Myung/.test(getComputedStyle(q('.u-chap .ch-t')).fontFamily) && typeof pc.then === 'function');
+    await sleep(190);
+    ok('부제는 제목보다 늦게', parseFloat(getComputedStyle(q('.u-chap .ch-t')).opacity) > 0 && parseFloat(getComputedStyle(q('.u-chap .ch-s')).opacity) === 0, getComputedStyle(q('.u-chap .ch-s')).opacity);
+    ok('제목이 담담하게 떠오름(움직임 없음)', await until(() => parseFloat(getComputedStyle(q('.u-chap .ch-t')).opacity) > .98, 1200) && getComputedStyle(q('.u-chap .ch-t')).transform === 'none');
+    await pc;
+    ok('장 카드가 끝나면 resolve(ms 뒤)', cc && performance.now() - t21 >= 1350, Math.round(performance.now() - t21));
+    const tcP = ui.timeCard('03:15', 500);
+    ok('바로 이어 timeCard: 검은 판이 끊기지 않음', on('.u-card') && getComputedStyle(q('.u-card')).opacity === '1' && !q('.u-card').classList.contains('chap'), getComputedStyle(q('.u-card')).opacity);
+    await tcP;
+    let cc2 = false; ui.chapterCard({ n: 2, title: '회송' }, 3000).then(() => { cc2 = true; }); await sleep(50);
+    ui.reset(); await sleep(30);
+    ok('reset: 장 카드 치움 + 기다리던 Promise resolve', cc2 && !on('.u-card'));
+
+    // 22. 이어하기: 저장 { chapter: 2 } + onContinue일 때만 "이어하기 — 2장 회송"(첫 단추). UI는 읽기만
+    const PK = CH2.PROGRESS_KEY, saved0 = localStorage.getItem(PK);
+    const cont = () => q('.u-title [data-act=continue]'), startB = () => q('.u-title [data-act=start]');
+    let got2 = null;
+    ui.setProgress({ chapter: 2, v: 1 }); ui.title(() => log('start')); await sleep(30);
+    ok('이어하기: onContinue가 없으면 단추 없음', cont().hidden);
+    ui.onContinue(p => { got2 = p; });
+    ok('이어하기: { chapter: 2 } → "이어하기 — 2장 회송" 첫 단추, 시작은 "처음부터"', !cont().hidden && cont().textContent === '이어하기 — 2장 회송' && cont().classList.contains('main') && !startB().classList.contains('main') && startB().textContent === '처음부터', cont().textContent);
+    cont().click(); await sleep(30);
+    ok('이어하기 클릭 → fn(진행), 시작 화면 닫힘', got2 && got2.chapter === 2 && got2.v === 1 && !on('.u-title'));
+    ui.setProgress(null); ui.title(() => {}); await sleep(30);
+    ok('진행 없음 → 단추 숨김, 시작 단추 원래대로', cont().hidden && startB().classList.contains('main') && startB().textContent === '근무 시작');
+    ui.setProgress({ chapter: 1 });
+    ok('chapter 1이면 숨김', cont().hidden);
+    try { localStorage.setItem(PK, JSON.stringify({ chapter: 2, v: 0, flags: { doorOpened: false } })); } catch (e) { /* */ }
+    ui.setProgress(undefined);
+    ok('localStorage[unclaimed.progress] = { chapter: 2 } → 보임', !cont().hidden);
+    try { localStorage.setItem(PK, '{깨진'); } catch (e) { /* */ }
+    ui.setProgress(undefined);
+    ok('깨진 저장 → 숨김(에러 없음)', cont().hidden);
+    try { if (saved0 == null) localStorage.removeItem(PK); else localStorage.setItem(PK, saved0); } catch (e) { /* */ }
+    ui.onContinue(null); ui.setProgress(undefined); ui.title(false);
+
+    // 23. 끝 카드: 제목(info.title → 장 데이터 ENDCARD.title → 1장 기본), 서명 칸, 펜 없음, "2장으로"
+    ui.reset(); ch2(); await sleep(20);
+    ui.endCard({ rows: CH2.ENDCARD.rows, hook: CH2.ENDCARD.hook, time: CH2.CLOCK.end }, () => {});
+    ok('끝 카드 제목 = 장 데이터(0호선 회송 승무 일지), 서명 칸 승무원', q('#u-end-hd').textContent === '0호선 회송 승무 일지' && q('.u-end .e-lbl').textContent === '승무원', q('#u-end-hd').textContent);
+    ok('rows 두 줄 + 훅 04:10 공가 확인 ← 대답하는 집엔 들어가지 마', q('.u-end .e-rows .e-time').textContent === '03:15' && q('.u-end h2 .e-time').textContent === '03:44' && q('.e-hook .e-txt').textContent === '공가 확인' && q('.e-hook .e-pw').textContent === CH2.ENDCARD.hook.pen && !q('.e-hook .e-pen').hidden);
+    ok('2장 끝 카드 아래 줄', q('.e-s').textContent === '2장 회송 · 계속 만드는 중', q('.e-s').textContent);
+    await sleep(1200);
+    const penR = q('.e-hook .e-pen').getBoundingClientRect(), pageR = q('.u-end .e-page').getBoundingClientRect();
+    ok('긴 빨간 펜 메모도 종이 안 한 줄', penR.right <= pageR.right - 4 && penR.height < parseFloat(getComputedStyle(q('.e-hook .e-pen')).fontSize) * 1.8, `${Math.round(penR.right)} ≤ ${Math.round(pageR.right)}`);
+    ui.endCard({ ...CH2.ENDCARD_LEAVE, time: CH2.CLOCK.leave }, () => {}); await sleep(20);
+    ok('조기 엔딩: info.title + 근무자, pen null → 펜 없음', q('#u-end-hd').textContent === '솔고개역 야간 근무일지' && q('.u-end .e-lbl').textContent === '근무자' && q('.e-hook .e-pen').hidden && !q('.e-hook').hidden && q('.e-hook .e-txt').textContent === '다음 근무' && !/빨간 펜/.test(q('.e-hook .e-hsr').textContent));
+    ui.reset(); ui.useChapter(CH1, { n: 1 }); await sleep(20);
+    let nexted = 0;
+    ui.endCard(END({ violations: 0, time: '02:40' }), () => log('again'), { onNext: () => { nexted++; } });
+    const nextB = q('.u-end [data-act=next]'), againB = q('.u-end [data-act=again]');
+    ok('1장 끝 카드 + onNext → "2장으로" 첫 단추, 다시 하기 둘째, 제목·서명은 1장', !nextB.hidden && nextB.textContent === '2장으로' && nextB.classList.contains('main') && !againB.classList.contains('main') && q('#u-end-hd').textContent === '솔고개역 야간 근무일지' && q('.u-end .e-lbl').textContent === '근무자');
+    await until(() => !!q('.u-end.ready'), 9000);
+    ok('다 써진 뒤 포커스는 "2장으로"', document.activeElement === nextB, document.activeElement && document.activeElement.textContent);
+    nextB.click(); await sleep(30);
+    ok('"2장으로" 클릭 → onNext, 끝 카드 닫힘', nexted === 1 && !on('.u-end'));
+    ui.endCard(END({ time: '02:40' }), () => {}); await sleep(20);
+    ok('onNext 없으면 "2장으로" 없음', nextB.hidden && againB.classList.contains('main'));
+    ui.reset();
+
+    // 24. 게임오버 빨간 펜: 메모 손글씨 그대로, 한참 뒤 '나 아니다'에 밑줄
+    ch2(); await sleep(20);
+    const tR = performance.now(); let whyR = 0, readyR = 0;
+    ui.gameOver({ names: NAMES, rule: 5, redpen: CH2.REDPEN_OVER }, () => {}); await sleep(30);
+    const rpM = q('.o-why .o-pmark');
+    ok('빨간 펜: 이유 줄 대신 메모 조각', !!q('.o-why .o-redpen') && !q('.o-why .o-n') && q('.o-why .o-pw').textContent === CH2.REDPEN_OVER.text, q('.o-why').textContent);
+    ok('빨간 펜: 손글씨(Solgogae Pen), 빨강', /Solgogae Pen/.test(getComputedStyle(q('.o-pw')).fontFamily) && getComputedStyle(q('.o-pw')).color === 'rgb(192, 38, 28)');
+    ok("빨간 펜: 밑줄은 '나 아니다'에만", rpM && rpM.textContent === CH2.REDPEN_OVER.mark);
+    ok('2장 게임오버 머리: 승무원 · 승무 일지', q('.o-head').textContent === '승무원' && q('#u-over-h').textContent === '승무 일지 — 승무원');
+    while (performance.now() - tR < 6000 && !whyR) { await sleep(20); if (q('.u-over.why')) whyR = performance.now(); }
+    await sleep(700);
+    const bsR = () => parseFloat(getComputedStyle(rpM).backgroundSize);
+    ok('메모가 나오고 0.7초 — 아직 밑줄 없음(1.4초 늦게)', whyR && bsR() === 0 && parseFloat(getComputedStyle(rpM).animationDelay) === 1.4, `${bsR()} ${getComputedStyle(rpM).animationDelay}`);
+    while (performance.now() - tR < 11000 && !readyR) { await sleep(30); if (q('.u-over.ready')) readyR = performance.now(); }
+    ok('밑줄 다 그어짐(빨강), 그 뒤에 다시 하기', await until(() => bsR() === 100) && getComputedStyle(rpM).backgroundImage.includes('c0261c') && readyR - whyR >= 2000, `${bsR()} ready-why=${Math.round(readyR - whyR)}ms`);
+    ui.gameOver({ names: NAMES, redpen: true }, () => {}); await sleep(30);
+    ok('redpen: true → 장 데이터 REDPEN_OVER', q('.o-why .o-pw') && q('.o-why .o-pw').textContent === CH2.REDPEN_OVER.text && !q('.o-why .o-seven'));
+    ui.gameOver(null); ui.reset(); ui.useChapter(CH1, { n: 1 });
+    ok('1장으로 돌아오면 게임오버 머리 야간 근무자', q('.o-head').textContent === '야간 근무자' && q('#u-over-h').textContent === '근무일지 — 야간 근무자');
+
+    // 25. 휴대폰: 손에 든 폴더폰(대화상자). 잠금 화면 → 문자 화면, E로 닫음은 게임이 hide. read = '1'이 사라지는 2초
+    ui.reset(); ch2(); await sleep(20);
+    q('#game').focus();
+    ui.phone.show(CH2.PHONE); await sleep(80);
+    const ph = q('.u-phone');
+    ok('휴대폰: 열림, role=dialog·aria-modal, isOpen', on('.u-phone') && ph.getAttribute('role') === 'dialog' && ph.getAttribute('aria-modal') === 'true' && ui.phone.isOpen() && !ui.phone.isReading());
+    ok('휴대폰: 포커스가 안으로', ph.contains(document.activeElement), document.activeElement && document.activeElement.className);
+    ok('휴대폰: 나머지는 inert(캔버스·머리말·아래 설정·수칙지), 자막 줄은 아님', ['header.top', 'section.lower', '#game', '.u-clip'].every(s => q(s).inert) && !q('.u-subs').inert && !ph.inert);
+    tabEv(false); tabEv(true);
+    ok('휴대폰: Tab·Shift+Tab해도 안에 머묾', document.activeElement === ph);
+    ok('잠금 화면: 03:15 · 11월 21일 토요일 · 1%', ph.dataset.screen === 'lock' && q('.ph-time').textContent === '03:15' && q('.ph-date').textContent === CH2.PHONE.lock.date && q('.ph-lock .ph-bt b').textContent === '1%' && getComputedStyle(q('.ph-lock')).display !== 'none');
+    const pxs = q('.ph-photo').getContext('2d').getImageData(0, 0, 72, 96).data;
+    let lo = 765, hi = 0; for (let i = 0; i < pxs.length; i += 4) { const l = pxs[i] + pxs[i + 1] + pxs[i + 2]; lo = Math.min(lo, l); hi = Math.max(hi, l); }
+    ok('잠금 화면 사진: 72×96에 그려짐, 픽셀 그대로', q('.ph-photo').width === 72 && hi - lo > 300 && getComputedStyle(q('.ph-photo')).imageRendering === 'pixelated', `${lo}..${hi}`);
+    ok('액정 글씨: Galmuri, 12px 배수(픽셀이 뭉개지지 않게)', /Galmuri/.test(getComputedStyle(q('.ph-lcd')).fontFamily) && parseFloat(getComputedStyle(q('.ph-lcd')).fontSize) % 12 === 0, getComputedStyle(q('.ph-lcd')).fontSize);
+    ok('휴대폰을 보는 동안 가운데 점·E 안내 숨김, 닫기 안내', await until(() => getComputedStyle(q('.u-dot')).opacity === '0') && q('#overlay').classList.contains('has-phone') && q('.ph-hint').textContent.includes('닫기'));
+    ok('2.8초 뒤 문자 화면', await until(() => ph.dataset.screen === 'thread', 3500));
+    const bubbles = [...document.querySelectorAll('.ph-msgs .ph-b')];
+    ok('문자 화면: 지우 · 88 · 말풍선 4 + 사이 …', q('.ph-to').textContent === '지우' && q('.ph-cnt').textContent === '88' && bubbles.length === 4 && bubbles.every(b => b.textContent === '밥은 먹고 다니냐.') && !!q('.ph-gap') && q('.ph-head').getAttribute('aria-label') === '지우에게 보낸 메시지 88개');
+    ok("마지막 줄만 읽지 않음 '1'", document.querySelectorAll('.ph-1').length === 1 && !!q('.ph-msgs .ph-m:last-child .ph-1') && q('.ph-msgs .ph-m:last-child').textContent.includes('(읽지 않음)'));
+    ok('말풍선은 한 줄(줄바꿈 없음)', bubbles.every(b => b.getBoundingClientRect().height < parseFloat(getComputedStyle(b).fontSize) * 2), bubbles.map(b => Math.round(b.getBoundingClientRect().height)).join(','));
+    ui.phone.hide(); await sleep(30);
+    ok('hide: 닫힘, inert 풀림, 포커스는 원래 자리(캔버스)', !on('.u-phone') && !ui.phone.isOpen() && ph.inert && !q('#game').inert && !q('header.top').inert && !q('#overlay').classList.contains('has-phone') && document.activeElement === q('#game'));
+    const t25 = performance.now(); let rdone = false;
+    const prd = ui.phone.read(CH2.PHONE, { time: CH2.CLOCK.b0336 }); prd.then(() => { rdone = true; });
+    await sleep(80);
+    ok('read: 문자 화면으로 올라옴(대화상자 아님 — 입력 안 막음), isReading', on('.u-phone') && ph.dataset.screen === 'thread' && !ph.hasAttribute('aria-modal') && ui.phone.isReading() && !ui.phone.isOpen() && !q('#game').inert && q('.ph-clk').textContent === CH2.CLOCK.b0336);
+    ok("read: 처음엔 '1'이 보임", !!q('.ph-1') && parseFloat(getComputedStyle(q('.ph-1')).opacity) === 1);
+    await until(() => ph.classList.contains('read'), 1600);
+    const tg = performance.now() - t25;
+    ok("read: 1.1초 무렵 '1'이 꺼짐", tg > 1000 && tg < 1350, Math.round(tg));
+    await sleep(250);
+    ok("'1'이 사라짐(불투명도 0), 화면 읽기 문구", parseFloat(getComputedStyle(q('.ph-1')).opacity) === 0 && /1이 사라졌습니다/.test(q('.u-say').textContent) && !q('.ph-msgs .ph-m:last-child').textContent.includes('읽지 않음'));
+    await prd;
+    const tr = performance.now() - t25;
+    ok('read: 2초에 resolve, 스스로 내려감', rdone && tr >= 1950 && tr < 2500 && !on('.u-phone') && !ui.phone.isReading(), Math.round(tr));
+    ui.phone.show(CH2.PHONE, { screen: 'thread' }); await sleep(30);
+    ok("읽은 뒤 다시 들면 '1' 없음", !q('.ph-1') && ph.dataset.screen === 'thread');
+    await ui.phone.read();
+    ok('열린 채 read → 끝나도 열려 있음', on('.u-phone') && ui.phone.isOpen() && ph.getAttribute('aria-modal') === 'true');
+    let rd4 = false; ui.phone.read().then(() => { rd4 = true; }); await sleep(100);
+    ui.reset(); await sleep(30);
+    ok('reset: 휴대폰 닫힘, 기다리던 read resolve', rd4 && !on('.u-phone') && !ui.phone.isOpen() && !q('#game').inert);
+    ui.phone.show(CH2.PHONE, { screen: 'thread' }); await sleep(30);
+    ok("reset 뒤 '1' 다시 보임(체크포인트)", !!q('.ph-1'));
+    ui.pause(true); await sleep(30);
+    ok('휴대폰 위에 멈춤: 멈춤 메뉴가 대화상자(휴대폰은 inert)', ph.inert && !q('.u-pause').inert);
+    ui.pause(false); await sleep(30);
+    ok('멈춤을 풀면 다시 휴대폰이 대화상자', !ph.inert && q('#game').inert);
+    ui.phone.hide(); await sleep(30);
+    ok('닫은 뒤 inert 남지 않음', !q('#game').inert && ph.inert);
+
+    // 26. 수칙지: 2장 제목·머리말·직인, 줄 갈아 끼우기(그 줄만 0.3초 번짐 — 열려 있을 때도, 닫혔다 다시 열 때도)
+    ui.reset(); ch2(); await sleep(20);
+    ui.clipboard.open(clip2()); await sleep(40);
+    ok('2장 수칙지: 제목·머리말·도장(RULEBOOK)', q('.u-clip .c-title').textContent.includes(CH2.RULEBOOK.title) && q('.u-clip .c-pre').textContent.includes('회송 열차에는 승객이 타지 않읍니다') && q('.u-clip .c-stamp').textContent.includes('솔고개 승무사업소장'));
+    ok('2장 직인: 솔고개 / 승무사업 / 소장인', [...document.querySelectorAll('.u-clip .seal b')].map(b => b.textContent).join('/') === '솔고개/승무사업/소장인');
+    ok('처음 보는 원본은 번지지 않음', !q('.u-clip .c-line.swap'));
+    await sleep(600);
+    const noteOK = () => { const n = q('.u-clip .c-line[data-n="5"] .c-red'); if (!n) return false; const nr = n.getBoundingClientRect(); return [...document.querySelectorAll('.u-clip .c-line .ink')].every(i => [...i.getClientRects()].every(r => r.right <= nr.left + 2 || r.bottom <= nr.top + 1 || r.top >= nr.bottom - 1)); };
+    ok('5번 옆 빨간 펜 메모(두 줄)가 타자 글과 겹치지 않음', noteOK() && document.querySelectorAll('.u-clip .c-red .c-rt span').length === 2);
+    ui.clipboard.close(); await sleep(30);
+    ui.clipboard.update(clip2([], true)); await sleep(30);
+    ui.clipboard.open(clip2([], true)); await sleep(40);
+    const s5 = q('.u-clip .c-line[data-n="5"]');
+    ok('닫힌 사이 바뀜 → 다시 열면 그 줄만 번짐(레이저 글씨)', s5.classList.contains('swap') && s5.classList.contains('laser') && document.querySelectorAll('.u-clip .c-line.swap').length === 1 && s5.textContent.includes('돌아서서'));
+    ok('번짐 0.3초, 종이가 다 올라온 뒤', getComputedStyle(s5.querySelector('.c-t')).animationName === 'bleed' && parseFloat(getComputedStyle(s5.querySelector('.c-t')).animationDuration) === .3 && parseFloat(getComputedStyle(s5.querySelector('.c-t')).animationDelay) === .6);
+    ok('빨간 펜 메모는 갈아 끼운 줄 옆에 그대로, 겹치지 않음', !!s5.querySelector('.c-red') && (await sleep(700), noteOK()));
+    await sleep(400);   // 여는 중 0.6초 + 번짐 0.3초가 다 지난 뒤
+    ui.clipboard.update(clip2([], true)); await sleep(30);
+    ok('한 번 본 뒤 다시 그려도 번지지 않음', !q('.u-clip .c-line.swap'));
+    ui.clipboard.update(clip2([], false)); await sleep(30);
+    ui.clipboard.update(clip2([], true)); await sleep(100);
+    const s5n = q('.u-clip .c-line[data-n="5"]');
+    ok('열린 채 바뀜 → 바로 번짐(기다림 없음)', s5n.classList.contains('swap') && parseFloat(getComputedStyle(s5n.querySelector('.c-t')).animationDelay) <= 0);
+    ui.clipboard.update(clip2([4], true)); await sleep(20);
+    const s5b = q('.u-clip .c-line[data-n="5"]');
+    ok('번지는 중 다시 그려도 이어서(처음부터 다시 아님)', s5b.classList.contains('swap') && parseInt(s5b.style.getPropertyValue('--swap-ago')) <= -100 && !q('.u-clip .c-line[data-n="4"]').classList.contains('swap'), s5b.style.cssText);
+    ui.clipboard.close(); ui.reset(); ch2(); await sleep(20);
+    ui.clipboard.open(clip2([], true)); await sleep(30);
+    ok('체크포인트(reset) 뒤: 원본을 본 것으로 → 가짜면 번짐', !!q('.u-clip .c-line.swap[data-n="5"]'));
+    ui.clipboard.close(); ui.reset(); ui.useChapter(CH1, { n: 1 });
+    ui.clipboard.open(clip()); await sleep(30);
+    ok('1장 수칙지 그대로: 직인 솔고개 / 역장인, 넓은 여백 아님, 번짐 없음', [...document.querySelectorAll('.u-clip .seal b')].map(b => b.textContent).join('/') === '솔고개/역장인' && !q('.u-clip .c-paper.note-wide') && !q('.u-clip .c-line.swap'));
+    ui.clipboard.close();
+
+    // 27. 장 문구(useChapter): 시작 화면 머리말·소개·시작 단추
+    ui.reset(); ch2(); ui.title(() => {}); await sleep(30);
+    ok('2장 시작 화면 문구', q('.t-kick').textContent === '2장 · 0호선 회송 열차' && startB().textContent === '승무 시작' && q('.t-lead').textContent.startsWith('03:15,') && q('.t-lead .num').textContent === '03:15', q('.t-kick').textContent);
+    ui.useChapter(CH1, { n: 1 }); await sleep(10);
+    ok('1장 문구로 돌아옴(예전 그대로)', q('.t-kick').textContent === '솔고개역 · 첫 야간 근무' && startB().textContent === '근무 시작' && q('.t-lead').textContent === '막차가 끊긴 지하철역에서 첫 야간 근무를 섭니다. 선임이 두고 간 수칙지 한 장을 지키며 버티세요.');
+    ui.useChapter(CH2); await sleep(10);
+    ok('장 번호 없이 2장 데이터만 넘겨도 2장 문구(PHONE·TRAIN으로 짐작)', q('.t-kick').textContent.startsWith('2장'));
+    ui.useChapter(CH1, { n: 1 }); ui.title(false);
+
+    // 28. 연결문 꾹: ui.prompt('연결문 (꾹)') + ui.hold(0..1). 할 일의 [E]
+    ui.prompt('연결문 (꾹)'); ui.hold(0.5); await sleep(30);
+    ok("연결문 꾹: [E] 연결문 (꾹) + 진행 막대", q('.u-prompt kbd').textContent === 'E' && q('.u-prompt').textContent === 'E연결문 (꾹)' && on('.u-hold') && q('.u-hold').style.getPropertyValue('--v') === '0.5');
+    ui.prompt(null);
+    ok('prompt(null) → 막대도 숨김', !on('.u-hold'));
+    ui.objective('다음 칸으로 (연결문 [E] 꾹)');
+    ok('할 일 손글씨: 괄호 안 [E] → 키 글자만', q('.u-objective span').textContent === '다음 칸으로 (연결문 E 꾹)', q('.u-objective span').textContent);
+    ui.objective('휴대폰 줍기 [E]');
+    ok('할 일 손글씨: 괄호 밖 [E] → (E)', q('.u-objective span').textContent === '휴대폰 줍기 (E)', q('.u-objective span').textContent);
+    ui.objective(null); ui.reset();
     return out;
   },
 };

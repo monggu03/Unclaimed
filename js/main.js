@@ -4,16 +4,27 @@ import { Renderer } from './render.js';
 import { audio } from './audio.js';
 import { ui } from './ui.js';
 import { makeFigure, loadFigureAssets } from './props.js';
-import { bootGame } from './game.js';
+import { bootGame, loadProgress } from './game.js';
 
 // 장(chapter) 고르기: URL ?ch=1 (기본 1). 새 장은 js/ch<N>/index.js를 만들고 여기에 한 줄 더한다.
 // 없는 장 번호면 1장으로(경고만).
 const CHAPTERS = {
   1: () => import('./ch1/index.js'),
+  2: () => import('./ch2/index.js'),
 };
 const chWant = parseInt(new URLSearchParams(location.search).get('ch') || '1', 10);
 if (!CHAPTERS[chWant]) console.warn('[main] 없는 장 ?ch=' + chWant + ' — 1장으로');
-const chapterP = (CHAPTERS[chWant] || CHAPTERS[1])().then(m => m.chapter || m.default);
+const chN = CHAPTERS[chWant] ? chWant : 1;
+const chapterP = CHAPTERS[chN]().then(m => m.chapter || m.default);
+// 장을 바꿀 때는 페이지를 다시 불러온다(가장 안전 — 장마다 world·조명·인물이 통째로 다름). 다른 쿼리(?capture 등)는 그대로
+function goChapter(n) {
+  const u = new URL(location.href);
+  u.searchParams.set('ch', String(n));
+  location.href = u.toString();
+}
+// 앞 장에서 넘어온 것: 진행 저장({ chapter, v, flags })이 이 장을 가리키면 그 값. 없으면(?ch=2 직접) null → 시작 위반 0, flags 없음
+const prog = loadProgress();
+const carry = prog && prog.chapter === chN && chN > 1 ? { v: Math.max(0, Math.floor(+prog.v || 0)), flags: prog.flags || {} } : null;
 
 // 실행할 수 없는 환경이면 빈 화면 대신 안내를 띄운다(index.html <head>의 window.__unclaimedFatal)
 function fatal(why, err) {
@@ -33,7 +44,7 @@ if (typeof ui.loading === 'function') ui.loading(null);
 const canvas = document.getElementById('game');
 let game;
 try {
-  ({ game } = bootGame({ THREE, Renderer, audio, ui, makeFigure, canvas, chapter }));
+  ({ game } = bootGame({ THREE, Renderer, audio, ui, makeFigure, canvas, chapter, carry, goChapter }));
 } catch (e) {
   fatal('webgl', e);
   throw e;
@@ -44,7 +55,16 @@ try {
 game.titleScene(chapter.titleScene || {});
 
 // 시작 버튼(사용자 제스처) → 소리 켜기 → 포인터 락 → intro
-ui.title(() => {
+const startNow = () => {
   try { audio.init(); } catch (e) { console.error('[main] audio.init', e); }
   game.start();
-});
+};
+ui.title(startNow);
+// 이어하기(시작 화면 '이어하기 — 2장 회송', 저장이 { chapter: 2 }일 때만 UI가 보여 줌): 저장된 장이 지금 장이면 바로 시작, 아니면 그 장으로 다시 불러옴
+if (typeof ui.onContinue === 'function') {
+  ui.onContinue(() => {
+    const p = loadProgress();
+    if (p && p.chapter && p.chapter !== chapter.id && CHAPTERS[p.chapter]) goChapter(p.chapter);
+    else startNow();
+  });
+}

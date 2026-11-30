@@ -103,6 +103,88 @@ window.T = {
     list.forEach(([k, p], i) => place(k, x0 + i * 0.9, z, 180, p));
     return list.length;
   },
+  // 2장 인물 라인업: 1장 승강장(y -6)에 북쪽(+z)을 보고 앉고 선 줄 + 가짜 좌석(0.42m). 반사 전용 인물도 여기선 레이어 0으로 보여 줌.
+  //   view: 'front'(전체) · 'stoop'(반사 구도: 지우 앞 2.4m 눈높이) · 'stoopSide'(옆) · 'seats' · 'crowd'(통로에서 30명) · 'props' · 'none'
+  //   o: { rebuild, lamp(손전등 발광점, 기본 true) }. 돌려주는 값 = 검사 요약(JSON)
+  lineupCh2(view = 'front', o = {}) {
+    const Y = -6, Z = 28.6, P = T._ch2P || (T._ch2P = {});
+    if (!T._ch2 || o.rebuild || !figs.includes(T._ch2.crew)) {
+      T.clear();
+      const add = obj => { scene.add(obj); figs.push(obj); return obj; };
+      const seatM = new THREE.MeshPhongMaterial({ color: 0x55604a, shininess: 0 });
+      const bench = (x0, x1, zc, faceN) => {   // 좌판 윗면 0.42, 깊이 0.5, 등받이 윗면 0.95 (TRAIN.seat)
+        const zb = faceN ? zc - 0.25 : zc + 0.25;
+        const s = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 0.08, 0.5), seatM); s.position.set((x0 + x1) / 2, Y + 0.38, zc);
+        const b = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 0.53, 0.06), seatM); b.position.set((x0 + x1) / 2, Y + 0.685, zb + (faceN ? -0.03 : 0.03));
+        for (const m of [s, b]) { m.castShadow = m.receiveShadow = true; add(m); }
+      };
+      const f = {};
+      // 어깨 너머: 지우(crew)와 그 0.5m 뒤에 같은 쪽을 보고 숙인 손님(2장 climaxStand → behind3과 같은 어긋남 +0.12m)
+      f.crew2 = place('crew', 7.5, Z, 180); f.stoop = place('guest', 7.62, Z - 0.5, 180, 'stoop');
+      f.crew = place('crew', 9.4, Z, 180);
+      f.cap = place('seated', 11.0, Z, 180, null, { faceless: true, cap: '1985' });
+      f.faceless = place('seated', 11.7, Z, 180, null, { faceless: true });
+      f.senior = place('senior', 12.4, Z, 180, 'seated');
+      f.plain = place('seated', 13.1, Z, 180, null, { seat: 'train' });
+      bench(10.7, 13.4, Z, true);
+      f.umb = place('lostItem', 14.6, Z + 0.3, 160, null, { type: 'umbrella' });
+      f.phone = place('phone', 15.3, Z + 0.3, 200);
+      const pos = []; for (let i = 0; i < 30; i++) { const row = i % 2, k = Math.floor(i / 2); pos.push([18 + k * 0.45, Y, row ? 30.0 : 27.7, row ? 0 : Math.PI]); }
+      f.crowd = add(makeFigure('crowdSeated', { positions: pos, capIndex: 11 }));
+      bench(17.775, 24.975, 27.7, true); bench(17.775, 24.975, 30.0, false);
+      // 객실 형광등 흉내(반사 속 인물은 불 켜진 칸에서 보임): 줄 위에 점광 둘
+      for (const [x, z] of [[9.5, Z + 1.1], [21.4, 28.85]]) { const l = new THREE.PointLight(0xe4ecff, 7, 9, 2); l.position.set(x, Y + 2.25, z); l.name = 'ch2LineupLight'; add(l); f['light' + x] = l; }
+      T._ch2 = f;
+    }
+    for (const k in T._ch2) if (k.startsWith('light')) T._ch2[k].visible = o.car !== false;
+    const f = T._ch2, lamp = o.lamp !== false;
+    for (const k of ['crew', 'crew2']) { f[k].userData.place(f[k].position.x, f[k].position.y, f[k].position.z, Math.PI); f[k].userData.setLamp(lamp); }
+    const views = {
+      front: [12.2, Y + 1.55, 32.6, 0, -6], stoop: [7.5, Y + 1.6, Z + 2.4, 0, 0], stoopSide: [5.2, Y + 1.35, Z - 0.1, -90, 0],
+      seats: [11.9, Y + 1.25, Z + 1.9, 0, -14], crowd: [16.6, Y + 1.6, 28.85, -90, -6], props: [14.95, Y + 0.75, Z + 1.15, 0, -38],
+    };
+    if (views[view]) T.look(...views[view]);
+    // ── 검사 ──
+    const rep = { kinds: FIGURE_KINDS.length, miss: [] }, miss = rep.miss;
+    for (const k of FIGURE_KINDS) { try { const x = makeFigure(k); if (x.userData.kind !== k || typeof x.userData.dispose !== 'function' || typeof x.userData.setLayer !== 'function') miss.push('kind ' + k); x.userData.dispose(); } catch (e) { miss.push(k + ' ' + e.message); } }
+    rep.stoop = { headY: +f.stoop.userData.headY.toFixed(3), headFwd: +(f.stoop.userData.headFwd || 0).toFixed(3), headSide: +(f.stoop.userData.headSide || 0).toFixed(3) };
+    if (Math.abs(f.stoop.userData.headY - 1.4) > 0.02) miss.push('stoop 머리 ' + rep.stoop.headY);
+    rep.crew = { headY: +f.crew.userData.headY.toFixed(3), height: +f.crew.userData.height.toFixed(3) };
+    for (const fn of ['place', 'setLamp', 'setLayer', 'dispose']) if (typeof f.crew.userData[fn] !== 'function') miss.push('crew.' + fn);
+    rep.senior = { pose: f.senior.userData.pose, headY: +f.senior.userData.headY.toFixed(3) };
+    const box = new THREE.Box3();
+    for (const k of ['cap', 'faceless', 'senior', 'plain']) { box.setFromObject(f[k], true); const lo = box.min.y - Y; if (Math.abs(lo) > 0.015) miss.push(k + ' 발이 바닥에서 ' + lo.toFixed(3)); }
+    // 군중 draw call: 군중만 따로 그려 셈
+    { const sc = new THREE.Scene(), c = makeFigure('crowdSeated', { positions: f.crowd.userData.seats, capIndex: 11 }); sc.add(new THREE.AmbientLight(0xffffff, 1), c);
+      const cm = new THREE.PerspectiveCamera(70, 16 / 9, 0.05, 80); cm.position.set(15, Y + 1.6, 28.85); cm.lookAt(21.4, Y + 0.8, 28.85);
+      const auto = renderer.info.autoReset; renderer.info.autoReset = false; renderer.info.reset(); renderer.setRenderTarget(null); renderer.render(sc, cm);
+      rep.crowd = { count: c.userData.count, capIndex: c.userData.capIndex, calls: renderer.info.render.calls, tris: Math.round(renderer.info.render.triangles) };
+      renderer.info.autoReset = auto; c.userData.dispose();
+      if (rep.crowd.calls > 9) miss.push('군중 draw call ' + rep.crowd.calls);
+      const h = f.crowd.userData.headAt(0); if (!h || Math.abs(h.y - (Y + f.crowd.userData.headY)) > 0.05) miss.push('crowd.headAt'); }
+    // 레이어 3(반사 전용): 모든 Object3D가 레이어 3 하나, 그림자 없음, 메인 카메라(0|2)에 안 보임 — 스킨 메시 포함. 되돌리면 원래대로
+    for (const k of ['crew', 'stoop', 'senior', 'cap', 'crowd']) {
+      const x = f[k]; x.userData.setLayer(3);
+      x.traverse(c => { if (c.layers.mask !== 8) miss.push(k + ' 레이어 ' + c.name + ' ' + c.layers.mask); if ((c.isMesh || c.isPoints) && c.castShadow) miss.push(k + ' 그림자 ' + c.name); if (c.isMesh && c.layers.test(cam.layers)) miss.push(k + ' 메인 카메라에 보임'); });
+      if (k === 'stoop') { x.userData.setPose('back'); x.userData.setPose('stoop'); x.traverse(c => { if (c.layers.mask !== 8) miss.push('stoop 다시 만든 몸 레이어'); }); }
+      x.userData.setLayer(0);
+      x.traverse(c => { if (c.layers.mask !== 1) miss.push(k + ' 레이어 되돌림'); });
+    }
+    rep.skinned = []; f.crew.traverse(c => { if (c.isSkinnedMesh) rep.skinned.push('crew'); }); f.stoop.traverse(c => { if (c.isSkinnedMesh) rep.skinned.push('guest'); });
+    // dispose: 공용 GLB 지오메트리·공용 재질은 지우지 않음
+    { let hit = 0; const shared = makeFigure('senior').userData.rig, g0 = shared && shared.mesh.geometry, gg = makeFigure('guest').userData.rig;
+      const geos = [g0, gg && gg.mesh.geometry].filter(Boolean); for (const g of geos) g.addEventListener('dispose', () => hit++);
+      for (const [k, p, op] of [['crew'], ['seated', null, { faceless: true, cap: '1985' }], ['seated', null, { faceless: true }], ['senior', 'seated'], ['guest', 'stoop'], ['crowdSeated'], ['lostItem'], ['phone']]) {
+        const x = makeFigure(k, op); if (p) x.userData.setPose(p); x.userData.dispose(); x.userData.dispose();
+      }
+      if (hit) miss.push('공용 지오메트리를 지움 ' + hit); rep.sharedSafe = !hit; }
+    // 휴대폰·손전등 켜고 끄기
+    f.phone.userData.setLit(false); if (f.phone.userData.lit !== false) miss.push('phone.setLit'); f.phone.userData.setLit(true);
+    rep.ch1 = T.check();
+    if (rep.ch1 !== 'API OK') miss.push('1장 ' + rep.ch1);
+    rep.ok = !miss.length;
+    return JSON.stringify(rep);
+  },
   door(open) { open ? world.officeDoor.open() : world.officeDoor.close(); for (let i = 0; i < 120; i++) world.update(1 / 60); return world.officeDoor.isOpen(); },
   shake(s = 1) { return world.chain.shake(s); },   // 계단참 체인 흔들기(1.5초에 걸쳐 멈춤)
   gate(open) { open ? world.emergencyGate.open() : world.emergencyGate.close(); return world.emergencyGate.isOpen(); },
