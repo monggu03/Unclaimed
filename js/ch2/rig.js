@@ -149,8 +149,17 @@ export function rig(g, k) {
     g.log('scenery', m);
   }
   const stopped = () => !moving() && speed() < 0.05;
+  // 정차역 그룹이 맞춰 섰을 때 자리에서 얼마나 x로 밀려 있나(역 밖 사람을 역과 같이 움직일 때). world.stops[key]가 없으면 남은 감속 거리로
+  function stopOffset(key) {
+    const G = world.stops && world.stops[key];
+    if (G && G.position) return G.visible === false && !run.arriving ? null : G.position.x;
+    const v = speed(); return run.arriving === key ? (v * v) / (2 * RUN.decel) : run.stopKey === key && stopped() ? 0 : -(dist() - run.leaveS);
+  }
   // 바깥이 밝은가: 솔고개 승강장(출발 전·떠난 직후) / 정차역(다가와 6m/s 아래 ~ 떠난 뒤 40m)
+  // world가 scenery.outsideAt(x)를 주면 지금 칸 창밖 그대로('stop' = 승강장 블록·정차역)
   function outsideBright() {
+    const S = SC();
+    if (has(S, 'outsideAt')) { try { return S.outsideAt(player.pos.x) === 'stop'; } catch (e) { /* 아래로 */ } }
     if (!flags().departed) return true;
     if (run.arriving) return speed() < 6;
     return dist() - run.leaveS < 40;
@@ -232,7 +241,7 @@ export function rig(g, k) {
     showSeatPhone(phoneSt() === 'placed');
   }
   let phoneOpen = false;
-  function phoneShow(P) { phoneOpen = true; if (ui.phone && has(ui.phone, 'show')) ui.phone.show(P); g.log('phone show'); }
+  function phoneShow(P, o) { phoneOpen = true; if (ui.phone && has(ui.phone, 'show')) ui.phone.show(P, o || { time: g.data.CLOCK[state.beat] || P.lock.time }); g.log('phone show'); }
   function phoneHide() { if (!phoneOpen) return; phoneOpen = false; if (ui.phone && has(ui.phone, 'hide')) ui.phone.hide(); g.log('phone hide'); }
 
   // ───────── 반사 전용 인물 ─────────
@@ -247,9 +256,9 @@ export function rig(g, k) {
   let crew = null;
   function updateCrew() {
     if (!crew) { crew = k.makeFigure('crew'); g.scene.add(crew); mirrorOnly(crew); }
-    crew.position.set(player.pos.x, player.pos.y, player.pos.z);
-    crew.rotation.y = player.yaw;
-    crew.scale.y = player.crouch ? 0.7 : 1;
+    // props crew.place(x, 발 y, z, yaw, { eye, pitch }): 눈높이(웅크림)·고개·걸음까지 맞춤. 없으면 자리·방향만
+    if (has(crew.userData, 'place')) crew.userData.place(player.pos.x, player.pos.y, player.pos.z, player.yaw, { eye: player.eye, pitch: player.pitch });
+    else { crew.position.set(player.pos.x, player.pos.y, player.pos.z); crew.rotation.y = player.yaw; }
     if (has(crew.userData, 'setLamp')) { const on = !!(state.flashlight && r.flashlight.on); if (crew.userData._lamp !== on) { crew.userData._lamp = on; crew.userData.setLamp(on); } }
   }
   // 2호차 4초 '만석'(§5 b0326): 좌석마다 얼굴 없는 승객, 반사 전용. 덩어리 셋 자리는 비움. 그중 하나는 1985년 제모
@@ -258,18 +267,17 @@ export function rig(g, k) {
     if (crowd) return crowd;
     const skip = ['seatBlobA', 'seatBlobB', 'seatBlobC'].map(n => ANCHORS[n]);
     const seats = seatsOf('c2').filter(s => !skip.some(b => Math.abs(b[0] - s.x) < 0.4 && Math.abs(b[2] - s.z) < 0.4));
-    crowd = [];
-    seats.forEach((s, i) => {
-      if ((i * 5) % 8 >= 5) return;                         // 48자리 중 30자리쯤(띄엄띄엄)
-      const cap = crowd.length === 11;
-      const o = k.makeFigure('crowdSeated', cap ? { cap: '1985' } : undefined);
-      o.position.set(s.x, TRAIN.floorY, s.z); o.rotation.y = s.yaw;
-      o.visible = false; g.scene.add(o); mirrorOnly(o);
-      crowd.push({ obj: o, seat: s, cap });
-    });
+    const pick = seats.filter((s, i) => (i * 5) % 8 < 5);   // 48자리 중 30자리쯤(띄엄띄엄)
+    const capIndex = Math.min(11, pick.length - 1);
+    // props crowdSeated: 한 번에 여러 자리(InstancedMesh, draw call 4) — positions = [[x, 바닥 y, z, yaw]], capIndex = 1985년 제모(박만수)
+    const o = k.makeFigure('crowdSeated', { count: pick.length, positions: pick.map(s => [s.x, TRAIN.floorY, s.z, s.yaw]), capIndex });
+    o.position.set(0, 0, 0); o.visible = false; g.scene.add(o); mirrorOnly(o);
+    const head = i => (has(o.userData, 'headAt') ? o.userData.headAt(i) : null) || V(pick[i].x, RULES.seat.headY, pick[i].z);
+    crowd = pick.map((s, i) => ({ obj: o, i, seat: s, cap: i === capIndex, head: () => head(i), hide: b => { if (has(o.userData, 'setHidden')) o.userData.setHidden(i, b); } }));
     return crowd;
   }
-  function showCrowd(on) { for (const c of ensureCrowd()) c.obj.visible = !!on; }
+  // 보일 때마다 한 명도 빠지지 않은 만석으로(앞 판에 '정해져' 빠진 사람도 다시)
+  function showCrowd(on) { const C = ensureCrowd(); if (on) for (const c of C) c.hide(false); if (C[0]) C[0].obj.visible = !!on; }
   // b0336 '뒤에 선 것': game의 손님은 잡아 두고(guestHold) 같은 모습의 반사 전용 인물을 behind1~3으로 깜빡일 때마다 옮김
   let behind = null;
   function behindAt(anchor, pose) {
@@ -352,7 +360,7 @@ export function rig(g, k) {
     for (const [key, w] of mw) {
       if (w.fired) continue;
       if (w.linked && w.linked()) { w.fired = true; continue; }
-      if (w.when && !w.when()) { w.acc = Math.max(0, w.acc - dt * 0.5); continue; }
+      if ((w.when && !w.when()) || (w.defer && w.defer())) { w.acc = Math.max(0, w.acc - dt * 0.5); continue; }
       const ps = [].concat(w.target() || []);
       let v = 0, who = null;
       for (const it of ps) { const p = it && it.p ? it.p : it; const x = mirrorLit(p, { maxDist: w.maxDist, minStrength: w.minStrength }); if (x > v) { v = x; who = it; } }
@@ -421,6 +429,8 @@ export function rig(g, k) {
 
   // ───────── 흔들림 · 소리 ─────────
   let trainSent = '';
+  const sameTrain = (a, b) => (!a && !b) || (!!a && !!b && Math.abs((a.speed || 0) - (b.speed || 0)) < 0.01 && !!a.bridge === !!b.bridge && !!a.idle === !!b.idle
+    && (!a.pos === !b.pos) && (!a.pos || (Math.abs(a.pos.x - (b.pos.x ?? b.pos[0])) < 0.01 && Math.abs(a.pos.z - (b.pos.z ?? b.pos[2])) < 0.01)));
   function updateTrain(dt, mode) {
     const v = speed();
     // 카메라 롤 ±0.4°(0.9Hz) × 속도 비율 + 레일 이음매(18m)마다 아주 작은 덜컹 — 설정 '흔들림'
@@ -431,10 +441,14 @@ export function rig(g, k) {
     run.bump = Math.max(0, run.bump - dt / 0.18);
     player.roll = mode === 'play' && run.walk === 'train'
       ? (Math.sin(state.t * 2 * Math.PI * RUN.sway.hz) * RUN.sway.rollDeg * ratio + run.bump * 0.15 * Math.sin(run.bump * 9)) * DEG * sh : 0;
-    // 소리: 상태가 바뀔 때만
+    // 소리: 상태가 바뀔 때만. 소리 모듈이 trainState를 주면 그것과 비교(게임오버가 열차 소리를 끈 뒤 다시 하기에도 다시 부르게)
+    // 타기 전 승강장·계단참이면 바깥에서 듣는 소리(pos = 3호차)
     const want = mode === 'play' && run.sound !== false ? { speed: Math.round(v * 2) / 2, bridge: !!run.bridge, idle: v < 0.05 } : null;
+    if (want && !flags().boarded && player.pos.z < TRAIN.z.outS) want.pos = { x: (TRAIN.cars.c3.x0 + TRAIN.cars.c3.x1) / 2, y: TRAIN.floorY + 1.2, z: TRAIN.z.aisle };
     const sig = JSON.stringify(want);
-    if (sig !== trainSent && has(audio, 'train')) { trainSent = sig; try { audio.train(want); } catch (e) { /* */ } }
+    const cur = 'trainState' in audio ? audio.trainState : undefined;
+    const same = cur === undefined ? sig === trainSent : sameTrain(cur, want);
+    if (!same && has(audio, 'train')) { trainSent = sig; try { audio.train(want); } catch (e) { /* */ } }
   }
   function trainSound(on) { run.sound = on ? undefined : false; if (!on && has(audio, 'train')) { trainSent = 'null'; try { audio.train(null); } catch (e) { /* */ } } }
 
@@ -519,19 +533,28 @@ export function rig(g, k) {
   function snap() {
     let sc = null; try { sc = SC() && has(SC(), 'snapshot') ? SC().snapshot() : null; } catch (e) { sc = null; }
     const rs = {}; for (const kk of runKeys) rs[kk] = run[kk];
-    return { ch2: { car: cur, doors: { ...doorSt }, gang: { ...gangSt }, cab: { ...cabSt }, scenery: sc, run: rs } };
+    let ws = null; try { ws = has(world, 'snapshot') ? world.snapshot() : null; } catch (e) { ws = null; }
+    return { ch2: { car: cur, doors: { ...doorSt }, gang: { ...gangSt }, cab: { ...cabSt }, scenery: sc, run: rs, world: ws } };
   }
   function applySnap(o, f) {
     const s = o || {};
     for (const kk of runKeys) if (s.run && kk in s.run) run[kk] = s.run[kk];
     run.arriving = run.arriving || null; run.sound = undefined; run.lastJoint = Math.floor(dist() / TRAIN.carLen); run.bump = 0;
-    if (s.scenery && SC() && has(SC(), 'restore')) { try { SC().restore(s.scenery); } catch (e) { console.error('[ch2] scenery.restore', e); } }
+    // world가 한 번에 되돌리면(문짝 위치·연결문·운전실·풍경 — 애니메이션 없이) 그걸 쓰고, 상태 표만 맞춤
+    if (s.world && has(world, 'restore')) {
+      try { world.restore(s.world); } catch (e) { console.error('[ch2] world.restore', e); }
+      doorSt.side = s.doors ? s.doors.side : null; doorSt.which = s.doors ? s.doors.which : null; doorSt.exit = !!(s.doors && s.doors.exit);
+      for (const id of ['g32', 'g21']) gangSt[id] = !!(s.gang && s.gang[id]);
+      for (const id of ['c1', 'c3']) cabSt[id] = !s.cab || s.cab[id] !== false;
+    } else {
+      if (s.scenery && SC() && has(SC(), 'restore')) { try { SC().restore(s.scenery); } catch (e) { console.error('[ch2] scenery.restore', e); } }
+      // 문: 저장된 대로(닫힌 채면 닫기)
+      if (s.doors && s.doors.side) { closeDoors(); openDoors(s.doors.side, s.doors.which); } else closeDoors();
+      allowExit(!!(s.doors && s.doors.exit));
+      for (const id of ['g32', 'g21']) { const on = !!(s.gang && s.gang[id]); gangSt[id] = !on; if (on) gangOpen(id, true); else gangClose(id, true); }
+      for (const id of ['c1', 'c3']) cabLock(id, !s.cab || s.cab[id] !== false);
+    }
     run.lastJoint = Math.floor(dist() / TRAIN.carLen);
-    // 문: 저장된 대로(닫힌 채면 닫기)
-    if (s.doors && s.doors.side) { closeDoors(); openDoors(s.doors.side, s.doors.which); } else closeDoors();
-    allowExit(!!(s.doors && s.doors.exit));
-    for (const id of ['g32', 'g21']) { const on = !!(s.gang && s.gang[id]); gangSt[id] = !on; if (on) gangOpen(id, true); else gangClose(id, true); }
-    for (const id of ['c1', 'c3']) cabLock(id, !s.cab || s.cab[id] !== false);
     setWalk(f && f.boarded ? 'train' : 'platform');
     setCar(s.car || carOfX(player.pos.x) || 'c3', true);
     hold = null; ui.hold(0); phoneHide();
@@ -546,7 +569,11 @@ export function rig(g, k) {
     applySnap({ doors: { side: null }, gang: {}, cab: {}, run: { at: 'platform', v: 0, s: run.s, want: 0, stopKey: null, walk: 'train' } }, { boarded: true });
     f.boarded = true; f.phone = id === 'end' ? 'placed' : 'held';
     setWalk('train');
-    if (i >= BI('b0322')) { f.clip2 = true; f.rulesRead = true; if (!f.departed) depart(); }
+    // 열차: 앞 비트가 끝난 모양 — world가 scenery.at(역)을 주면 그 역에 선 채로 놓고 출발(달리는 중으로)
+    const from = i >= BI('b0336') ? 'angol' : i >= BI('b0326') ? 'saeteo' : 'solgogae';
+    const S = SC();
+    if (has(S, 'at')) { try { S.at(from); } catch (e) { /* */ } run.s = dist(); run.v = 0; }
+    if (i >= BI('b0322')) { f.clip2 = true; f.rulesRead = true; f.departed = false; depart(); }
     if (i >= BI('b0336')) f.fake5 = false;
     syncProps();
   }
@@ -578,8 +605,8 @@ export function rig(g, k) {
     mwatch, unmwatch: key => mw.delete(key), mwatchOf: key => mw.get(key) || null, onSeenInWindow, seatsOf,
     showCrowd, crowd: () => ensureCrowd(), behindAt, behindObj: () => behind,
     // 열차
-    arrive, depart, sceneryMode, stopped, trainSpeed: speed, trainMoving: moving, outsideBright, trainSound, platformGone,
-    openDoors, closeDoors, bounceDoors, allowExit, doorsOpen, doorSide: () => doorSt.side, inDoorBox, atThreshold, doorBoxes,
+    arrive, depart, sceneryMode, stopped, trainSpeed: speed, trainMoving: moving, outsideBright, trainSound, platformGone, stopOffset,
+    openDoors, closeDoors, bounceDoors, allowExit, doorsOpen, doorSide: () => doorSt.side, doorWhich: () => doorSt.which, doorExit: () => doorSt.exit, inDoorBox, atThreshold, doorBoxes,
     gangOpen, gangClose, gangIsOpen, inGap, cabLock, cabLocked: id => cabSt[id], setWalk,
     // 물건
     phoneShow, phoneHide, phoneIsOpen: () => phoneOpen, syncProps, showSeatPhone,

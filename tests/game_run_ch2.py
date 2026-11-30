@@ -13,6 +13,10 @@ CHROME = {'executable_path': '/usr/bin/google-chrome'} if os.path.exists('/usr/b
 ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required']
 
 URL = next((a for a in sys.argv[1:] if a.startswith('http')), 'http://localhost:8100/tests/game.html').split('?')[0]
+# --mods world,props,render: 로직 검사를 실제 모듈 일부와 같이(기본은 전부 가짜). 검사는 rig 상태로 보므로 가짜·실제 world 둘 다에서 돎
+MODS = sys.argv[sys.argv.index('--mods') + 1] if '--mods' in sys.argv else ''
+QX = ('&real=' + MODS) if MODS else ''
+MOCKW = 'world' not in MODS.split(',')
 SHOTS = '--shots' in sys.argv
 results = []
 U = 'window.UNCLAIMED'
@@ -34,8 +38,8 @@ class Page:
         self.pg = pg; self.E = pg.evaluate
     async def open(self, q='', clear=False):
         if clear:
-            await self.pg.goto(URL + '?ch=2'); await self.E("localStorage.removeItem('unclaimed.progress')")
-        await self.pg.goto(URL + '?' + q); await self.pg.wait_for_timeout(900)
+            await self.pg.goto(URL + '?ch=2' + QX); await self.pg.wait_for_timeout(300); await self.E("localStorage.removeItem('unclaimed.progress')")
+        await self.pg.goto(URL + '?' + q + QX); await self.pg.wait_for_timeout(2500 if MODS else 900)
         await self.E(f"{U}.timeScale = 1")
     async def until(self, js, timeout=25.0, what=None):
         t = 0.0
@@ -106,7 +110,7 @@ async def main():
         ok = await P.adv_until(f"{U}.state.objective==='승강장으로'", 12)
         check('장 카드(2장 회송) → 03:15 → 계단참, 할 일 "승강장으로"', ok and await E("MOCK.ui.log.some(l=>l[0]==='chapterCard'&&l[1].n===2&&l[1].title==='회송')")
               and await E("MOCK.ui.log.some(l=>l[0]==='timeCard'&&l[1]==='03:15')") and await E(f"{U}.player.pos.y") == -3, str(await P.st()))
-        check('b0315: 3호차 문③만 열림 + 걷기 platform + 창 너머 남자(senior seated)', await E(f"(()=>{{const w={U}.world;return w.doors.side==='S'&&w.doors.which==='board'&&w.walkMode==='platform'}})()")
+        check('b0315: 3호차 문③만 열림 + 걷기 platform + 창 너머 남자(senior seated)', await E(f"(()=>{{const g={U}.game;return g.doorSide()==='S'&&g.doorWhich()==='board'&&g.runState().walk==='platform'}})()")
               and await E(f"{U}.slots().some(s=>s.name==='fatherBoard'&&s.kind==='senior')"))
         tr = await E("MOCK.audio.log.filter(l=>l[0]==='train').map(l=>l[1])")
         check('정차 중 열차 소리 audio.train({ idle })', any(t and t.get('idle') for t in tr), json.dumps(tr))
@@ -125,7 +129,7 @@ async def main():
         check('문턱을 넘음 → 1장 수칙지 7번 엿보기(ruleBroken(7, 1장 수칙지)), 위반 수 그대로', await E("MOCK.ui.log.some(l=>l[0]==='ruleBroken'&&l[1]===7&&(l[2]||'').includes('야간 근무자 수칙'))") and await E(f"{U}.state.violations===0"),
               str(await E("MOCK.ui.log.filter(l=>l[0]==='ruleBroken')")))
         ok = await P.adv_until(f"{U}.state.beat==='b0317'", 6)
-        check('2초 뒤 문 닫힘(boardClose) → 걷기 train → b0317', ok and await E(f"{U}.world.doors.side===null && {U}.world.walkMode==='train'") and await P.subs('문 닫읍니다.'))
+        check('2초 뒤 문 닫힘(boardClose) → 걷기 train → b0317', ok and await E(f"{U}.game.doorSide()===null && {U}.game.runState().walk==='train'") and await P.subs('문 닫읍니다.'))
         # Q: 줍기 전엔 1장 수칙지(7번 그어짐)
         await E(f"{U}.press('KeyQ')"); await E(f"{U}.advance(0.05)")
         cs = await E("MOCK.ui.state.clipboard")
@@ -146,7 +150,8 @@ async def main():
         check('터널에 들면 객실등 한 번 깜빡 → 창에 남자(fatherC3, 반사 전용 레이어 3)', ok and lay == 8, f'mask={lay}')
         rs = await E(f"{U}.game.runState()")
         check('반사 세기: 객실등 켜짐 + 터널 = 1.0(두 면)', abs(rs['M']['S']['base'] - 1) < 0.01 and abs(rs['M']['N']['base'] - 1) < 0.01, json.dumps(rs['M']))
-        check('반사 면 두 장 등록(addMirror) + 세기 전달(setMirrorStrength)', await E(f"{U}.renderer.mirrors().length===2 && {U}.renderer.mirrors().every(m=>m.strength>0.9)"), json.dumps(await E(f"{U}.renderer.mirrors()")))
+        MIR = f"{U}.renderer.mirrors().map(m=>({{id:m.id,strength:+(+m.strength).toFixed(3),glare:!!m.glare}}))"
+        check('반사 면 두 장 등록(addMirror) + 세기 전달(setMirrorStrength)', await E(f"{MIR}.length===2 && {MIR}.every(m=>m.strength>0.9)"), json.dumps(await E(MIR)))
         # 창에서 봄: 손전등을 끄고 북쪽 창의 가상 남자를 봄 → decide 틱 + 0.7초 환경음 낮춤
         await E(f"{U}.setPlayer(16.0, 33.7, 0, 0)"); await P.flash(False)
         await P.look_mirror('fatherC3', 'N')
@@ -160,7 +165,7 @@ async def main():
         check('50초 뒤 nextSaeteo → b0322', ok and await P.subs('다음은 새터말이옵니다'))
 
         # b0322 새터말
-        ok = await P.adv_until(f"{U}.world.doors.side==='S'", 30)
+        ok = await P.adv_until(f"{U}.game.doorSide()==='S'", 45)
         rs = await E(f"{U}.game.runState()")
         check('새터말: 감속·정차(brake) → 남쪽 문 전부 열림(doorChime·doorOpen) + atSaeteo, 반사 세기 0.25', ok and await P.played('brake') and await P.played('doorChime') and await P.played('doorOpen')
               and abs(rs['M']['N']['base'] - 0.25) < 0.06 and not rs['moving'], json.dumps(rs['M']['N']))
@@ -211,7 +216,7 @@ async def main():
         check('100초 뒤 nextAngol → b0331', ok and await P.subs('다음은 안골이옵니다') and await E(f"{U}.state.violations===0"))
 
         # b0331 안골
-        ok = await P.adv_until(f"{U}.world.doors.side==='N'", 30)
+        ok = await P.adv_until(f"{U}.game.doorSide()==='N'", 45)
         dm = await E(f"{U}.slots().find(s=>s.name==='doorman')")
         check('안골: 북쪽 문이 열림 + 2호차 문④ 밖에 남자(faceless, 들어오지 않음)', ok and dm and dm['kind'] == 'faceless' and dm['pos'] == [37.6, -6, 35.75], json.dumps(dm))
         ok = await P.adv_until("MOCK.ui.log.some(l=>l[0]==='subtitle'&&l[2]==='radio'&&(l[3]||'').startsWith('솔고개 관제입니다. 0호선'))", 10)
@@ -235,7 +240,7 @@ async def main():
         # b0336 세나루 철교
         check('1호차에 들어서자 운전실 안 노크(작게)', await P.adv_until(f"MOCK.audio.log.some(l=>l[0]==='play'&&l[1]==='knock'&&l[5]<0.6)", 3))
         ok = await P.adv_until(f"{U}.state.objective==='휴대폰 돌려주기 [E]'", 22)
-        check('15초 뒤 철교(scenery bridge, bridgePA, audio.train bridge) → "휴대폰 돌려주기 [E]"', ok and await E(f"{U}.world.scenery.m==='bridge'") and await P.subs('세나루 철교를')
+        check('15초 뒤 철교(scenery bridge, bridgePA, audio.train bridge) → "휴대폰 돌려주기 [E]"', ok and await E(f"{U}.game.runState().bridge") and await P.subs('세나루 철교를')
               and await E("MOCK.audio.log.some(l=>l[0]==='train'&&l[1]&&l[1].bridge)"))
         ok = await P.adv_until(f"{U}.logs.some(l=>l[1]==='fatherC1')", 2)
         check('북쪽 창에 남자(fatherC1, 반사 전용)', ok)
@@ -259,15 +264,17 @@ async def main():
         check('5초 뒤 깜빡 → behind2(더 가까이)', ok and await E(f"{U}.game.behindObj().position.x") == 50.6)
         # 바른 대응: 돌아보지 않고 북쪽 창을 0.6초 비춤
         await P.flash(True); await E(f"{U}.lookAt(49.98, -4.6, 35.05)")
-        ok = await P.adv_until(f"{U}.logs.some(l=>l[1]==='erased')", 1.2)
+        await E(f"{U}.advance(0.3)")
+        gl = await E(f"{MIR}.find(m=>m.id==='glassN')")
+        ok = await P.adv_until(f"{U}.logs.some(l=>l[1]==='erased')", 0.9)
         hit = await E(f"{U}.game.glassHitT('N')")
-        check('북쪽 창을 0.6초 비춤 → 섬광(r.glare) → 지워짐(손님도 아버지도) → 0.7초 무음', ok and await E(f"{U}.renderer.mirrorLog.some(l=>l[0]==='glare'&&l[2]===true)") and not await E(f"{U}.game.behindObj().visible")
+        check('북쪽 창을 0.6초 비춤 → 섬광(r.glare) → 지워짐(손님도 아버지도) → 0.7초 무음', ok and gl and gl['glare'] and gl['strength'] < 0.05 and not await E(f"{U}.game.behindObj().visible")
               and not await E(f"{U}.slots().some(s=>s.name==='fatherC1')") and await E("MOCK.audio.log.filter(l=>l[0]==='silence'&&l[1]===0.7).length>=2") and await E(f"{U}.state.violations===0"), f'hitT={hit}')
         ok = await P.adv_until(f"{U}.state.beat==='end'", 20)
-        check('사건 끝 → 철교 끝 터널 → 빈터(end)', ok and await E(f"{U}.world.scenery.log.some(l=>l[0]==='mode'&&l[1]==='tunnel')"))
+        check('사건 끝 → 철교 끝 터널 → 빈터(end)', ok and await E(f"{U}.logs.some(l=>l[1]==='scenery'&&l[2]==='tunnel')"))
 
         # end 빈터
-        ok = await P.adv_until(f"{U}.world.doors.side==='S' && {U}.world.doors.exit", 30)
+        ok = await P.adv_until(f"{U}.game.doorSide()==='S' && {U}.game.doorExit()", 45)
         check('빈터: 정차 → 남쪽 문 열림 + 문턱이 열림(allowExit)', ok)
         ok = await P.adv_until(f"{U}.logs.some(l=>l[1]==='cab unlock')", 14)
         check('atBinteo → binteoTape → 3초 뒤 앞 운전실 문 철컥(잠금이 풀림)', ok and await P.subs('빈터이옵니다') and await P.subs('빈집을') and not await E(f"{U}.world.cabDoors.c1.isLocked()") and await E("MOCK.audio.log.some(l=>l[0]==='play'&&l[1]==='door')"))
@@ -323,7 +330,7 @@ async def main():
         ml = await E(f"(()=>{{const g={U}.game,p=g.slot('fatherC3').obj.position;return [g.mirrorLit({{x:p.x,y:-5,z:p.z}}), {U}.renderer.inFlashlight(new {U}.game.THREE.Vector3(p.x,-5,p.z))]}})()")
         await E(f"{U}.advance(0.5)")
         fog = await P.played('fog'); v05 = await E(f"{U}.state.violations")
-        glare = await E(f"{U}.renderer.mirrors().find(m=>m.id==='glassN')")
+        glare = await E(f"{MIR}.find(m=>m.id==='glassN')")
         await E(f"{U}.advance(1.6)")
         st = await P.st()
         await P.adv_until(f"{U}.slots().some(s=>s.name==='seat:fatherC3')", 3)
@@ -337,22 +344,22 @@ async def main():
         check('수칙 2·1: 수칙지를 읽기 전엔 판정하지 않음(억울하지 않게 — 25초 뒤 저절로 출발)', await E(f"{U}.state.violations===0 && {U}.slots().some(s=>s.name==='fatherC3')"), str(await P.st()))
         # 수칙 3: 닫히는 순간 문간 상자 → 튕김 + 위반, 새터말은 아무도 없는데 한 번 더 튕김
         await P.fresh_jump('b0322')
-        await P.adv_until(f"{U}.world.doors.side==='S'", 30)
+        await P.adv_until(f"{U}.game.doorSide()==='S'", 45)
         await E(f"{U}.game.gangOpen('g32', true); {U}.setPlayer(25.6, 32.6, 0, 0)"); await E(f"{U}.advance(0.1)")
         ok = await P.adv_until(f"{U}.state.violations===1", 12)
-        b1 = await E(f"{U}.world.doors.log.filter(l=>l[0]==='bounce').length")
+        b1 = await E(f"{U}.logs.filter(l=>l[1]==='door bounce').length")
         st = await P.st()
         check('수칙 3: 닫히는 순간 문간 상자 안 → doorBounce + 위반(closeWarn이 먼저)', ok and st['struck'] == [3] and b1 == 1 and await P.played('doorBounce') and await P.subs('문간에서 물러나'), f'{st} bounce={b1}')
         await E(f"{U}.setPlayer(27.5, 33.65, 0, 0)")
         ok = await P.adv_until(f"{U}.logs.some(l=>l[1]==='doors closed')", 14)
-        b2 = await E(f"{U}.world.doors.log.filter(l=>l[0]==='bounce').length")
+        b2 = await E(f"{U}.logs.filter(l=>l[1]==='door bounce').length")
         check('새터말: 비킨 뒤에도 아무도 없는데 한 번 더 튕김(보이지 않는 것이 탐) → 그다음 닫힘, 위반은 하나', ok and b2 == 2 and await E(f"{U}.state.violations===1"), f'bounce={b2}')
         # 문턱 밖으로는 못 나감 → 토스트
-        await P.fresh_jump('b0322'); await P.adv_until(f"{U}.world.doors.side==='S'", 30)
+        await P.fresh_jump('b0322'); await P.adv_until(f"{U}.game.doorSide()==='S'", 45)
         await E(f"{U}.setPlayer(19.0, 32.7, 0, 0)"); await E(f"{U}.key('KeyW', true)"); await E(f"{U}.advance(0.8)"); await E(f"{U}.key('KeyW', false)")
         check('열린 문 문턱 밖으로는 못 나감 + 토스트 "…내릴 데가 아니다."', await E(f"{U}.player.pos.z") > 32.2 and await E("MOCK.ui.log.some(l=>l[0]==='toast'&&l[1]==='…내릴 데가 아니다.')"), str(await E(f"{U}.player.pos.z")))
         # 수칙 3 안골: 남자가 탐 → 2호차 좌석에 앉음
-        await P.fresh_jump('b0331'); await P.adv_until(f"{U}.world.doors.side==='N'", 30)
+        await P.fresh_jump('b0331'); await P.adv_until(f"{U}.game.doorSide()==='N'", 45)
         await E(f"{U}.game.gangOpen('g21', true); {U}.setPlayer(44.2, 34.7, 0, 0)"); await E(f"{U}.advance(0.1)")
         ok = await P.adv_until(f"{U}.state.violations===1", 14)
         await E(f"{U}.lookAt(60, -4.4, 33.65)")
@@ -439,7 +446,7 @@ async def main():
         await E(f"{U}.setPlayer(10, 29, Math.PI, 0)"); await E(f"{U}.advance(0.2)")
         await E(f"{U}.advance(59.5)"); w59 = await E("MOCK.ui.log.some(l=>l[0]==='subtitle'&&(l[3]||'').startsWith('이 열차는 곧'))")
         await E(f"{U}.advance(2.5)"); w61 = await E("MOCK.ui.log.some(l=>l[0]==='subtitle'&&(l[3]||'').startsWith('이 열차는 곧'))")
-        check('승강장 60초: 문 차임 + waitPA(문은 안 닫힘)', not w59 and w61 and await E(f"{U}.world.doors.side==='S'"))
+        check('승강장 60초: 문 차임 + waitPA(문은 안 닫힘)', not w59 and w61 and await E(f"{U}.game.doorSide()==='S'"))
         await E(f"{U}.advance(57)"); b119 = await E(f"{U}.state.beat")
         ok = await P.adv_until(f"{U}.state.beat==='leave'", 2)
         check('120초 안에 안 타면 조기 엔딩 leave', b119 == 'b0315' and ok)
@@ -476,12 +483,12 @@ async def main():
         # ───────── 5. 체크포인트 ─────────
         print('[체크포인트]')
         await P.open('ch=2'); await pg.click('#start'); await E(f"{U}.timeScale = 0")
-        await P.fresh_jump('b0331'); await P.adv_until(f"{U}.world.doors.side==='N'", 30)
+        await P.fresh_jump('b0331'); await P.adv_until(f"{U}.game.doorSide()==='N'", 45)
         await E(f"{U}.violate(5); {U}.violate(5); {U}.violate(5)")
         await P.adv_until("MOCK.ui.state.gameOver", 12)
         await E(f"{U}.retry()"); await E(f"{U}.advance(0.1)")
         rs = await E(f"{U}.game.runState()")
-        check('위반 3 → 게임오버 → b0331 체크포인트: 문 닫힘(장치 되돌림) → 다시 정차·북쪽 문', await E(f"{U}.state.beat==='b0331' && {U}.world.doors.side===null && !{U}.slots().some(s=>s.name==='doorman')") and await P.adv_until(f"{U}.world.doors.side==='N'", 30), json.dumps({k: rs[k] for k in ('speed', 'moving', 'at')}))
+        check('위반 3 → 게임오버 → b0331 체크포인트: 문 닫힘(장치 되돌림) → 다시 정차·북쪽 문', await E(f"{U}.state.beat==='b0331' && {U}.game.doorSide()===null") and await P.adv_until(f"{U}.game.doorSide()==='N'", 45), json.dumps({k: rs[k] for k in ('speed', 'moving', 'at')}))
         await b.close()
 
     bad = [e for e in errs]

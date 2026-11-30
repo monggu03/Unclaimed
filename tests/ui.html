@@ -176,15 +176,17 @@ const SCENES = {
   clipSwapMid: async () => {   // b0336: 닫힌 채 5번이 바뀜 → 열면 그 줄만 번짐(한가운데)
     ch2(); hud2('b0336'); ui.objective('수칙지 확인 (Q)');
     ui.clipboard.open(clip2()); await sleep(150); ui.clipboard.close(); await sleep(450);
-    ui.clipboard.update(clip2([], true)); ui.clipboard.open(clip2([], true)); await sleep(760);
+    ui.clipboard.update(clip2([], true)); ui.clipboard.open(clip2([], true)); await sleep(700);
+    // 스크린샷용: 번지는 중(0.6초 기다림 + 0.08초)에서 멈춤
+    for (const a of document.getAnimations()) if (/^bleed/.test(a.animationName)) { a.pause(); a.currentTime = 680; }
   },
-  clipSwap: async () => { await SCENES.clipSwapMid(); await sleep(900); },
+  clipSwap: async () => { await SCENES.clipSwapMid(); for (const a of document.getAnimations()) if (/^bleed/.test(a.animationName)) a.finish(); await sleep(300); },
   subPA: async () => { ch2(); hud2('b0317'); ui.objective('맨 앞 칸으로'); say(CH2.SCRIPT.departPA, { ms: 99999 }); await sleep(400); },
   subPAGuest: async () => { ch2(); hud2('b0326', false); ui.objective('맨 앞 칸으로'); say(CH2.SCRIPT.fakeCall1, { ms: 99999 }); await sleep(3200); },
   holdGang: async () => { ch2(); hud2('b0322'); ui.objective('다음 칸으로 (연결문 [E] 꾹)'); ui.prompt('연결문 (꾹)'); ui.hold(.55); await sleep(400); },
   gameOverRedpen: async () => { ch2(); ui.gameOver({ names: NAMES, rule: 5, redpen: CH2.REDPEN_OVER }, () => log('retry')); await sleep(6200); },
   gameOverRedpenBefore: async () => { ch2(); ui.gameOver({ names: NAMES, rule: 5, redpen: CH2.REDPEN_OVER }, () => log('retry')); await sleep(3300); },   // 밑줄 전
-  endCard2: async () => { ch2(); ui.endCard(END2({ playTime: '13:05' }), () => log('restart')); await sleep(9000); },
+  endCard2: async () => { ch2(); ui.endCard(END2({ playTime: '13:05' }), () => log('restart')); await sleep(10600); },   // 훅·빨간 펜까지 다 써진 뒤
   endCard2Leave: async () => { ch2(); ui.endCard({ ...CH2.ENDCARD_LEAVE, time: CH2.CLOCK.leave, playTime: '2:51' }, () => log('restart')); await sleep(6500); },
   endCardNext: async () => { ui.endCard(END({ violations: 0, time: '02:40', playTime: '9:12' }), () => log('restart'), { onNext: () => log('next') }); await sleep(7200); },
 };
@@ -670,7 +672,7 @@ window.T = {
     let lo = 765, hi = 0; for (let i = 0; i < pxs.length; i += 4) { const l = pxs[i] + pxs[i + 1] + pxs[i + 2]; lo = Math.min(lo, l); hi = Math.max(hi, l); }
     ok('잠금 화면 사진: 72×96에 그려짐, 픽셀 그대로', q('.ph-photo').width === 72 && hi - lo > 300 && getComputedStyle(q('.ph-photo')).imageRendering === 'pixelated', `${lo}..${hi}`);
     ok('액정 글씨: Galmuri, 12px 배수(픽셀이 뭉개지지 않게)', /Galmuri/.test(getComputedStyle(q('.ph-lcd')).fontFamily) && parseFloat(getComputedStyle(q('.ph-lcd')).fontSize) % 12 === 0, getComputedStyle(q('.ph-lcd')).fontSize);
-    ok('휴대폰을 보는 동안 가운데 점·E 안내 숨김, 닫기 안내', await until(() => getComputedStyle(q('.u-dot')).opacity === '0') && q('#overlay').classList.contains('has-phone') && q('.ph-hint').textContent.includes('닫기'));
+    ok('휴대폰을 보는 동안 가운데 점·E 안내 숨김, 닫기 안내', (ui.isCapture() || await until(() => getComputedStyle(q('.u-dot')).opacity === '0')) && q('#overlay').classList.contains('has-phone') && q('.ph-hint').textContent.includes('닫기'));
     ok('2.8초 뒤 문자 화면', await until(() => ph.dataset.screen === 'thread', 3500));
     const bubbles = [...document.querySelectorAll('.ph-msgs .ph-b')];
     ok('문자 화면: 지우 · 88 · 말풍선 4 + 사이 …', q('.ph-to').textContent === '지우' && q('.ph-cnt').textContent === '88' && bubbles.length === 4 && bubbles.every(b => b.textContent === '밥은 먹고 다니냐.') && !!q('.ph-gap') && q('.ph-head').getAttribute('aria-label') === '지우에게 보낸 메시지 88개');

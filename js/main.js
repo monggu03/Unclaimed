@@ -62,8 +62,8 @@ const startNow = () => {
 ui.title(startNow);
 // 이어하기(시작 화면 '이어하기 — 2장 회송', 저장이 { chapter: 2 }일 때만 UI가 보여 줌): 저장된 장이 지금 장이면 바로 시작, 아니면 그 장으로 다시 불러옴
 if (typeof ui.onContinue === 'function') {
-  ui.onContinue(() => {
-    const p = loadProgress();
+  ui.onContinue(saved => {
+    const p = saved && typeof saved === 'object' && saved.chapter ? saved : loadProgress();
     if (p && p.chapter && p.chapter !== chapter.id && CHAPTERS[p.chapter]) goChapter(p.chapter);
     else startNow();
   });

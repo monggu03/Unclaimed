@@ -69,7 +69,7 @@ def main():
     results = []
     try:
         results.append(('UI 페이지', *asyncio.run(page_check('/tests/ui.html', 'window.T.checks()', judge_ui, 120000))))
-        results.append(('소리 페이지', *asyncio.run(page_check('/tests/audio.html', 'window.T.check()', judge_audio, 240000))))
+        results.append(('소리 페이지', *asyncio.run(page_check('/tests/audio.html', 'window.T.check()', judge_audio, 420000))))
         ok, msg, _ = run([sys.executable, 'tests/game_run.py', f'{BASE}/tests/game.html?real=render,world,props'])
         results.append(('게임 로직', ok, msg))
         ok, msg, _ = run([sys.executable, 'tests/game_run.py', f'{BASE}/tests/game.html', '--real', 'render,ui,audio,world,props'])

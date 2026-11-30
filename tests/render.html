@@ -207,14 +207,14 @@ async function buildTrain() {
   // 실제 물건(레이어 0): 좌석 위 신문
   boxAB(12.3, F + S.h, 32.4, 12.7, F + S.h + 0.02, 32.65, M.paper);
   // 바깥: 터널 벽(남 z 32, 북 z 36)·선로 바닥·천장, 어둡게
-  boxAB(-40, -7.2, 31.6, 80, -3.2, 32.0, M.tunnel);
-  boxAB(-40, -7.2, 36.0, 80, -3.2, 36.4, M.tunnel);
-  boxAB(-40, -7.3, 31.6, 80, -7.2, 36.4, M.tunnel);
-  boxAB(-40, -3.2, 31.6, 80, -3.1, 36.4, M.tunnel);
+  // (이름을 붙여 합치지 않음: 실제 월드도 터널 벽은 남·북 따로 — 거울 패스에서 객실 판 밖이라 통째로 빠지는지 확인)
+  const tun = [boxAB(-40, -7.2, 31.6, 80, -3.2, 32.0, M.tunnel), boxAB(-40, -7.2, 36.0, 80, -3.2, 36.4, M.tunnel),
+               boxAB(-40, -7.3, 31.6, 80, -7.2, 36.4, M.tunnel), boxAB(-40, -3.2, 31.6, 80, -3.1, 36.4, M.tunnel)];
+  tun.forEach((t, i) => { t.name = 'tunnel' + i; });
   // 조명: 칸 가운데 PointLight 1개 + 앰비언트(아주 약하게), 터널 등 하나(바깥, 어둡게)
   const mid = (cabX + X1) / 2;
-  fluoro = new THREE.PointLight(0xeef2ff, 7.5, TRAIN.light.dist, 2); fluoro.position.set(mid, TRAIN.light.y, Z.aisle); scene.add(fluoro);
-  ambient = new THREE.AmbientLight(0x8a93a8, 0.35); scene.add(ambient);
+  fluoro = new THREE.PointLight(0xeef2ff, 14, TRAIN.light.dist, 2); fluoro.position.set(mid, TRAIN.light.y, Z.aisle); scene.add(fluoro);
+  ambient = new THREE.AmbientLight(0x8a93a8, 0.6); scene.add(ambient);
   const tunnelLamp = new THREE.PointLight(0xffd9a0, 0.6, 6, 2); tunnelLamp.position.set(30, -4.0, 35.8); scene.add(tunnelLamp);
 
   // 창 띠 유리 두 장(칸 길이 18m × 0.85m, 벽 안쪽 면에서 1cm 바깥) — 월드가 줄 메시와 같은 모양. 기본 재질만 줌(render가 바꿈)
@@ -235,7 +235,8 @@ async function buildTrain() {
   const pillar = (h, col) => { const g = new THREE.Group(); const m = phong(null, { color: col }); const b = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, h * 0.8, 8), m); b.position.y = h * 0.4; const hd = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), m); hd.position.y = h * 0.8 + 0.1; g.add(b, hd); return g; };
   let father = fig('senior');
   if (father && typeof father.userData.setPose === 'function') { try { father.userData.setPose('seated'); } catch (e) {} }
-  ghosts.father = placeFig(father || pillar(1.25, 0x3b4252), ANCHORS.fatherC3, Math.PI);           // 남쪽 좌석, 북쪽을 봄
+  // 남쪽 좌석, 북쪽을 봄. 앵커(fatherC3 x 16.33)는 지우 바로 뒤라 반사에서 지우 몸에 가리기 쉬워, 시험 장면에선 한 자리 옆(17.65)
+  ghosts.father = placeFig(father || pillar(1.25, 0x3b4252), [17.65, ANCHORS.fatherC3[1], ANCHORS.fatherC3[2]], Math.PI);
   ghosts.passenger = placeFig(fig('seated', { faceless: true }) || pillar(1.25, 0x6a5a4a), [9.9, F, 34.78], 0);  // 북쪽 좌석, 남쪽을 봄
   ghosts.guest = placeFig(fig('guest') || pillar(1.9, 0x000000), [14.7, F, 32.95], Math.PI);         // 뒤에 선 것(검정 = 반사 속 구멍)
   let crew = fig('crew') || fig('passenger') || pillar(1.7, 0x2a3040);
@@ -278,7 +279,8 @@ async function buildTrain() {
     TRAIN, ANCHORS, ghosts, planes, glass: { S: glassS, N: glassN },
     mirror: mirrorsOn,
     str(v, side) { for (const s of side ? [side] : ['S', 'N']) r.setMirrorStrength('glass' + s, v); return JSON.stringify(r.mirrors().map(m => [m.id, m.strength])); },
-    glare(side, on) { return r.glare('glass' + side, on); },
+    // 게임(rig)이 하는 대로: 섬광 번짐 + 반사 세기 0.12초에 0 / 거두면 0.6초에 1
+    glare(side, on, base = 1) { r.setMirrorStrength('glass' + side, on ? 0 : base, on ? 0.12 : 0.6); return r.glare('glass' + side, on); },
     // 플레이어 자리: 카메라 + 지우의 반사(crew)가 같이
     at(x, z, yaw = 180, pitch = 0, eye = 1.6) {
       cam.position.set(x, F + eye, z); cam.rotation.set(pitch * D, yaw * D, 0, 'YXZ');
@@ -297,7 +299,29 @@ async function buildTrain() {
       ok('mirror cam 0|2|3', m && m.cam.layers.mask === (1 | (1 << L.eye) | (1 << L.mirror)));
       ok('glass material replaced', glassS.material.name === 'mirrorBack' && glassS.children.some(c => c.name === 'mirrorFront'));
       ok('glass no shadow', glassS.castShadow === false);
-      ok('clipping plane count fixed', r.renderer.clippingPlanes.length === 1);
+      ok('clipping plane count fixed', r.renderer.clippingPlanes.length === 2);
+      // mirrorPos = CH2 §3.4 (남 64.5 − z, 북 70.1 − z)
+      const p = new THREE.Vector3(16.33, -4.8, 32.5);
+      ok('mirrorPos S', Math.abs(r.mirrorPos(p, 'glassS').z - (64.5 - 32.5)) < 1e-6);
+      ok('mirrorPos N', Math.abs(r.mirrorPos(p, 'glassN').z - (70.1 - 32.5)) < 1e-6);
+      // 법선을 반대로 줘도 객실 쪽으로 맞춤
+      const flipped = planes[0].plane.clone().negate();
+      r.addMirror({ id: 'glassS', mesh: glassS, plane: flipped, clip: planes[0].inner });
+      r._tickMirrors(0);
+      ok('plane orientation (flipped input)', [...r._mirrors.values()].find(m => m.id === 'glassS').pl.normal.z > 0.99);
+      r.addMirror({ id: 'glassS', mesh: glassS, plane: planes[0].plane, clip: planes[0].inner });
+      // centerHit: 창 사이 기둥 → null, 창 → 그 유리, 6m 밖 → null
+      const save = [cam.position.clone(), cam.rotation.clone()];
+      extraT.at(13.0, Z.aisle, 180, -4); ok('centerHit pillar → null', r.centerHit([glassS, glassN]) === null);
+      extraT.at(16.9, Z.aisle, 180, -6); ok('centerHit window → N', r.centerHit([glassS, glassN]) === glassN);
+      extraT.at(16.9, Z.aisle, 0, -6); ok('centerHit window → S', r.centerHit([glassS, glassN]) === glassS);
+      ok('centerHit maxDist', r.centerHit([glassS, glassN], 0.5) === null);
+      cam.position.copy(save[0]); cam.rotation.copy(save[1]); r.snap();
+      // 지우면 원래 재질로
+      const orig = new THREE.MeshBasicMaterial(), gm = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), orig); scene.add(gm);
+      r.addMirror({ id: 'tmp', mesh: gm }); const had = gm.material !== orig;
+      r.removeMirror('tmp'); ok('removeMirror restores', had && gm.material === orig && gm.children.length === 0);
+      scene.remove(gm);
       return out;
     },
   });
@@ -312,11 +336,14 @@ async function buildTrain() {
       r.setOccluders(world.occluders);
       const mp = typeof world.mirrorPlanes === 'function' ? world.mirrorPlanes() : [];
       for (const p of mp) r.addMirror({ id: 'glass' + p.side, mesh: p.mesh, plane: p.plane, clip: p.inner });
-      const g2 = {};
-      for (const k of ['father', 'guest', 'crew']) { g2[k] = ghosts[k].clone(); toLayer(g2[k], r.layers.mirror); s2.add(g2[k]); }
-      extraT.world = world; extraT.worldMirrors = mp.map(p => p.side); extraT.ghosts = Object.assign({}, ghosts, g2);
-      ghosts.crew = g2.crew;
+      for (const k in ghosts) s2.add(ghosts[k]);          // 시험 인물(레이어 3)을 실제 월드 장면으로 옮김
+      if (world.zones) for (const z of ['c3', 'c2', 'c1']) if (world.zones[z] && world.zones[z].setOn) world.zones[z].setOn(true);
+      if (world.zones && world.zones.platform && world.zones.platform.setOn) world.zones.platform.setOn(false);
+      extraT.world = world; extraT.worldMirrors = mp.map(p => p.side);
+      extraT.str = (v, side) => { for (const s of side ? [side] : ['S', 'N']) r.setMirrorStrength('glass' + s, v); return JSON.stringify(r.mirrors().map(m => [m.id, m.strength])); };
+      extraT.mirror = (on, res) => { for (const p of mp) { if (on) r.addMirror({ id: 'glass' + p.side, mesh: p.mesh, plane: p.plane, clip: p.inner, res: res || undefined }); else r.removeMirror('glass' + p.side); } return r.mirrors().map(m => m.id).join(','); };
       extraT.hit = () => { const h = r.centerHit([world.glass && world.glass.S, world.glass && world.glass.N], 6); return h ? (h === world.glass.S ? 'S' : 'N') : null; };
+      extraT.scene = s2;
     } catch (e) { extraT.worldError = String(e && e.message || e); console.warn('train.js 없음/깨짐', e); r.setScene(scene); }
   }
 }

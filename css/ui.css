@@ -374,7 +374,7 @@ output { min-width: 3.4em; font: 12px/1 var(--f-num); color: var(--mut); }
 .c-red svg { width: 1.25em; height: .75em; flex: none; }
 /* 긴 메모(2장): 오른쪽 여백을 넓히고 메모를 여백 안에 두 줄로. 화살표는 첫 줄에서 그 줄을 가리킴 */
 .c-paper.note-wide { --mr: 13.2cqw; }
-.c-paper.note-wide .c-red { align-items: flex-start; top: -.55em; right: calc(-1 * var(--mr) + .5cqw); rotate: -5deg; font-size: 1.8em; line-height: 1.02; }
+.c-paper.note-wide .c-red { align-items: flex-start; top: -.55em; right: calc(-1 * var(--mr) + .5cqw); rotate: -5deg; font-size: min(1.8em, 2.05cqw); line-height: 1.02; }   /* 작은 화면(본문 13px 바닥)에서도 여백 안에 */
 .c-paper.note-wide .c-red svg { margin-top: .2em; width: 1.05em; }
 .c-red .c-rt { display: flex; flex-direction: column; }
 .c-red .c-rt span + span { margin-left: .35em; }

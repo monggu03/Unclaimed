@@ -22,9 +22,15 @@ function* pa(g, line, o) { g.sfx('paChime', { volume: 0.8 }); yield 1.0; yield g
 // 출입문 차임: 위반 1+면 둘째 음이 반음 틀어짐(소리 모듈) — 소리 자막도
 function doorChime(g) { g.sfx('doorChime'); if (g.state.violations >= 1) g.caption('차임이 어긋나게 울린다', 2200); }
 // 탑승: 들고 온 1장 수칙지 7번('막차 이후 들어오는 열차에는 절대 타지 마시오')에 빨간 줄 엿보기 — 위반 수는 그대로
+// ui.ruleBroken(n)은 지금 장 수칙지(useChapter)의 줄을 그리므로, 그 한 번만 1장 수칙지로 바꿔 끼웠다가 되돌린다(장 번호는 그대로)
 function peekCh1Seven(g) {
-  const ui = g.ui, line = RULEBOOK1.lines.find(l => l.n === 7);
-  try { ui.ruleBroken(7, { rulebook: RULEBOOK1, line, self: true }); } catch (e) { console.error('[ch2] ruleBroken', e); }
+  const ui = g.ui, line = RULEBOOK1.lines.find(l => l.n === 7), n = g.chapter.id;
+  const swap = typeof ui.useChapter === 'function';
+  try {
+    if (swap) ui.useChapter({ RULEBOOK: RULEBOOK1 }, { n });
+    ui.ruleBroken(7, { rulebook: RULEBOOK1, line, self: true });
+  } catch (e) { console.error('[ch2] ruleBroken', e); }
+  finally { if (swap) ui.useChapter({ RULEBOOK: g.data.RULEBOOK }, { n }); }
   if (g.clipOpen()) g.refreshClipboard();
   g.log('peek ch1 seven');
 }
@@ -35,9 +41,9 @@ function decideSeat(g, name, pos, yaw, from) {
   g.run(function* () {
     yield g.until(() => !g.visAny(head));
     if (from) g.remove(from);
-    const s = g.place(name, kind, [pos.x, TRAIN.floorY, pos.z], { yaw, persist: true, pose: kind === 'guest' ? 'stoop' : undefined, figOpts: kind === 'seated' ? { faceless: true } : undefined });
+    const s = g.place(name, kind, [pos.x, TRAIN.floorY, pos.z], { yaw, persist: true, pose: kind === 'guest' ? 'stoop' : undefined, figOpts: kind === 'seated' ? { faceless: true, seat: 'train' } : undefined });
     s.decided = true;
-    if (kind === 'seated' && s.obj.userData.setPose) s.obj.userData.setPose('seated');
+    if (kind === 'seated' && s.obj.userData.setPose) s.obj.userData.setPose('train');   // 원점 = 좌석 한가운데 바닥
     g.log('seat decided', name, kind);
     watchSeat(g, name);
   }, 'persist');
@@ -83,6 +89,7 @@ function watchWindow(g, key, targets, when, onViolate) {
     },
     onViolate: who => { const w = g.watchOf && g.watchOf('empty:' + key); if (w) w.fired = true; if (onViolate) onViolate(who); },
     linked: () => { const w = g.watchOf && g.watchOf('empty:' + key); return !!(w && w.fired); },
+    defer: () => { const w = g.watchOf && g.watchOf('empty:' + key); return !!(w && !w.fired && w.value > 0.5); },   // 빈자리 자체를 비추는 중이면 수칙 1이 더 구체적
   });
 }
 // 반사 전용 인물(slot) — 안 보일 때만 놓음
@@ -150,11 +157,11 @@ function* climax(g) {
   g.objective(null);
   g.flags.phone = 'placed'; g.syncProps();
   g.sfx('paper', { volume: 0.3 });
-  g.phoneShow(PHONE);
-  if (g.ui.phone && typeof g.ui.phone.read === 'function') { try { g.ui.phone.read(); } catch (e) { /* */ } }
+  // 두는 순간 휴대폰 화면이 2초 뜨고 마지막 메시지의 '1'이 사라짐(UI가 스스로 올라왔다 내려감)
+  g.phoneHide();
+  if (g.ui.phone && typeof g.ui.phone.read === 'function') { try { g.ui.phone.read(PHONE, { time: CLOCK.b0336 }); } catch (e) { console.error('[ch2] phone.read', e); } }
   g.log('phone read');
   yield 2.2;
-  g.phoneHide();
   g.unwatch('empty:fatherC1');                         // 사건 동안은 수칙 5가 뒤의 줄(좌석·창 판정 쉼)
   g.audio.silence(0.7); yield 0.7;                     // 큰 사건 직전 무음
   g.blink([g.car()], 0.2);                             // 객실등 0.2초 깜빡
@@ -305,14 +312,13 @@ export const BEAT_DEFS = {
       doorChime(g); yield 0.6;
       g.closeDoors(); g.sfx('doorClose'); g.caption('문이 닫힌다', 1400);
       yield 1.2;
-      // 문이 닫히고 열차가 떠남: 모터가 올라가며 멀어짐(화면은 그 사이 어두워짐)
+      // 문이 닫히고 열차가 떠남(trainFar away — 승강장에서 듣는 멀어지는 열차). 화면은 그 사이 어두워짐
       g.trainSound(false);
+      const c3 = TRAIN.cars.c3;
+      g.sfx('trainFar', { away: true, from: { x: (c3.x0 + c3.x1) / 2, y: TRAIN.floorY + 1.2, z: TRAIN.z.aisle }, to: { x: 120, y: TRAIN.floorY + 1.2, z: TRAIN.z.aisle } });
+      yield 1.5;
       g.fadeBlack(true, 2600);
-      const A = g.audio;
-      for (let i = 0; i <= 30; i++) { if (typeof A.train === 'function') A.train({ speed: i * 0.4, bridge: false, idle: false }); yield 0.1; }
-      if (typeof A.train === 'function') A.train(null);
-      g.sfx('trainFar', { volume: 0.5, away: true });
-      yield 2.0;
+      yield 4.6;
       g.ui.timeCard(CLOCK.leave, 2600); g.ui.clock(CLOCK.leave); yield 3.0;
       g.sfx('trainFar');                               // 첫차
       g.caption('아래에서 열차가 들어온다', 2400);
@@ -405,7 +411,7 @@ export const BEAT_DEFS = {
       for (const n of ['seatBlobA', 'seatBlobB', 'seatBlobC']) watchSeat(g, n, { onViolate: () => blobDecide(g, n) });
       // 통로 덩어리: 비춰도 됨 → 정해짐(위반 0 우산, 1 바닥에 앉은 사람, 2 웅크린 손님)
       if (!g.slot('aisleBlob')) g.place('aisleBlob', 'blob', g.A('aisleBlob'), { yaw: EAST, persist: true, decide: ['lostItem', 'seated', 'guest'], decideMax: 9,
-        onDecide: kind => { const s = g.slot('aisleBlob'); if (s && kind === 'guest' && s.obj.userData.setPose) s.obj.userData.setPose('stoop'); } });
+        onDecide: kind => { const s = g.slot('aisleBlob'); if (!s || !s.obj.userData.setPose) return; if (kind === 'guest') s.obj.userData.setPose('stoop'); if (kind === 'seated') s.obj.userData.setPose('floor'); } });   // 바닥에 앉은 사람 / 웅크린 손님
       g.crowd();                                        // 4초 '만석' 인물을 미리(숨겨 둠)
     },
     *script(g) {
@@ -417,7 +423,7 @@ export const BEAT_DEFS = {
       // 20초: 방송 차임 → 손님 방송(레이저 자막) → 8초 뒤 둘째
       g.run(function* () {
         yield g.until(() => g.state.t - L.t0 >= 20);
-        g.sfx('paChime', { volume: 0.8 }); yield 1.0;
+        g.sfx('paChime', { volume: 0.8, clean: true }); yield 1.0;   // 손님 방송: 차임부터 히스 없이 지나치게 깨끗하게
         L.fakeT = g.state.t; g.log('fakeCall1');
         yield g.say(SCRIPT.fakeCall1);
         yield 8.0;
@@ -427,9 +433,9 @@ export const BEAT_DEFS = {
       g.run(function* () {
         yield g.until(() => g.state.t - L.t0 >= 50);
         g.flags.c2flash = true; g.showCrowd(true); g.sfx('flicker', { volume: 0.6 }); g.log('c2 flash');
-        watchWindow(g, 'crowd', () => g.crowd().map(c => ({ p: g.vec([c.obj.position.x, SEAT_Y, c.obj.position.z]), obj: c.obj, seat: c.seat })),
+        watchWindow(g, 'crowd', () => g.crowd().map(c => ({ p: c.head(), seat: c.seat, c })),
           () => g.flags.c2flash && g.car() === 'c2',
-          who => { if (who && who.seat) { who.obj.visible = false; decideSeat(g, 'seat:crowd', who.seat, who.seat.yaw, null); } });
+          who => { if (who && who.seat) { who.c.hide(true); decideSeat(g, 'seat:crowd', who.seat, who.seat.yaw, null); } });   // 그 승객은 창에서 빠지고 실제 좌석에
         yield 4.0;
         g.flags.c2flash = false; g.sfx('flicker', { volume: 0.5 });
         yield 0.05;
@@ -461,9 +467,12 @@ export const BEAT_DEFS = {
       g.arrive('angol'); g.sfx('brake', { volume: 0.8 });
       // 2호차 문④ 바로 밖에 남자(서 있음, 얼굴이 매끈) — 승강장과 같이 미끄러져 들어와 섬. 스스로 들어오지 않는다
       const dm = g.A('doorman');
-      const ahead = () => { const v = g.trainSpeed(); return v * v / (2 * 1.0); };   // 남은 감속 거리(RUN.decel)
-      g.place('doorman', 'faceless', [dm.x + ahead(), dm.y, dm.z], { yaw: SOUTH });
-      yield g.until(() => { const d = g.slot('doorman'); if (d) d.obj.position.x = dm.x + (g.stopped() ? 0 : ahead()); return g.stopped(); }, 40);
+      // 남자는 역의 일부: 역(world.stops.angol)과 같이 안개 너머에서 미끄러져 들어와 섬(역 그룹이 아직 안 보이면 같이 숨김)
+      const off = () => g.stopOffset('angol');
+      const follow = () => { const d = g.slot('doorman'), o = off(); if (!d) return; d.obj.visible = o != null; if (o != null) d.obj.position.x = dm.x + o; };
+      g.place('doorman', 'faceless', [dm.x + (off() ?? 200), dm.y, dm.z], { yaw: SOUTH }); follow();
+      g.run(function* () { while (!L.departed) { follow(); yield; } });
+      yield g.until(() => g.stopped(), 40);
       yield 0.6;
       doorChime(g); g.openDoors('N'); g.sfx('doorOpen'); g.caption('문이 열린다', 1400);
       L.stopT = g.state.t;
@@ -495,14 +504,15 @@ export const BEAT_DEFS = {
       // 닫히면 남자가 유리 너머 "…다음 차는 언제 와요?" — 열차가 떠나며 멀어짐
       if (g.slot('doorman') && !L.boarded) g.say(SCRIPT.doormanLeft, { pos: headOf(g, 'doorman', 1.55), where: SCRIPT.doormanLeft.where });
       yield 1.5;
+      L.departed = true;
       g.depart();
       g.run(function* () {                              // 남자는 승강장과 같이 −x로 흘러가다 안 보일 때 사라짐
-        const s0 = g.runState().s;
+        const x0 = g.A('doorman').x;
         for (;;) {
           const d = g.slot('doorman'); if (!d) return;
-          const dx = g.runState().s - s0;
-          d.obj.position.x = g.A('doorman').x - dx;
-          if (dx > 60 && !g.visAny(headOf(g, 'doorman', 1.55))) { g.remove('doorman'); return; }
+          const o = g.stopOffset('angol');
+          if (o != null) d.obj.position.x = x0 + o;
+          if ((o == null || o < -60) && !g.visAny(headOf(g, 'doorman', 1.55))) { g.remove('doorman'); return; }
           yield;
         }
       }, 'persist');
@@ -630,8 +640,8 @@ function doormanBoards(g, L) {
     const sh = g.vec([seat.x, SEAT_Y, seat.z]);
     yield g.until(() => !g.visAny(headOf(g, 'doorman', 1.55)) && !g.visAny(sh));
     g.remove('doorman');
-    const s = g.place('doormanSeat', 'seated', [seat.x, TRAIN.floorY, seat.z], { yaw: seat.yaw, persist: true, figOpts: { faceless: true } });
-    if (s.obj.userData.setPose) s.obj.userData.setPose('seated');
+    const s = g.place('doormanSeat', 'seated', [seat.x, TRAIN.floorY, seat.z], { yaw: seat.yaw, persist: true, figOpts: { faceless: true, seat: 'train' } });
+    if (s.obj.userData.setPose) s.obj.userData.setPose('train');
     g.flags.doormanIn = true;
     g.log('doorman seated');
     watchSeat(g, 'doormanSeat');

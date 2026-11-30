@@ -297,6 +297,8 @@ function seated(opts = {}) {
   g.add(head);
   g.userData.face = head; g.userData.hasEyes = false; g.userData.headY = J.head.y; g.userData.height = J.head.y + 0.12;
   shadeAll(g);
+  // 2장: setPose('train' | 'floor' | 'bench') — 처음 부를 때 만듦(1장 벤치 몸은 그대로)
+  procPoseSet(g, 'bench', { train: () => seatedProc2({ mode: 'train' }), floor: floorProc });
   return g;
 }
 
@@ -807,6 +809,18 @@ function mhFigure(kind, opts = {}) {
     apply(null);
     if (kind !== 'seated') g.userData.setWalk = walker(R, g, kind);
   }
+  if (kind === 'seated') { // 2장: setPose('bench'(1장 벤치, 처음 모양) | 'train'(2장 좌석, 원점 = 좌석 한가운데 바닥) | 'floor'(통로 바닥에 주저앉음))
+    g.userData.pose = 'bench';
+    g.userData.setPose = pose => {
+      resetRig(R);
+      if (pose === 'train') { sitOn(R, SIT.slump); g.userData.seat = 'train'; }
+      else if (pose === 'floor') { floorSit(R); g.userData.seat = 'floor'; }
+      else { pose = 'bench'; POSES.seated(R); delete g.userData.seat; }
+      settle(R, g, 'seated', null);
+      g.userData.height = pose === 'bench' ? V.meta.height : g.userData.headY + 0.14;
+      g.userData.pose = pose;
+    };
+  }
   if (kind === 'senior') { // 2장: setPose('seated' | 'stand') — 좌석(0.42m, 원점 = 좌석 한가운데 바닥)에 앉은 아버지
     g.userData.pose = 'stand';
     g.userData.setPose = pose => {
@@ -1174,35 +1188,71 @@ function seatedProc2(o) {
   shadeAll(g);
   return g;
 }
-// 절차적 인물에 앉은 자세를 붙임(처음 setPose('seated')에서 만듦). 서 있는 몸과 앉은 몸을 바꿔 보임
-function procSeatPose(g, build) {
-  const stand = [...g.children], u0 = { face: g.userData.face, headY: g.userData.headY, height: g.userData.height };
-  let seat = null;
-  g.userData.pose = 'stand';
+// 절차적 인물에 다른 자세 몸을 붙임(처음 setPose(이름)에서 만듦). 원래 몸(base)과 바꿔 보임
+function procPoseSet(g, base, builders) {
+  const orig = [...g.children], u0 = { face: g.userData.face, headY: g.userData.headY, height: g.userData.height }, made = {};
+  g.userData.pose = base;
   g.userData.setPose = pose => {
-    const sit = pose === 'seated';
-    if (sit && !seat) { seat = build(); seat.name = 'seatedBody'; adoptLayer(g, seat); g.add(seat); }
-    for (const c of stand) c.visible = !sit;
-    if (seat) seat.visible = sit;
-    const u = sit ? seat.userData : u0;
+    if (!builders[pose]) pose = base;
+    if (pose !== base && !made[pose]) { made[pose] = builders[pose](); made[pose].name = 'pose:' + pose; adoptLayer(g, made[pose]); g.add(made[pose]); }
+    for (const c of orig) c.visible = pose === base;
+    for (const k in made) made[k].visible = k === pose;
+    const u = pose === base ? u0 : made[pose].userData;
     g.userData.face = u.face; g.userData.headY = u.headY; g.userData.height = u.height;
-    g.userData.pose = sit ? 'seated' : 'stand';
-    if (sit) g.userData.seat = 'train'; else delete g.userData.seat;
+    g.userData.pose = pose;
+    if (pose === base) delete g.userData.seat; else g.userData.seat = u.seat;
   };
+}
+const procSeatPose = (g, build) => procPoseSet(g, 'stand', { seated: build });
+// 바닥에 주저앉음(2장 통로 덩어리가 위반 1일 때): 무릎을 세우고 두 손을 무릎에, 등이 굽고 고개를 떨굼. 원점 = 엉덩이와 발 사이 바닥, 앞 -z
+function floorSit(R) {
+  const V = R.V, dom = domBones(V), skirt = skirtMask(V), pos = V.geo.attributes.position, w = _vw, sides = [['L', -1], ['R', 1]];
+  rot(R, 'hips', 0.3); rot(R, 'spine', -0.32); rot(R, 'chest', -0.3); rot(R, 'neck', -0.25); rot(R, 'head', -0.55, 0, 0.08);
+  const hip0 = R.bones.hips.position.clone();
+  let y = 0.16;
+  for (let it = 0; it < 4; it++) {   // 엉덩이 밑이 바닥(0)에 닿게: 다리를 다시 풀 때마다 높이를 고쳐 잼
+    R.bones.hips.position.set(hip0.x, y, hip0.z + 0.22);
+    for (const [s, sx] of sides) legIK(R, s, V3(sx * 0.15, footDrop(V, s), -0.36), V3(sx * 0.25, 1, -0.5));
+    R.mesh.updateMatrixWorld(true);
+    let minY = Infinity;
+    for (let i = 0; i < pos.count; i++) { const b = dom[i]; if ((b === 'hips' || b === 'thigh.L' || b === 'thigh.R') && !skirt[i]) { R.mesh.getVertexPosition(i, w); minY = Math.min(minY, w.y); } }
+    y -= minY;
+  }
+  R.bones.hips.position.y = y;
+  for (const [s, sx] of sides) { const kn = mp(R.bones['shin.' + s]); armIK(R, s, kn.clone().add(V3(sx * 0.02, 0.07, 0.04)), V3(sx, -0.4, 0.5), V3(-sx * 0.3, -0.7, -0.6)); }
+}
+function floorProc() {
+  const g = new THREE.Group(), d = Object.assign({}, ADULT, { chestR: 0.2, waistR: 0.17 });
+  const pel = V(0, 0.16, 0.18), up = V(0, Math.cos(0.45), -Math.sin(0.45)), chest = pel.clone().addScaledVector(up, d.torso);
+  const neckTop = chest.clone().addScaledVector(up, 0.02 + d.neck).add(V(0, -0.01, -0.03));
+  const J = { pel, chest, neckTop, headRx: 0.7, headRz: 0.06, headRy: 0, arms: [], legs: [] };
+  J.head = neckTop.clone().add(V(0, d.headR * 1.1 * Math.cos(0.7), -d.headR * 0.9 * Math.sin(0.7)));
+  for (const s of [1, -1]) {
+    const hip = V(s * 0.1, 0.14, 0.18), kn = V(s * 0.12, 0.42, -0.12), an = V(s * 0.14, 0.08, -0.36);
+    const sh = chest.clone().add(V(s * d.shW, -0.03, 0)), wr = kn.clone().add(V(s * 0.02, 0.06, 0.03));
+    J.arms.push({ sh, el: elbowOf(sh, wr, d.upper, d.fore, V(s, -0.4, 0.5)), wr, tip: wr.clone().add(V(-s * 0.03, -0.05, -0.1)) }); J.legs.push({ hip, kn, an });
+  }
+  const P = bodyGeo(J, d, { footFwd: -0.07 });
+  meshes(g, [[cloth('#2f3438', 'plain'), P.top], [cloth('#26272c', 'plain'), P.bottom], [plainM(0x806a5d), P.skin], [plainM(0x141414), P.shoes]]);
+  const head = makeHead(J, d, faceM('plain')); g.add(head);
+  Object.assign(g.userData, { face: head, headY: J.head.y, height: J.head.y + 0.12, seat: 'floor' });
+  shadeAll(g);
+  return g;
 }
 
 // ── 손님 'stoop': 가슴부터 꺾여 숙이고(굽은 등), 목을 앞으로 빼 고개를 들고 옆으로 꺾음 — 머리(판정점)가 1.4m, 플레이어 어깨 높이.
 //    머리는 몸의 왼쪽(-x)으로 조금 비켜 있어(userData.headSide), 0.5m 뒤에 같은 쪽을 보고 서면 어깨 너머로 얼굴이 나란히 온다. 긴 팔은 몸과 상관없이 바로 아래로 늘어짐.
 const STOOP_HEAD = 1.4;
 function stoopAt(R, k) {
-  rot(R, 'spine', -0.2 * k, 0, 0.05 * k);
-  rot(R, 'chest', -0.75 * k, 0.06 * k, 0.12 * k);
-  rot(R, 'neck', 0.25 * k, 0, 0.05 * k);
+  rot(R, 'spine', -0.2 * k, 0, 0.06 * k);
+  rot(R, 'chest', -0.75 * k, 0.06 * k, 0.16 * k);
+  rot(R, 'neck', 0.25 * k, 0, 0.16 * k);          // 목을 옆으로 빼서 머리가 어깨선 밖으로(반사 128×48에서 머리가 팔과 따로 한 덩어리로 읽히게)
   rot(R, 'head', 0.45 * k, -0.12, 0.42);
+  // 팔은 바로 아래로, 조금 안쪽·뒤로(지우 몸 뒤에 숨고 손끝만 무릎 옆에 비침)
   for (const [s, sx] of [['L', -1], ['R', 1]]) {
-    aim(R, 'upperarm.' + s, R.V.dir['upperarm.' + s], V3(sx * 0.07, -1, 0.02));
-    aim(R, 'forearm.' + s, R.V.dir['forearm.' + s], V3(sx * 0.03, -1, 0.04));
-    aim(R, 'hand.' + s, R.V.dir['hand.' + s], V3(sx * 0.02, -1, 0.02));
+    aim(R, 'upperarm.' + s, R.V.dir['upperarm.' + s], V3(-sx * 0.03, -1, 0.07));
+    aim(R, 'forearm.' + s, R.V.dir['forearm.' + s], V3(-sx * 0.05, -1, 0.05));
+    aim(R, 'hand.' + s, R.V.dir['hand.' + s], V3(-sx * 0.02, -1, 0.03));
   }
 }
 function applyStoop(R, g) {
@@ -1477,13 +1527,16 @@ function crowdGeos() {
   return CROWD;
 }
 function defaultCrowd(n) { const out = []; for (let i = 0; i < n; i++) { const row = i % 2, k = Math.floor(i / 2); out.push([-3.15 + k * 0.45, 0, row ? 1.15 : -1.15, row ? 0 : Math.PI]); } return out; }
-// opts: { count, positions: [[x, y(바닥), z, yaw], …](그룹 기준, 좌석 원점 규칙), capIndex(1985 제모 자리 — 생략하면 한 자리를 고름, null이나 -1이면 없음) }
+// opts: { count, positions: [[x, y(바닥), z, yaw], …](그룹 기준, 좌석 원점 규칙), capIndex(1985 제모 자리), cap:'1985'(capIndex 없이 주면 한 자리를 고름) }
+//   권장: 한 번 불러 positions로 30명(draw call 4). positions 없이 count도 없으면 원점에 1명(그룹 위치·회전으로 좌석에 놓음 — 사람마다 따로 만들면 draw call도 사람 수만큼).
+//   positions 없이 count만 주면 마주 보는 두 줄(z ±1.15, 0.45m 간격 — 통로 가운데에 그룹을 두면 2장 좌석 깊이와 맞음).
 function crowdSeated(opts = {}) {
   const G = crowdGeos();
-  let seats = Array.isArray(opts.positions) && opts.positions.length ? opts.positions : defaultCrowd(opts.count > 0 ? opts.count | 0 : 30);
+  const given = Array.isArray(opts.positions) && opts.positions.length;
+  let seats = given ? opts.positions : opts.count > 1 ? defaultCrowd(opts.count | 0) : [[0, 0, 0, 0]];
   const n = Math.max(0, Math.min(seats.length, opts.count != null && opts.count >= 0 ? opts.count | 0 : seats.length));
   seats = seats.slice(0, n).map(s => [+s[0] || 0, +s[1] || 0, +s[2] || 0, +s[3] || 0]);
-  const capIndex = opts.capIndex === undefined ? (opts.cap === null || opts.cap === false ? -1 : Math.floor(n * 0.37)) : (opts.capIndex === null ? -1 : opts.capIndex | 0);
+  const capIndex = opts.capIndex != null ? opts.capIndex | 0 : opts.cap ? Math.floor(n * 0.37) : -1;
   const g = new THREE.Group(); g.name = 'crowdSeated';
   const kindOf = i => i === capIndex ? 'A' : (h => h < 0.5 ? 'A' : h < 0.75 ? 'B' : 'C')(hash01(i * 3 + 1));
   const by = { A: [], B: [], C: [] }, kinds = new Array(n), mats = new Array(n), meshOf = {}, slot = new Array(n);

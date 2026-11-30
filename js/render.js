@@ -185,6 +185,8 @@ const GLARE_UP = 0.12, GLARE_DOWN = 0.6;      // 섬광(흰 번짐): 0.12초에 
 // 반사 밝기: 정면 F0, 스칠수록 F90 쪽으로(유리 프레넬을 과장 — 칸 끝을 보면 창이 더 거울 같아짐). 약간 차가운 유리 색
 export const MIRROR_LOOK = { f0: 0.42, f90: 0.9, pow: 3.0, tint: [0.9, 0.97, 1.0] };
 const NO_CLIP = new THREE.Plane(new THREE.Vector3(0, 1, 0), 1e5);   // 아무것도 자르지 않는 평면(아래 '클리핑 평면 수' 주석)
+const FAR_MARGIN = 0.15;                      // 건너편 면(마주 보는 거울)에서 이만큼 바깥까지가 객실(건너편 벽 두께 + 유리 1cm)
+const ENDS_MARGIN = 0.7;                      // 유리 띠 길이 방향 끝에서 이만큼 너머(칸 끝 벽·연결문·연결 통로 0.6m까지)는 반사에 넣음, 그 밖(옆 칸)은 뺌
 
 const MIRROR_VERT = /* glsl */`
 uniform mat4 tm;
@@ -220,7 +222,7 @@ void main(){
   }
   if (glare > .001) {               // 손전등 섬광: 작은 뜨거운 점 + 우윳빛 번짐 + 면 전체가 조금 하얘짐
     float d = distance(vW, glareC);
-    col += glare * vec3(1.0, .95, .86) * (2.2 * exp(-d * d / .006) + .55 * exp(-d * d / .16) + .16 * exp(-d / .9) + .035);
+    col += glare * vec3(1.0, .95, .86) * (2.2 * exp(-d * d / .006) + .5 * exp(-d * d / .16) + .07 * exp(-d / .9) + .012);
   }
   gl_FragColor = vec4(col, 1.0);
 }`;
@@ -239,6 +241,11 @@ function reflectMatrix(out, n, c) {
     -2 * y * x, 1 - 2 * y * y, -2 * y * z, -2 * c * y,
     -2 * z * x, -2 * z * y, 1 - 2 * z * z, -2 * c * z,
     0, 0, 0, 1);
+}
+// AABB(중심 ctr, 반 크기 half)가 평면의 음수 쪽(거리 < k)에 통째로 있나
+function outside(p, c, k) {
+  const n = p.normal;
+  return n.x * c.ctr.x + n.y * c.ctr.y + n.z * c.ctr.z + p.constant + Math.abs(n.x) * c.half.x + Math.abs(n.y) * c.half.y + Math.abs(n.z) * c.half.z < k;
 }
 // 숨김(부모 포함)·장면에서 빠진 메시는 그리지 않음
 function shownIn(o, scene) {
@@ -346,10 +353,11 @@ export class Renderer {
     // 거울(2장). 하나도 없으면 render()는 1장과 똑같이 돈다(비용 0)
     this._mirrors = new Map();
     this._mirrorSeq = 0;
-    this._noClip = [NO_CLIP];
-    this._mirrorPlanes = [NO_CLIP];
+    this._noClip = [NO_CLIP, NO_CLIP];
+    this._mirrorPlanes = [NO_CLIP, NO_CLIP];
     this.mirrorSmooth = true;      // 손전등 원 안(480×270)에서 반사를 쌍선형으로 부드럽게(false면 원 밖과 같은 최근접 덩어리)
-    this.mirrorStats = { passes: 0, calls: 0 };   // 읽기용: 지난 프레임 거울 패스 수, 그 패스들의 드로콜
+    this.mirrorStats = { passes: 0, calls: 0, culled: 0 };   // 읽기용: 지난 프레임 거울 패스 수, 그 패스들의 드로콜, 객실 밖이라 뺀 물체 수
+    this._aabb = new WeakMap(); this._slabList = [];
   }
 
   // ───────── 장면 ─────────
@@ -602,7 +610,9 @@ export class Renderer {
   //  plane 거울면(THREE.Plane, 월드). 법선 방향은 아무래도 됨: clip 쪽(없으면 카메라 쪽)을 객실 쪽으로 봄. 없으면 메시의 +z 면
   //  clip  객실 안쪽만 남기는 평면 — 거울 패스 동안 renderer.clippingPlanes = [clip]. plane·clip은 참조로 들고 있어 월드가 고치면 따라감
   // 카메라가 거울면 바깥쪽(객실 밖, 예: 탑승 전 승강장)에 있거나, 유리가 화면에 없거나, 세기가 0이면 그 면의 패스를 건너뜀
-  addMirror({ id, mesh, plane = null, clip = null, res = [128, 48], strength = 1 } = {}) {
+  //  ends  기본 true: 유리 띠 길이 방향 끝(±ENDS_MARGIN) 너머에 통째로 있는 물체는 반사에서 뺌(옆 칸 — 반사 속 연결문 유리 몇 텍셀뿐인데 패스 비용의 절반).
+  //        띠가 방 전체 길이가 아닌 거울이면 false
+  addMirror({ id, mesh, plane = null, clip = null, res = [128, 48], strength = 1, ends = true } = {}) {
     if (mesh && !mesh.isMesh) { let f = null; mesh.traverse(o => { if (!f && o.isMesh) f = o; }); mesh = f; }
     if (!mesh) throw new Error('addMirror: 유리 메시가 없음');
     id = id != null ? String(id) : 'mirror' + (++this._mirrorSeq);
@@ -627,23 +637,25 @@ export class Renderer {
     front.name = 'mirrorFront';
     const back = new THREE.MeshBasicMaterial({ color: GLASS_TINT, transparent: true, opacity: GLASS_OPACITY, depthWrite: false, side: THREE.DoubleSide });
     back.name = 'mirrorBack';
+    // 투명 + 양면이면 three가 뒷면·앞면 두 번 그리며 side를 바꾸고 needsUpdate → 드로마다 프로그램을 다시 고름. 납작한 띠라 한 번이면 됨
+    front.forceSinglePass = back.forceSinglePass = true;
     const fm = new THREE.Mesh(mesh.geometry, front);
     fm.name = 'mirrorFront'; fm.renderOrder = mesh.renderOrder + 1; fm.layers.mask = mesh.layers.mask;
     fm.castShadow = fm.receiveShadow = false; fm.raycast = () => {}; fm.userData.mirror = id;
     const m = {
-      id, mesh, plane, clip, RW, RH, ox: 0, cam, tm, front, back, fm,
+      id, mesh, plane, clip, RW, RH, ox: 0, cam, tm, front, back, fm, ends: ends !== false, gbox: new THREE.Box3(),
       orig: { material: mesh.material, castShadow: mesh.castShadow },
       base: 1, from: 1, to: 1, rampT: 0, rampDur: 0,
       glareOn: false, g: 0, gc: new THREE.Vector3(), gcSet: false,
-      shown: 1, live: false, pl: new THREE.Plane(), side: 0,
+      shown: 1, live: false, pl: new THREE.Plane(), far: new THREE.Plane(), hasFar: false,
     };
     m.base = m.from = m.to = Math.min(1, Math.max(0, strength == null ? 1 : +strength || 0));
     mesh.material = back; mesh.castShadow = false;
     mesh.add(fm);
     this._mirrors.set(id, m);
     this._layoutMirrors();
-    // 클리핑 평면 수: three는 평면 수가 바뀌면 재질마다 프로그램을 다시 고른다(패스마다 0↔1이면 드로콜마다 비쌈).
-    // 거울이 있는 동안은 일반 패스에도 '아무것도 안 자르는 평면' 하나를 걸어 수를 1로 고정. 거울이 없으면 []로(1장과 똑같음)
+    // 클리핑 평면 수: three는 평면 수가 바뀌면 재질마다 프로그램을 다시 고른다(패스마다 0↔2면 드로콜마다 비쌈).
+    // 거울이 있는 동안은 일반 패스에도 '아무것도 안 자르는 평면' 둘을 걸어 수를 2로 고정. 거울이 없으면 []로(1장과 똑같음)
     this.renderer.clippingPlanes = this._noClip;
     return id;
   }
@@ -722,6 +734,10 @@ export class Renderer {
   // 세기 옮기기·섬광 오르내림·섬광 자리(빛 중심 광선이 거울면에 닿은 점). 검은 화면·CCTV일 때도 시간은 흐름
   _tickMirrors(dt) {
     if (!this._mirrors.size) return;
+    this._tickMirrorsEach(dt);
+    this._pairMirrors();
+  }
+  _tickMirrorsEach(dt) {
     const cam = this.camera;
     cam.getWorldPosition(_cp);
     for (const m of this._mirrors.values()) {
@@ -734,6 +750,7 @@ export class Renderer {
       m.g = m.glareOn ? Math.min(1, m.g + dt / GLARE_UP) : Math.max(0, m.g - dt / GLARE_DOWN);
       m.shown = m.base;
       const pl = this._mirrorPlane(m, m.pl);
+      m.hasFar = false;
       if (m.glareOn) {
         const dn = pl.normal.dot(this._aim);
         if (Math.abs(dn) > 1e-4) {
@@ -746,6 +763,16 @@ export class Renderer {
           }
         }
       }
+    }
+  }
+  // 건너편 경계: 마주 보는(법선이 반대인) 다른 거울면을 FAR_MARGIN만큼 바깥으로 민 평면. 그 너머(건너편 창밖 풍경)는 반사에 넣지 않음.
+  // clip을 월드가 어느 쪽 벽으로 주든(같은 쪽 벽 안쪽 면이든 건너편 벽 바깥 면이든) 객실 판이 양쪽에서 닫힘 (CH2 §3.3 '창밖 풍경이 반사에 들어가지 않는다')
+  _pairMirrors() {
+    for (const m of this._mirrors.values()) {
+      let best = null, bd = -0.98;
+      for (const o of this._mirrors.values()) { if (o === m) continue; const d = m.pl.normal.dot(o.pl.normal); if (d < bd) { bd = d; best = o; } }
+      m.hasFar = !!best;
+      if (best) { m.far.copy(best.pl); m.far.constant += FAR_MARGIN; }
     }
   }
   _mirrorHi(hi) { for (const m of this._mirrors.values()) m.front.uniforms.hi.value = hi && this.mirrorSmooth ? 1 : 0; }
@@ -780,7 +807,7 @@ export class Renderer {
   // 이번 프레임 거울 패스 전부(render() 안, 낮은/높은 패스 앞에서 한 번)
   _renderMirrors() {
     const r = this.renderer, cam = this.camera, scene = this.scene;
-    const st = this.mirrorStats; st.passes = 0; st.calls = 0;
+    const st = this.mirrorStats; st.passes = 0; st.calls = 0; st.culled = 0;
     cam.getWorldPosition(_cp);
     const fl = this.flashlight;
     // 섬광 밝기는 손전등 세기(떨림·dip·power)를 따름. 가까운 면 감쇠(_near)는 눈 적응 흉내라 빼고 봄
@@ -812,19 +839,71 @@ export class Renderer {
     r.setRenderTarget(rt);
     r.clear();                            // 한 번만(칸끼리 겹치지 않으니 깊이도 같이)
     r.autoClear = false;
-    for (const [m, rect] of todo) {
-      const before = r.info.autoReset ? 0 : r.info.render.calls;
-      this._mirrorPass(m, rect);
-      st.calls += r.info.render.calls - before;
-      st.passes++;
+    const objs = this._slabObjects();
+    try {
+      for (const [m, rect] of todo) {
+        // 둘째 패스부터는 three의 프레임 번호를 첫 패스와 같게: 뼈 텍스처·지오메트리 올리기를 프레임당 한 번만
+        if (st.passes > 0) r.info.render.frame--;
+        const before = r.info.autoReset ? 0 : r.info.render.calls;
+        const culled = this._slabCull(m, objs);
+        try { this._mirrorPass(m, rect); } finally { for (const o of culled) o.visible = true; }
+        st.calls += r.info.render.calls - before;
+        st.culled += culled.length;
+        st.passes++;
+      }
+    } finally {
+      r.autoClear = autoClear;
+      let i = 0;
+      for (const m of this._mirrors.values()) m.mesh.visible = hid[i++];
     }
-    r.autoClear = autoClear;
-    let i = 0;
-    for (const m of this._mirrors.values()) m.mesh.visible = hid[i++];
     r.clippingPlanes = this._noClip;
     r.shadowMap.needsUpdate = shadowUpd;
     r.setClearColor(cc, ca);
     scene.background = bg;
+  }
+  // 거울 패스에서 뺄 수 있는 후보: 보이는 메시 중 월드 AABB를 믿을 수 있는 것(자식 있는 것·스킨·frustumCulled=false는 빼지 않음. 인스턴스는 전체 상자로)
+  _slabObjects() {
+    const list = this._slabList; list.length = 0;
+    this.scene.traverseVisible(o => {
+      if (o.isMesh && o.geometry && !o.children.length && !o.isSkinnedMesh && !o.isBatchedMesh && o.frustumCulled !== false && !o.userData.mirror) list.push(o);
+    });
+    return list;
+  }
+  // 이 면의 객실 판(거울면 ~ clip 사이) 밖에 통째로 있는 물체를 잠깐 숨김(터널 벽·승강장·정차역 — 그리고 나서 클리핑으로 버려질 것들).
+  // 월드 AABB는 matrixWorld가 바뀔 때만 다시 셈. 돌려준 목록을 패스 뒤에 다시 보이게
+  _slabCull(m, list) {
+    const out = this._culled || (this._culled = []); out.length = 0;
+    const pl = m.pl, cl = m.clip, cache = this._aabb;
+    // 유리 띠의 월드 상자 → 길이 방향 축과 범위
+    let ax = null, lo = 0, hi = 0;
+    if (m.ends) {
+      const mg = m.mesh.geometry;
+      if (!mg.boundingBox) mg.computeBoundingBox();
+      const gb = m.gbox.copy(mg.boundingBox).applyMatrix4(m.mesh.matrixWorld);
+      const sx = gb.max.x - gb.min.x, sy = gb.max.y - gb.min.y, sz = gb.max.z - gb.min.z;
+      ax = sx >= sy && sx >= sz ? 'x' : sy >= sz ? 'y' : 'z';
+      lo = gb.min[ax] - ENDS_MARGIN; hi = gb.max[ax] + ENDS_MARGIN;
+    }
+    for (const o of list) {
+      const g = o.geometry, inst = o.isInstancedMesh;
+      let c = cache.get(o);
+      if (!c) { c = { e: new Float64Array(16), g: null, iv: -1, box: new THREE.Box3(), ctr: new THREE.Vector3(), half: new THREE.Vector3() }; c.e[0] = NaN; cache.set(o, c); }
+      const e = o.matrixWorld.elements, ce = c.e;
+      let same = c.g === g && (!inst || (c.iv === o.instanceMatrix.version && c.n === o.count));
+      for (let i = 0; same && i < 16; i++) if (ce[i] !== e[i]) same = false;
+      if (!same) {
+        let bb;
+        if (inst) { o.computeBoundingBox(); bb = o.boundingBox; c.iv = o.instanceMatrix.version; c.n = o.count; }
+        else { if (!g.boundingBox) g.computeBoundingBox(); bb = g.boundingBox; }
+        c.box.copy(bb).applyMatrix4(o.matrixWorld);
+        c.box.getCenter(c.ctr); c.box.getSize(c.half).multiplyScalar(0.5);
+        ce.set(e); c.g = g;
+      }
+      if (c.box.isEmpty()) continue;
+      if (outside(pl, c, MIRROR_BIAS) || (cl && outside(cl, c, 0)) || (m.hasFar && outside(m.far, c, 0)) ||
+          (ax && (c.box.max[ax] < lo || c.box.min[ax] > hi))) { o.visible = false; out.push(o); }
+    }
+    return out;
   }
   _mirrorPass(m, rect) {
     const r = this.renderer, cam = this.camera, vc = m.cam, pl = m.pl;
@@ -853,6 +932,7 @@ export class Renderer {
     vc.projectionMatrixInverse.copy(vc.projectionMatrix).invert();
     rt.viewport.set(m.ox, 0, vw, vh);
     this._mirrorPlanes[0] = m.clip || NO_CLIP;
+    this._mirrorPlanes[1] = m.hasFar ? m.far : NO_CLIP;
     r.clippingPlanes = this._mirrorPlanes;
     r.setRenderTarget(rt);                // 같은 타깃: 다시 묶지 않고 뷰포트만 바뀜
     r.render(this.scene, vc);

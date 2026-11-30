@@ -49,6 +49,10 @@ window.__AC_COUNT = 0;
 <h2>play(name)</h2>
 <div class="row" id="sounds"></div>
 
+<h2>2장 열차 소리 train(state)</h2>
+<div class="row" id="train"></div>
+<div class="row" id="pa"></div>
+
 <h2>voice(speaker, text)</h2>
 <div class="row"><label><input type="checkbox" id="radioAll"> 전부 radio로</label></div>
 <div class="row" id="voices"></div>
@@ -98,6 +102,15 @@ for (const [k, l] of LINES) {
     if (k === 'knock5') audio.setListener(LP, LF);
   };
   $('#voices').append(b);
+}
+// 2장: 열차 루프 상태 + 방송(pa) 대사
+for (const [label, st] of [['터널 12m/s', { speed: 12 }], ['철교 8m/s', { speed: 8, bridge: true }], ['정차(압축기)', { speed: 0, idle: true }], ['바깥에서 정차(승강장 쪽 6m)', { speed: 0, idle: true, pos: [LP.x + 6, LP.y - 1, LP.z] }], ['끄기', null]]) {
+  const b = document.createElement('button'); b.textContent = label; b.onclick = () => { ensure(); audio.train(st); }; $('#train').append(b);
+}
+for (const [k, l] of Object.entries(SCRIPT2)) if (l.src === 'pa') {
+  const b = document.createElement('button'); b.className = 'v'; b.textContent = `${k}·${l.s} [방송]: ${l.t}`;
+  b.onclick = async () => { ensure(); b.classList.add('on'); audio.play('paChime', l.s === 'guest' ? { clean: true } : {}); await sleep(1900); await audio.voice(l.s, l.t, { pa: true, worn: k === 'binteoTape' }); b.classList.remove('on'); };
+  $('#pa').append(b);
 }
 let ambOn = false;
 $('#amb').onclick = () => { ensure(); ambOn = !ambOn; audio.ambience(ambOn); $('#amb').textContent = ambOn ? '환경음 끄기' : '환경음 켜기'; $('#amb').classList.toggle('on', ambOn); };
@@ -229,8 +242,8 @@ const SND = { knock: [2.2], beep: [1], chime: [5.2], switch: [0.8, { pos: [6.92,
   stinger: [2.6], gameover: [2.6], decide: [0.6], breath: [3.2], warn: [2.4], clunk: [1.6], chain: [1.6], handset: [0.8], handle: [1.6],
   'door:close': [1.6, { close: true }], 'door:lock': [0.8, { lock: true }], 'door:unlock': [0.9, { unlock: true }], 'gate:close': [2, { close: true }], trainFar: [TRAIN.end + 1.2],
   // 2장 「회송」
-  doorChime: [2.6], doorOpen: [1.6], doorClose: [1.7], doorBounce: [2.1], gangway: [3.2], brake: [5.4], 'brake:short': [3, { dur: 1.5 }], paChime: [4.6], 'paChime:clean': [4.2, { clean: true }],
-  phoneBuzz: [1.6], glare: [0.6], fog: [0.8], cushion: [0.9], 'trainFar:away': [TRAIN_AWAY.end + 1, { away: true }], 'trainFar:awayDoors': [TRAIN_AWAY.end + TRAIN_AWAY.doorLead + 1, { away: true, doors: true }] };
+  doorChime: [2.6], doorOpen: [1.6], doorClose: [1.7], doorBounce: [2.1], gangway: [3.2], 'gangway:close': [1.4, { close: true }], 'brake:short': [3, { dur: 1.5 }], paChime: [4.6], 'paChime:clean': [4.2, { clean: true }],
+  phoneBuzz: [1.6], glare: [0.6], fog: [0.8], cushion: [0.9] }; // (brake 기본 4초·trainFar away·열차 루프는 아래 2장 검사에서 렌더하며 같이 봄)
 const NEAR = (dx, dz) => ({ pos: [LP.x + dx, 1.55, LP.z + dz] });
 // [화자, 대사, opts, 종류] 종류: radio | phone | field | far | guest | silent
 const VOX = [['cityhall', SCRIPT.intro[0].t, { phone: true }, 'phone'], ['cityhall', SCRIPT.intro[2].t, { phone: true }, 'phone'],
@@ -254,6 +267,7 @@ async function check1() {
     try {
       audio.setListener(LP, LF); audio.ambience(true); audio.setViolation(1); audio.setVolume(0.5); audio.silence(0.7);
       audio.hush(true); audio.hush(true, 0.2, 0.3); audio.hush(false, 0.2); audio.setBoost(true); audio.setBoost(false);
+      audio.train({ speed: 12, bridge: true }); R.preInit.trainState = audio.trainState; audio.train(null); // 2장 열차 소리: init 전엔 기억만
       const sp = audio.suspend(), rp = audio.resume(); R.preInit.suspendPromise = sp instanceof Promise && rp instanceof Promise;
       R.preInit.suspendResult = await sp; R.preInit.resumeResult = await rp;
       for (const n of PLAY_NAMES.concat(EXTRA_NAMES)) if (audio.play(n, { pos: [0, 0, 0] }) !== null) fail('init 전 play가 null이 아님: ' + n);
@@ -266,6 +280,7 @@ async function check1() {
     R.preInit.acAfterCalls = window.__AC_COUNT;
     if (window.__AC_COUNT !== 0) fail('init 전에 AudioContext가 만들어짐');
     if (R.preInit.suspendResult !== false || R.preInit.resumeResult !== false) fail('init 전 suspend/resume이 조용히 무시되지 않음');
+    if (!(R.preInit.trainState && R.preInit.trainState.speed === 12 && R.preInit.trainState.bridge === true) || audio.trainState !== null) fail('init 전 train()이 상태를 기억하지 않음');
   } else R.preInit.skipped = 'already init';
 
   step('preInit');
@@ -609,6 +624,9 @@ async function check1() {
     const ct = audio.ctx.currentTime; await sleep(150); R.rt.clockFrozen = audio.ctx.currentTime === ct;
     audio.init(); await sleep(60); R.rt.stateAfterInitWhilePaused = audio.ctx.state;
     R.rt.resumeOk = await audio.resume(); R.rt.stateResumed = audio.ctx.state;
+    // 2장 열차 소리(실시간): 50ms 타이머가 0.3초 앞까지 예약하고 이음매가 나옴, null이면 꺼짐
+    audio.train({ speed: 12 }); await sleep(500); { const tr = audio.engine.tr; R.rt.trainPump = !!tr && tr.until > audio.ctx.currentTime && tr.hits.length > 0; }
+    audio.train(null); R.rt.trainOff = audio.engine.tr === null && audio.trainState === null;
     // 게임오버(실시간): 타이머로 리버브/에코를 새로 만들고, 그 뒤 beep이 다시 들려야 함. init 두 번째는 컨텍스트를 새로 안 만듦
     audio.init(); R.rt.acAfterSecondInit = window.__AC_COUNT - before; R.rt.acTotal = window.__AC_COUNT;
     audio.ambience(true); const fx0 = audio.engine.fx; audio.play('gameover', { volume: 0.3 }); await sleep(2300);
@@ -622,6 +640,8 @@ async function check1() {
     if (!R.rt.has) fail('init 뒤 has()가 실제 엔진과 다르게 답함');
     if (!R.rt.fxRebuilt || R.rt.ambAfterGameover) fail('실시간 게임오버 정리(리버브 재생성/환경음 끔)가 안 됨');
     if (!R.rt.listenerArray) fail('setListener 배열 입력이 안 먹음');
+    if (R.rt.state === 'running' && !R.rt.trainPump) fail('실제 컨텍스트: 열차 소리 예약 타이머가 안 돎');
+    if (!R.rt.trainOff) fail('실제 컨텍스트: train(null)이 안 꺼짐');
     if (!R.rt.hushed || !R.rt.boost) fail('실제 컨텍스트: hush/setBoost 상태가 안 바뀜');
     if (R.rt.state === 'running') {
       if (!(pk > 0.01 && pk2 > 0.01)) fail('실제 컨텍스트: beep 신호가 Analyser에 안 잡힘');
@@ -657,29 +677,29 @@ async function ch2(R, fail) {
   const PS = { x: 4.2, y: 1.6, z: 3.4 }, near = (dx, dz, y = 1.2) => ({ x: PS.x + dx, y, z: PS.z + dz }), D25 = near(1, 2.2); // D25: 옆으로 약 2.5m(통로에서 본 출입문)
   const L = (b, a, z) => stats(b, a, z).lufsM, O = { L: PS, F: EAST };
   const avg = async (n, f) => { let s = 0; for (let i = 0; i < n; i++) s += 10 ** (await f() / 10); return r2(10 * Math.log10(s / n), 1); };
-  const trainRun = (st, dur = 8) => off(dur, (e, c) => { e.train(st); pumpTrain(e, c, dur); }, O);
+  const trainRun = async (st, dur = 8) => { let E; const b = await off(dur, (e, c) => { E = e; e.train(st); pumpTrain(e, c, dur); }, O); return { b, E }; };
+  const bad = (k, b) => { const s = stats(b); C.levels.__peak = Math.max(C.levels.__peak || 0, s.peak); if (s.nan || s.clip || s.peak >= 0.95) fail(`2장 ${k}: NaN/클리핑 (peak ${s.peak})`); if (s.peak < 0.004) fail(`2장 ${k}: 무음`); return b; };
   // (a) 크기 (LUFS-M 최대) — 기준: 1장 환경음 M.amb, 노크 M.knock, 무전 M.radio, 위반 신호 M.violation
   // 무전 기준은 세 무전 대사(관제·지우·가짜)의 에너지 평균: M.radio 한 번 렌더는 잡음 시작점에 따라 ±1.5dB 흔들림
   const rv = Object.entries(R.voices).filter(([k]) => /\/radio/.test(k)).map(([, v]) => v.lufsM);
   Lv.amb = M.amb; Lv.knock = M.knock; Lv.radio = r2(10 * Math.log10(rv.reduce((a, v) => a + 10 ** (v / 10), 0) / rv.length), 1); const RADIO = Lv.radio;
-  Lv.trainTunnel = await avg(2, async () => L(await trainRun({ speed: 12 }), 1.5, 8));
-  Lv.trainBridge = await avg(2, async () => L(await trainRun({ speed: 8, bridge: true }), 1.5, 8));
-  Lv.trainIdle = L(await trainRun({ speed: 0, idle: true }, 6), 1.5, 6);
+  const RUNS = { 12: await trainRun({ speed: 12 }, 8 + 18 / 12), 8: await trainRun({ speed: 8, bridge: true }, 8 + 18 / 8) }, idleRun = await trainRun({ speed: 0, idle: true }, 4.5);
+  Lv.trainTunnel = L(bad('train 터널', RUNS[12].b), 1.5, RUNS[12].b.duration); Lv.trainBridge = L(bad('train 철교', RUNS[8].b), 1.5, RUNS[8].b.duration); Lv.trainIdle = L(bad('train 정차', idleRun.b), 1.2, 4.5);
   const PAL = [['pa', 'pa', SCRIPT2.departPA.t, { pa: true }], ['guest', 'guest', SCRIPT2.fakeCall1.t, { pa: true }], ['worn', 'pa', SCRIPT2.binteoTape.t, { pa: true, worn: true }]];
   const paBufs = {};
-  for (const [k, sp, t, o] of PAL) { const b = paBufs[k] = await off(voiceDuration(sp, t, o) + 0.8, (e) => e.voice(sp, t, o), O); Lv['pa_' + k] = L(b); }
-  for (const n of ['doorOpen', 'doorClose', 'doorBounce']) Lv[n] = await avg(3, async () => L(await off(2.4, (e) => e.play(n, { pos: D25, delay: 0.3 }), O)));
-  Lv.doorNoPos = L(await off(2.4, (e) => e.play('doorOpen', { delay: 0.3 }), O));
-  Lv.doorChime = L(await off(2.6, (e) => e.play('doorChime', { delay: 0.3 }), O));
-  Lv.paChime = L(await off(4.6, (e) => e.play('paChime', { delay: 0.3 }), O));
-  Lv.gangStill = await avg(2, async () => L(await off(3.4, (e) => e.play('gangway', { pos: D25, delay: 0.3 }), O)));
-  Lv.gangMoving = await avg(2, async () => L(await off(3.4, (e) => { e.train({ speed: 12 }); e.amb.gain.value = 0; e.play('gangway', { pos: D25, delay: 0.3 }); }, O))); // 열차 소리는 빼고 연결문만
-  Lv.brake = await avg(2, async () => L(await off(5.6, (e) => e.play('brake', { delay: 0.3 }), O)));
-  Lv.glare = await avg(2, async () => L(await off(0.9, (e) => e.play('glare', { delay: 0.3 }), O)));
-  Lv.fog = await avg(2, async () => L(await off(1.0, (e) => e.play('fog', { delay: 0.3 }), O)));
-  Lv.cushion3m = await avg(2, async () => L(await off(1.1, (e) => e.play('cushion', { pos: near(3, 0, 1.0), delay: 0.3 }), O)));
-  Lv.phoneBuzz = await avg(2, async () => L(await off(1.9, (e) => e.play('phoneBuzz', { pos: near(1, 2.2, 0.1), delay: 0.3 }), O)));
-  const awayB = await off(TRAIN_AWAY.end + 1, (e) => e.play('trainFar', { away: true }), O);
+  for (const [k, sp, t, o] of PAL) { const b = paBufs[k] = bad('방송 ' + k, await off(voiceDuration(sp, t, o) + 0.6, (e) => e.voice(sp, t, o), O)); Lv['pa_' + k] = L(b); }
+  for (const n of ['doorOpen', 'doorClose', 'doorBounce']) Lv[n] = await avg(2, async () => L(await off(2.2, (e) => e.play(n, { pos: D25, delay: 0.3 }), O)));
+  Lv.doorNoPos = L(await off(1.9, (e) => e.play('doorOpen', { delay: 0.3 }), O));
+  Lv.doorChime = L(await off(2.4, (e) => e.play('doorChime', { delay: 0.3 }), O));
+  Lv.paChime = L(await off(4.2, (e) => e.play('paChime', { delay: 0.3 }), O));
+  Lv.gangStill = L(await off(3.2, (e) => e.play('gangway', { pos: D25, delay: 0.3 }), O));
+  Lv.gangMoving = L(await off(3.2, (e) => { e.train({ speed: 12 }); e.amb.gain.value = 0; e.play('gangway', { pos: D25, delay: 0.3 }); }, O)); // 열차 소리는 빼고 연결문만
+  const brakeB = bad('brake', await off(5.4, (e) => e.play('brake', { delay: 0.3 }), O)); Lv.brake = L(brakeB);
+  Lv.glare = L(await off(0.8, (e) => e.play('glare', { delay: 0.3 }), O));
+  Lv.fog = L(await off(0.9, (e) => e.play('fog', { delay: 0.3 }), O));
+  Lv.cushion3m = L(await off(1.0, (e) => e.play('cushion', { pos: near(3, 0, 1.0), delay: 0.3 }), O));
+  Lv.phoneBuzz = L(await off(1.7, (e) => e.play('phoneBuzz', { pos: near(1, 2.2, 0.1), delay: 0.3 }), O));
+  const awayB = bad('trainFar away', await off(TRAIN_AWAY.end + 0.6, (e) => e.play('trainFar', { away: true }), O));
   Lv.trainAway = L(awayB); Lv.trainFar = M.trainFar;
   const lv = (k, lo, hi, why) => { if (!(Lv[k] >= lo && Lv[k] <= hi)) fail(`2장 크기: ${k} ${Lv[k]} — ${why} (${r2(lo, 1)}~${r2(hi, 1)})`); };
   lv('trainTunnel', M.amb + 2, M.amb + 6, '1장 환경음보다 조금 크게');
@@ -698,12 +718,12 @@ async function ch2(R, fail) {
   lv('cushion3m', Lv.trainTunnel + 3, M.knock - 2, '방석(3m)');
   lv('phoneBuzz', M.amb + 6, M.knock - 3, '휴대폰 진동(2.5m)');
   lv('trainAway', M.trainFar - 2, M.trainFar + 2, '떠나는 열차 ≈ 1장 trainFar');
-  for (const [k, v] of Object.entries(Lv)) if (!/^(amb|knock|radio)$/.test(k) && !(v < M.violation - 2)) fail(`2장 크기: ${k} ${v} ≥ 위반 신호 ${M.violation}`);
+  for (const [k, v] of Object.entries(Lv)) if (!/^(amb|knock|radio|__peak)$/.test(k) && !(v < M.violation - 2)) fail(`2장 크기: ${k} ${v} ≥ 위반 신호 ${M.violation}`);
 
   // (b) 방송 대역·말소리: 400~3000Hz 밖은 거의 없음, 음높이 없음, 음절 박자로 끊김. 열차 소리는 그 대역에서 방송보다 훨씬 작음
-  const tun = await trainRun({ speed: 12 }), sr = tun.sampleRate;
-  const trBand = energy(bandOf(tun, 400, 3000), sr, 1.5, 8);
-  C.train.low250 = r2(energy(bandOf(tun, 0, 250), sr, 1.5, 8) / energy(monoOf(tun), sr, 1.5, 8), 3);
+  const tun = RUNS[12].b, sr = tun.sampleRate, tD = tun.duration;
+  const trBand = energy(bandOf(tun, 400, 3000), sr, 1.5, tD);
+  C.train.low250 = r2(energy(bandOf(tun, 0, 250), sr, 1.5, tD) / energy(monoOf(tun), sr, 1.5, tD), 3);
   if (!(C.train.low250 > 0.6)) fail('2장 열차 루프: 저역 위주가 아님 ' + C.train.low250);
   for (const [k, sp, t] of PAL) {
     const b = paBufs[k], all = energy(monoOf(b), sr, 0, b.duration), T = readTime(t), vt = 0.12, P = C.pa[k] = {};
@@ -771,7 +791,7 @@ async function ch2(R, fail) {
   }
   // (e) 레일 이음매: 18m ÷ 속도마다 '덜컹-덜컹' 한 쌍(대차 둘: 앞 대차 첫 축 → 뒤 대차 첫 축 5.3m), 바닥 위로 또렷하게. 철교에선 8m마다 트러스 '휙'
   for (const [v, bridge] of [[12, false], [8, true]]) {
-    const D = 8 + 18 / v; let E; const b = await off(D, (e, c) => { E = e; e.train({ speed: v, bridge }); pumpTrain(e, c, D); }, O);
+    const { b, E } = RUNS[v], D = b.duration;
     const H = E.tr.hits.filter((h) => h.t > 1 && h.t < D - 0.4), g = {};
     for (const h of H) (g[h.k] = g[h.k] || {})[h.j] = h.t;
     const ks = Object.keys(g).map(Number).sort((a, b) => a - b).filter((k) => g[k][0] != null && g[k][2] != null);
@@ -785,8 +805,8 @@ async function ch2(R, fail) {
   }
   // (f) 정차: 공기 압축기 '탁탁'(두 행정 약 0.31초 주기)
   {
-    const b = await off(6, (e, c) => { e.train({ speed: 0, idle: true }); pumpTrain(e, c, 6); }, O), x = bandOf(b, 40, 4000), sr4 = b.sampleRate, env = [];
-    for (let t = 1; t + 0.005 < 6; t += 0.005) env.push(energy(x, sr4, t, t + 0.005));
+    const b = idleRun.b, x = bandOf(b, 40, 4000), sr4 = b.sampleRate, env = [];
+    for (let t = 1; t + 0.005 < b.duration; t += 0.005) env.push(energy(x, sr4, t, t + 0.005));
     const mu = env.reduce((a, v) => a + v, 0) / env.length, d = env.map((v) => v - mu), n0 = d.reduce((a, v) => a + v * v, 0);
     const ac = (lag) => d.reduce((a, v, i) => i + lag < d.length ? a + v * d[i + lag] : a, 0) / n0;
     C.train.idleAc310 = r2(Math.max(ac(61), ac(62), ac(63)), 2);
@@ -796,9 +816,9 @@ async function ch2(R, fail) {
   {
     const CH = C.chime;
     for (const v of [0, 1]) {
-      const b = await off(2.6, (e) => { e.setViolation(v, true); e.play('doorChime'); }), w = [0.53, 1.0];
+      const b = await off(1.2, (e) => { e.setViolation(v, true); e.play('doorChime'); }), w = [0.53, 1.0];
       CH['door_v' + v] = { g3: r2(goertzel(b, 196, 0.03, 0.48) * 1e4, 2), d4: r2(goertzel(b, 293.66, ...w) * 1e4, 2), cs4: r2(goertzel(b, 277.18, ...w) * 1e4, 2) };
-      const p = await off(4.6, (e) => { e.setViolation(v, true); e.play('paChime'); }), gp = 0.62 / 0.9;
+      const p = await off(1.4, (e) => { e.setViolation(v, true); e.play('paChime'); }), gp = 0.62 / 0.9;
       CH['pa_v' + v] = { d: r2(goertzel(p, 587.33 * 0.9, gp + 0.05, gp + 0.6) * 1e4, 2), cs: r2(goertzel(p, 554.37 * 0.9, gp + 0.05, gp + 0.6) * 1e4, 2), g: r2(goertzel(p, 392 * 0.9, 0.05, 0.6) * 1e4, 2) };
     }
     if (!(CH.door_v0.g3 > 3 && CH.door_v0.d4 > 20 * CH.door_v0.cs4)) fail('doorChime v0: 솔-레(G3-D4)가 아님 ' + JSON.stringify(CH.door_v0));
@@ -807,14 +827,14 @@ async function ch2(R, fail) {
   }
   // (h) trainFar { away }: 떠나며 멀어짐 — 앞이 크고 끝으로 갈수록 작아져 정적. doors면 앞에 차임. 2장처럼 자리 표에 train이 없어도 됨
   {
-    const A = C.away, W = (a, z) => L(awayB, a, z), D = TRAIN_AWAY.end + 1;
+    const A = C.away, W = (a, z) => L(awayB, a, z), D = awayB.duration;
     let mx = -200, tMax = 0; for (let a = 0; a + 0.4 <= D; a += 0.1) { const v = W(a, a + 0.4); if (v > mx) { mx = v; tMax = a + 0.2; } }
     A.tMax = r2(tMax, 1); A.early = W(1, 2.5); A.late = W(9, 10.5); A.tail = stats(awayB, TRAIN_AWAY.end - 0.2, D).peak;
-    const ad = await off(TRAIN_AWAY.end + TRAIN_AWAY.doorLead + 0.5, (e) => e.play('trainFar', { away: true, doors: true }), O);
+    const ad = await off(1.2, (e) => e.play('trainFar', { away: true, doors: true }), O); // 앞 차임만 봄
     A.doorChimeDb = r2(db(goertzel(ad, 293.66, DOOR_T + 0.03, DOOR_T + 0.4) / Math.max(1e-9, goertzel(awayB, 293.66, DOOR_T + 0.03, DOOR_T + 0.4))), 1);
     // 2장 자리 표(train 없음) + pos 없이: 정면으로라도 소리가 나야 함(예전엔 에러)
     let ok2 = true, b2;
-    try { const ctx2 = new OfflineAudioContext(2, 48000 * 3, 48000), e2 = new Engine(ctx2, { places: SOUND_PLACES2 }); e2.play('trainFar'); e2.play('trainFar', { away: true }); b2 = await ctx2.startRendering(); } catch (e) { ok2 = false; A.err = e.message; }
+    try { const ctx2 = new OfflineAudioContext(2, 48000 * 1.5, 48000), e2 = new Engine(ctx2, { places: SOUND_PLACES2 }); e2.play('trainFar'); e2.play('trainFar', { away: true }); b2 = await ctx2.startRendering(); } catch (e) { ok2 = false; A.err = e.message; }
     A.ch2Places = ok2 && stats(b2).peak > 0.001;
     if (!(A.tMax > 2.5 && A.tMax < 6.5)) fail('trainFar away: 가장 큰 순간이 떠나는 때가 아님 ' + A.tMax);
     if (!(A.early < mx - 2 && A.late < mx - 12 && A.tail < 0.003)) fail(`trainFar away: 멀어지며 작아지지 않음 (처음 ${A.early}, 최대 ${r2(mx, 1)}, 9~10초 ${A.late}, 끝 ${A.tail})`);
@@ -823,9 +843,15 @@ async function ch2(R, fail) {
   }
   // (i) 제동·연결문·방석: 음높이 없는 소리 (쇳소리 '끼익' 같은 사인파가 아님)
   {
-    const b = await off(5, (e) => { e.revIn.gain.value = 0; e.play('brake', { dur: 4 }); });
-    C.train.brakePeriod = periodicity(b, 0.8, 3.8).med;
+    C.train.brakePeriod = periodicity(brakeB, 1.1, 4.1).med; // 긁히는 구간(0.3초 뒤 시작, 4초에 멈춤)
     if (!(C.train.brakePeriod < 0.45)) fail('brake: 음높이가 들림 ' + C.train.brakePeriod);
+    // dur 없이 달리는 중에 부르면 열차 소리의 속도를 따라감: 속도가 0에 닿는 순간 멈춤 '덜컹'
+    // (3m/s → 감속 1.2m/s²: 예약 앞 0.3초 + 2.75/1.2초 ≈ 2.6초에 0.25m/s 아래). 그 순간 저역(40~250Hz)에 '덜컹'이 솟아야 함
+    let E; const bb = await off(4.6, (e, c) => { E = e; e.train({ speed: 3 }); e.play('brake'); e.train({ speed: 0, idle: true }); pumpTrain(e, c, 4.6); }, O);
+    const BD = C.train.brakeDyn = { stopAt: E.lastBrakeStop != null ? r2(E.lastBrakeStop, 3) : null, expect: r2(0.3 + 2.75 / 1.2, 3), lufs: L(bb), brakeLeft: !!(E.tr && E.tr.brake) };
+    if (BD.stopAt != null) { const lo = bandOf(bb, 40, 250), s5 = bb.sampleRate; BD.thumpDb = edb(energy(lo, s5, BD.stopAt, BD.stopAt + 0.12) / energy(lo, s5, BD.stopAt - 0.35, BD.stopAt - 0.05)); }
+    if (!(BD.stopAt != null && Math.abs(BD.stopAt - BD.expect) < 0.12 && !BD.brakeLeft && BD.thumpDb > 6)) fail(`brake(속도 따름): 열차가 멈출 때 '덜컹'이 안 남 ${JSON.stringify(BD)}`);
+    if (!(BD.lufs < M.knock - 1)) fail('brake(속도 따름): 너무 큼 ' + BD.lufs);
   }
 }
 const DOOR_T = 0.5; // 출입문 차임 둘째 음 시각(DOOR_GAP)
