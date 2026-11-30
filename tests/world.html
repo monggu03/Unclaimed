@@ -303,6 +303,8 @@ if (CH2) {
           const k = name.slice(0, -1); SC.at(k); const st = D2.STOPS[k]; W.doors.open(st.side); settle();
           return st.side === 'S' ? (k === 'binteo' ? L(48.6, -4.4, 31.2, -8, 8) : L(2.0, -4.4, 29.6, -116, 3)) : L(2.0, -4.4, 37.6, -64, 3);
         }
+        case 'c3back': SC.at('solgogae'); SC.depart(); tick(30); W.setCar('c3'); W.doors.close(); settle(); return L(8.6, -4.4, 33.65, 90, -4);   // 뒤 운전실 문(작은 유리 너머 운전실)
+        case 'gang': SC.at('solgogae'); SC.depart(); tick(30); W.setCar('c3'); W.doors.close(); settle(); W.gangways.g32.open(); settle(); return L(19.6, -4.4, 33.5, -88, -3);   // 열린 3→2 연결문
         case 'depart': SC.at('solgogae'); W.walk('train'); W.doors.close(); settle(); SC.depart(); tick(6); W.setCar('c3'); W.update(0); return L(14.2, -4.4, 34.7, 12, -6);
         case 'tunnel': SC.at('solgogae'); SC.depart(); tick(40); W.setCar('c1'); SC.focus(50); { const u = 50 + SC.s, k = Math.round((u - 12.5) / 25); tick(Math.max(0, ((25 * k + 12.5 + 4) - u) / 12)); } W.update(0); T.light(false); return L(49.5, -4.4, 33.2, 160, -4);
         case 'front': SC.at('solgogae'); SC.depart(); tick(40); W.setCar('c1'); W.cabDoors.c1.lock(false); W.cabDoors.c1.open(); settle(); return L(58.2, -4.35, 33.65, -90, -6);

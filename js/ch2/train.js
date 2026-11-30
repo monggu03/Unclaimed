@@ -1144,6 +1144,19 @@ export function buildWorld(scene) {
         }
       }
     }
+    // 열차 끝 등: 뒤(3호차) 미등이 선로·벽을 붉게, 앞(1호차) 전조등 자국이 희미하게 — 운전실 창 너머가 완전한 검정이 아니게(뒤 운전실의 손님 실루엣이 읽히게)
+    if (!onBridge(REAR - 3)) {
+      const c = [0.22, 0.03, 0.025], y = TY + 0.02;
+      setQ([[REAR - 7, y, 35.9], [REAR - 0.2, y, 35.9], [REAR - 0.2, y, 32.1], [REAR - 7, y, 32.1]], [[0, 0], [1, 0], [1, 1], [0, 1]]); spill.quad(_P, [0, 1, 0], _UV, c);
+      for (const [zw, nz] of [[isFreeX(REAR - 3) ? RZ[0] + 0.012 : 32.012, 1], [isFreeX(REAR - 3) ? RZ[1] - 0.012 : 35.988, -1]]) {
+        const cc = c.map(v => v * 0.6);
+        if (nz > 0) setQ([[REAR - 6, TY, zw], [REAR - 0.2, TY, zw], [REAR - 0.2, TY + 2.2, zw], [REAR - 6, TY + 2.2, zw]], [[0, 0], [1, 0], [1, 1], [0, 1]]);
+        else setQ([[REAR - 0.2, TY, zw], [REAR - 6, TY, zw], [REAR - 6, TY + 2.2, zw], [REAR - 0.2, TY + 2.2, zw]], [[0, 0], [1, 0], [1, 1], [0, 1]]);
+        spill.quad(_P, [0, 0, nz], _UV, cc);
+      }
+    }
+    if (!onBridge(REAR - 3)) { const c = [0.08, 0.01, 0.008], x = REAR - 3.5; setQ([[x, TY, 36.4], [x, TY, 31.6], [x, TY + 3.6, 31.6], [x, TY + 3.6, 36.4]], [[0, 0], [1, 0], [1, 1], [0, 1]]); spill.quad(_P, [1, 0, 0], _UV, c); }   // 미등이 터널 먼지에 번진 붉은 기(뒤 운전실 창 너머)
+    if (!onBridge(FRONT + 4)) { const c = [0.07, 0.07, 0.065], y = TY + 0.02; setQ([[FRONT + 0.3, y, 35.6], [FRONT + 11, y, 35.6], [FRONT + 11, y, 32.4], [FRONT + 0.3, y, 32.4]], [[0, 0], [1, 0], [1, 1], [0, 1]]); spill.quad(_P, [0, 1, 0], _UV, c); }
     // 터널 등 번짐(벽)
     const k0 = Math.ceil((XMIN + sc.s - 12.5) / 25), k1 = Math.floor((XMAX + sc.s - 12.5) / 25), lampOn = Z.outside.on ? Z.outside.k : 0;
     if (lampOn > 0) for (let k = k0; k <= k1; k++) {

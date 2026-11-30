@@ -604,14 +604,17 @@ export class Renderer {
   get cctvChannel() { return this._cctvMode; }
 
   // ───────── 거울 (2장 '창에 비친 칸') ─────────
-  // addMirror({ id, mesh, plane, clip, res=[128,48], strength=1 }) → id
+  // addMirror({ id, mesh, plane, clip, res=[128,48], strength=1, ends=true }) → id
   //  mesh  유리 띠 메시. 재질은 render가 맡는다(뒤 = 어두운 색유리 opacity .25, 앞 = 반사 더하기 + 섬광, 둘 다 양면).
-  //        그림자를 드리우지 않게 castShadow = false. removeMirror 때 원래 재질·castShadow로 돌려놓음
+  //        그림자를 드리우지 않게 castShadow = false. 자식으로 앞 겹 메시(이름 mirrorFront, 레이캐스트 안 됨)를 붙임.
+  //        removeMirror 때 원래 재질·castShadow로 돌려놓음
   //  plane 거울면(THREE.Plane, 월드). 법선 방향은 아무래도 됨: clip 쪽(없으면 카메라 쪽)을 객실 쪽으로 봄. 없으면 메시의 +z 면
-  //  clip  객실 안쪽만 남기는 평면 — 거울 패스 동안 renderer.clippingPlanes = [clip]. plane·clip은 참조로 들고 있어 월드가 고치면 따라감
-  // 카메라가 거울면 바깥쪽(객실 밖, 예: 탑승 전 승강장)에 있거나, 유리가 화면에 없거나, 세기가 0이면 그 면의 패스를 건너뜀
-  //  ends  기본 true: 유리 띠 길이 방향 끝(±ENDS_MARGIN) 너머에 통째로 있는 물체는 반사에서 뺌(옆 칸 — 반사 속 연결문 유리 몇 텍셀뿐인데 패스 비용의 절반).
-  //        띠가 방 전체 길이가 아닌 거울이면 false
+  //  clip  객실 안쪽만 남기는 평면. 거울 패스 동안 renderer.clippingPlanes = [clip, 건너편 경계](건너편 경계 = 마주 보는 거울면을
+  //        FAR_MARGIN만큼 바깥으로 — 같은 쪽 벽 평면을 줘도 건너편 창밖 풍경이 반사에 안 들어감). plane·clip은 참조로 들고 있어 월드가 고치면 따라감
+  //  ends  기본 true: 유리 띠 길이 방향 끝(±ENDS_MARGIN) 너머에 통째로 있는 물체는 반사에서 뺌(옆 칸 — 반사 속 연결문 유리 몇 텍셀뿐인데
+  //        패스 비용의 절반). 띠가 방 전체 길이가 아닌 거울이면 false
+  // 카메라가 거울면 바깥쪽(객실 밖, 예: 탑승 전 승강장)에 있거나, 유리가 화면에 없거나, 세기가 0이면 그 면의 패스를 건너뜀.
+  // 거울이 하나라도 있는 동안 renderer.clippingPlanes는 render가 씀(일반 패스엔 안 자르는 평면 둘)
   addMirror({ id, mesh, plane = null, clip = null, res = [128, 48], strength = 1, ends = true } = {}) {
     if (mesh && !mesh.isMesh) { let f = null; mesh.traverse(o => { if (!f && o.isMesh) f = o; }); mesh = f; }
     if (!mesh) throw new Error('addMirror: 유리 메시가 없음');
@@ -839,7 +842,8 @@ export class Renderer {
     r.setRenderTarget(rt);
     r.clear();                            // 한 번만(칸끼리 겹치지 않으니 깊이도 같이)
     r.autoClear = false;
-    const objs = this._slabObjects();
+    const objs = this._slabObjects(), skip = this._noMirrorList;
+    for (const o of skip) o.visible = false;
     try {
       for (const [m, rect] of todo) {
         // 둘째 패스부터는 three의 프레임 번호를 첫 패스와 같게: 뼈 텍스처·지오메트리 올리기를 프레임당 한 번만
@@ -852,6 +856,7 @@ export class Renderer {
         st.passes++;
       }
     } finally {
+      for (const o of skip) o.visible = true;
       r.autoClear = autoClear;
       let i = 0;
       for (const m of this._mirrors.values()) m.mesh.visible = hid[i++];
@@ -862,11 +867,17 @@ export class Renderer {
     scene.background = bg;
   }
   // 거울 패스에서 뺄 수 있는 후보: 보이는 메시 중 월드 AABB를 믿을 수 있는 것(자식 있는 것·스킨·frustumCulled=false는 빼지 않음. 인스턴스는 전체 상자로)
+  // userData.noMirror = true인 물체(와 그 아래 전부)는 거울 패스에 늘 안 그림(월드가 고름: 차체 바깥·터널처럼 반사엔 안 보이는데 패스마다 그려지는 것)
   _slabObjects() {
-    const list = this._slabList; list.length = 0;
-    this.scene.traverseVisible(o => {
+    const list = this._slabList, skip = this._noMirrorList || (this._noMirrorList = []);
+    list.length = 0; skip.length = 0;
+    const walk = o => {
+      if (!o.visible) return;
+      if (o.userData.noMirror) { skip.push(o); return; }
       if (o.isMesh && o.geometry && !o.children.length && !o.isSkinnedMesh && !o.isBatchedMesh && o.frustumCulled !== false && !o.userData.mirror) list.push(o);
-    });
+      for (let i = 0, c = o.children; i < c.length; i++) walk(c[i]);
+    };
+    walk(this.scene);
     return list;
   }
   // 이 면의 객실 판(거울면 ~ clip 사이) 밖에 통째로 있는 물체를 잠깐 숨김(터널 벽·승강장·정차역 — 그리고 나서 클리핑으로 버려질 것들).
