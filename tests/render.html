@@ -322,6 +322,84 @@ async function buildTrain() {
       r.addMirror({ id: 'tmp', mesh: gm }); const had = gm.material !== orig;
       r.removeMirror('tmp'); ok('removeMirror restores', had && gm.material === orig && gm.children.length === 0);
       scene.remove(gm);
+      for (const c of extraT.checks2()) out.push(c);
+      return out;
+    },
+    // 수정 1라운드: 번갈아 그리기·세기 문턱·noMirror·상태 되돌림(예외 포함)·미리 컴파일·번쩍·되살아남
+    checks2() {
+      const out = [], ok = (name, v, info) => out.push({ name, ok: !!v, info });
+      const R = r.renderer, st = () => Object.assign({}, r.mirrorStats);
+      const frame = (dt = 1 / 60) => { R.info.reset(); r.render(dt, 1); return st(); };
+      const save = [cam.position.clone(), cam.rotation.clone(), r.flashlight.on, r.mirrorAlternate];
+      r.flashlight.on = false;
+      extraT.str(1);
+      // 칸 끝에서 통로를 따라: 두 면 다 화면에
+      extraT.at(19.5, TRAIN.z.aisle, 90, -3);
+      let a = frame(), b = frame(), c = frame();
+      ok('alternate: 2 faces → 1 pass/frame after first', a.passes === 2 && b.passes === 1 && b.reused === 1 && c.passes === 1 && c.reused === 1, JSON.stringify([a, b, c]));
+      const m2 = r.mirrors();
+      ok('alternate: both faces still shown', m2.every(m => m.live), JSON.stringify(m2.map(m => [m.id, m.live])));
+      r.snap(); a = frame();
+      ok('snap → all faces redrawn', a.passes === 2 && a.reused === 0, JSON.stringify(a));
+      cam.rotation.y += 12 * D; cam.updateMatrixWorld(); a = frame();
+      ok('big turn → stale face redrawn', a.passes === 2, JSON.stringify(a));
+      cam.rotation.y += 1 * D; cam.updateMatrixWorld(); a = frame();
+      ok('slow turn (1°/frame) → still 1 pass/frame', a.passes === 1 && a.reused === 1, JSON.stringify(a));
+      r.mirrorAlternate = false; a = frame(); b = frame();
+      ok('alternate off → every face every frame', a.passes === 2 && b.passes === 2 && b.reused === 0, JSON.stringify([a, b]));
+      r.mirrorAlternate = true;
+      // 세기 문턱 .02
+      extraT.str(0.015); a = frame();
+      ok('strength < .02 → no pass', a.passes === 0 && r.mirrors().every(m => !m.live), JSON.stringify(a));
+      extraT.str(1); r.snap(); frame();
+      // noMirror: 터널 벽에 달면 거울 패스에서 빠지고(드로콜 감소), 패스 뒤엔 다시 보임
+      const tun = scene.getObjectByName('tunnel0');
+      if (tun) {
+        r.mirrorAlternate = false; frame();
+        const c0 = frame().calls, slab0 = r._slabList.length;
+        tun.userData.noMirror = true; const c1 = frame().calls, slab1 = r._slabList.length;
+        ok('noMirror skipped in mirror pass', slab1 === slab0 - 1 && c1 <= c0 && tun.visible, JSON.stringify({ c0, c1, slab0, slab1 }));
+        tun.userData.noMirror = false; r.mirrorAlternate = true;
+      }
+      // 상태 되돌림: 패스 도중 예외가 나도 클리핑 평면·지우기 색·배경·autoClear·렌더 타깃·숨긴 물체가 원래대로, 예외는 밖으로 안 나감
+      const bg = scene.background, cc = R.getClearColor(new THREE.Color()).getHex(), ac = R.autoClear, e0 = r.mirrorStats.errors;
+      const glassVis = [glassS.visible, glassN.visible];
+      const op = r._mirrorPass, oe = console.error;
+      r._mirrorPass = () => { throw new Error('test throw'); };
+      console.error = () => {};
+      let threw = false;
+      try { r.snap(); frame(); } catch (e) { threw = true; } finally { r._mirrorPass = op; console.error = oe; }
+      ok('mirror pass exception contained', !threw && r.mirrorStats.errors === e0 + 1 && r.mirrors().every(m => !m.live));
+      ok('state restored after exception', R.clippingPlanes === r._noClip && scene.background === bg && R.getClearColor(new THREE.Color()).getHex() === cc &&
+         R.autoClear === ac && R.getRenderTarget() === null && glassS.visible === glassVis[0] && glassN.visible === glassVis[1] &&
+         (!tun || tun.visible) && cam.layers.mask === ((1 | (1 << r.layers.eye)) >>> 0) && R.toneMapping === THREE.NoToneMapping);
+      a = frame();
+      ok('next frame renders mirrors again', a.passes >= 1 && r.mirrors().some(m => m.live), JSON.stringify(a));
+      // 미리 컴파일: warmMirrors 뒤 거울을 새로 붙여도 프로그램이 늘지 않음(첫 addMirror 멈칫 없음)
+      for (const p of planes) r.removeMirror('glass' + p.side);
+      frame();
+      const n = r.warmMirrors([ghosts.crew]);
+      const p0 = R.info.programs.length;
+      mirrorsOn(true); extraT.str(1); r.snap(); frame(); frame();
+      ok('warmMirrors → no new programs on first addMirror', n > 0 && R.info.programs.length === p0, JSON.stringify({ n, p0, p1: R.info.programs.length }));
+      // 번쩍·되살아남(rig처럼: 섬광 켜며 세기 0.12초에 0, 끄며 0.6초에 1)
+      extraT.at(16.9, TRAIN.z.aisle, 180, -6); r.flashlight.on = true; r.snap();
+      for (let i = 0; i < 20; i++) frame();
+      const uN = () => [...r._mirrors.values()].find(m => m.id === 'glassN').front.uniforms;
+      extraT.glare('N', true); frame();
+      const b0 = uN().burst.value;
+      for (let i = 0; i < 6; i++) frame();       // 0.12초
+      const b1 = uN().burst.value;
+      for (let i = 0; i < 12; i++) frame();      // 0.32초
+      const b2 = uN().burst.value;
+      ok('glare burst: bright first ~0.15s then gone', b0 > 0.2 && b1 > 0.05 && b2 === 0, JSON.stringify([b0, b1, b2]));
+      extraT.glare('N', false);
+      for (let i = 0; i < 12; i++) frame();      // 0.2초: 되살아나는 중
+      const rv = uN().rev.value, sv = uN().strength.value, shown = r.mirrorShown('glassN');
+      ok('revive: texels return at full strength (rev < 1, strength = peak)', rv > 0 && rv < 0.5 && Math.abs(sv - 1) < 1e-6 && shown < 0.6, JSON.stringify({ rv, sv, shown }));
+      for (let i = 0; i < 40; i++) frame();
+      ok('revive ends', uN().rev.value === 1 && Math.abs(uN().strength.value - 1) < 1e-6);
+      cam.position.copy(save[0]); cam.rotation.copy(save[1]); r.flashlight.on = save[2]; r.mirrorAlternate = save[3]; r.snap();
       return out;
     },
   });

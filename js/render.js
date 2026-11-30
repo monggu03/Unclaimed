@@ -196,8 +196,10 @@ const GLARE_BURST = { amp: 0.3, hold: 0.1, end: 0.2, calm: 0.1, cool: 0.6 };
 // 진행 p = 지금 세기 / 지우기 전 세기, 돋는 몫 = p²(처음엔 드문드문, 끝에 한꺼번에). 텍셀 순서는 무작위 + 빛이 닿았던 자리일수록 늦게(가장자리부터 메워짐)
 const REVIVE = { soft: 0.25, near: 0.45, nearR2: 0.35, timeout: 1.5 };
 // 2면 번갈아 그리기(면마다 30Hz): 쉬는 면은 지난 프레임 텍스처·투영을 그대로 씀(거울 너머 가상 카메라 위치만 눈 위치에 달려 있어 고개만 돌리면 그대로 맞음).
-// 그릴 때 사각형을 pad(낮은 패스 픽셀)만큼 넓혀 두고, 지금 사각형이 그 밖으로 나가거나 눈이 move(m) 넘게 움직였으면 그 면도 이번 프레임에 다시
-const MIRROR_ALT = { pad: 2, move: 0.15 };
+// 그릴 때 사각형을 pad(낮은 패스 픽셀)만큼 넓혀 두고, 그 뒤 시선이 pad 픽셀만큼(가로 화각 기준 각도) 넘게 돌았거나 눈이 move(m) 넘게 움직였거나
+// 지금 사각형이 넓힌 범위를 벗어났으면 그 면도 이번 프레임에 다시(빠르게 돌 때는 두 면 다 매 프레임 — 맞는 그림이 먼저)
+const MIRROR_ALT = { pad: 3, move: 0.06 };
+const ALT_TURN = MIRROR_ALT.pad * 2 * Math.atan(TAN_HALF * ASPECT) / LW;   // pad 픽셀에 해당하는 회전(rad) ≈ 1.9°
 const NO_CLIP = new THREE.Plane(new THREE.Vector3(0, 1, 0), 1e5);   // 아무것도 자르지 않는 평면(아래 '클리핑 평면 수' 주석)
 const FAR_MARGIN = 0.15;                      // 건너편 면(마주 보는 거울)에서 이만큼 바깥까지가 객실(건너편 벽 두께 + 유리 1cm)
 const ENDS_MARGIN = 0.7;                      // 유리 띠 길이 방향 끝에서 이만큼 너머(칸 끝 벽·연결문·연결 통로 0.6m까지)는 반사에 넣음, 그 밖(옆 칸)은 뺌
@@ -285,7 +287,7 @@ function shownIn(o, scene) {
 
 const _v = new THREE.Vector3(), _p = new THREE.Vector3(), _cp = new THREE.Vector3(), _q = new THREE.Vector3();
 const _r = new THREE.Vector3(), _u = new THREE.Vector3(), _f = new THREE.Vector3();
-const _savePos = new THREE.Vector3(), _saveQ = new THREE.Quaternion();
+const _savePos = new THREE.Vector3(), _saveQ = new THREE.Quaternion(), _cq = new THREE.Quaternion();
 
 export class Renderer {
   constructor(canvas) {
@@ -674,9 +676,9 @@ export class Renderer {
       glareOn: false, g: 0, gc: new THREE.Vector3(), gcSet: false,
       shown: 1, live: false, pl: new THREE.Plane(), far: new THREE.Plane(), hasFar: false,
       // 번쩍(gPrev 지난 프레임 섬광, ga 섬광 나이, burst 0..1, burstAt 마지막 번쩍 시각) · 되살아남(rev 중인가, peak 지우기 전 세기, full 평소 세기, revP 진행, revT 섬광 끈 뒤 시간)
-      gPrev: false, ga: 0, burst: 0, burstAt: -1e9, rev: false, peak: 0, full: 0, revP: 1, revT: 0,
+      gPrev: false, ga: 0, burst: 0, burstAt: -1e9, bursting: false, rev: false, peak: 0, full: 0, revP: 1, revT: 0,
       // 번갈아 그리기: 텍스처를 그린 프레임 번호, 그때의 (넓힌) 사각형·눈 위치
-      texFrame: -1, prect: { ix0: 0, ix1: 0, iy0: 0, iy1: 0 }, eye: new THREE.Vector3(),
+      texFrame: -1, prect: { ix0: 0, ix1: 0, iy0: 0, iy1: 0 }, eye: new THREE.Vector3(), quat: new THREE.Quaternion(),
     };
     m.base = m.from = m.to = Math.min(1, Math.max(0, strength == null ? 1 : +strength || 0));
     mesh.material = back; mesh.castShadow = false;
@@ -759,6 +761,7 @@ export class Renderer {
     let w = 0, h = 1;
     for (const m of this._mirrors.values()) { m.ox = w; w += m.RW; h = Math.max(h, m.RH); }
     if (this._mirrorRT && (!w || this._mirrorRT.width !== w || this._mirrorRT.height !== h)) { this._mirrorRT.dispose(); this._mirrorRT = null; }
+    this._mirrorSnap = true;   // 칸 배치·타깃이 바뀌면 묵은 텍스처를 쓰지 않음
     if (!w) return;
     if (!this._mirrorRT) this._mirrorRT = makeRT(w, h, true, this._hdr);
     for (const m of this._mirrors.values()) {
@@ -951,10 +954,11 @@ export class Renderer {
     }
     if (!live.length) return;
     const alt = this.mirrorAlternate && live.length > 1;
+    cam.getWorldQuaternion(_cq);
     let todo = live;
     if (alt) {
       const A = MIRROR_ALT, mv2 = A.move * A.move;
-      const fresh = ({ m, rect }) => !snap && m.texFrame >= frame - 1 && m.eye.distanceToSquared(_cp) < mv2 &&
+      const fresh = ({ m, rect }) => !snap && m.texFrame >= frame - 1 && m.eye.distanceToSquared(_cp) < mv2 && m.quat.angleTo(_cq) < ALT_TURN &&
         rect.ix0 >= m.prect.ix0 && rect.ix1 <= m.prect.ix1 && rect.iy0 >= m.prect.iy0 && rect.iy1 <= m.prect.iy1;
       const stale = live.filter(x => !fresh(x));
       todo = stale.length ? stale : [live.reduce((a, b) => (b.m.texFrame < a.m.texFrame ? b : a))];
@@ -963,7 +967,7 @@ export class Renderer {
     r.getClearColor(cc);
     const prevRT = r.getRenderTarget(), autoClear = r.autoClear, rt = this._mirrorRT;
     const hid = [], skip = this._noMirrorList || (this._noMirrorList = []);
-    let culled = null, ok = false;
+    let culled = null, ok = false, skipHidden = false;
     try {
       scene.background = null;              // 빈 곳(클리핑된 바깥·건너편 창)은 지우기 색 = 반사 속 어두운 유리판
       r.setClearColor(this.mirrorLook.clear, 1);
@@ -972,6 +976,7 @@ export class Renderer {
       r.autoClear = false;
       const objs = this._slabObjects();
       for (const o of skip) o.visible = false;
+      skipHidden = true;
       if (this.mirrorSortPrograms) r.setOpaqueSort(this._mirrorSortFn());
       for (const { m, rect } of todo) {
         // 둘째 패스부터는 three의 프레임 번호를 첫 패스와 같게: 뼈 텍스처·지오메트리 올리기를 프레임당 한 번만
@@ -982,7 +987,7 @@ export class Renderer {
         this._mirrorPass(m, pr);
         for (const o of culled) o.visible = true;
         culled = null;
-        m.texFrame = frame; m.eye.copy(_cp); Object.assign(m.prect, pr);
+        m.texFrame = frame; m.eye.copy(_cp); m.quat.copy(_cq); Object.assign(m.prect, pr);
         st.calls += r.info.render.calls - before;
         st.culled += this._culled.length;
         st.passes++;
@@ -992,7 +997,7 @@ export class Renderer {
       this._mirrorError(e);
     } finally {
       if (culled) for (const o of culled) o.visible = true;
-      for (const o of skip) o.visible = true;
+      if (skipHidden) for (const o of skip) o.visible = true;   // 이번 프레임에 숨긴 것만(지난 프레임 목록을 되살리지 않게)
       let i = 0;
       for (const m of this._mirrors.values()) if (i < hid.length) m.mesh.visible = hid[i++];
       if (this.mirrorSortPrograms) r.setOpaqueSort(null);

@@ -94,7 +94,7 @@ function watchSeat(g, name, o = {}) {
   if (!g.slot(name)) return;
   g.watchLit('seat:' + name, {
     target: () => { const s = g.slot(name); return s ? g.vec([s.obj.position.x, SEAT_Y + (o.dy || 0), s.obj.position.z]) : null; },
-    rule: 1, once: 'seat1:' + name, warnAt: RULES.seat.warn, violateAt: RULES.seat.violate, maxDist: RULES.seat.maxDist,
+    rule: 1, once: 'seat1:' + name, warnAt: RULES.seat.warn, violateAt: RULES.seat.violate, maxDist: RULES.seat.maxDist, radius: RULES.seat.radius,
     onWarn: () => { const s = g.slot(name); if (s && s.kind === 'blob') s.obj.scale.setScalar(1.15); if (o.onWarn) o.onWarn(); },
     onViolate: o.onViolate,
   });
@@ -108,7 +108,7 @@ function watchEmptySeat(g, key, at, when) {
   const cushion = k => { k = Math.max(0, Math.min(1, k)); if (Math.abs(k - lastK) < 0.02 && !(k === 0 && lastK > 0)) return; lastK = k; if (typeof w.cushion === 'function') { try { w.cushion(head(), k); } catch (e) { /* */ } } };
   return g.watchLit('empty:' + key, {
     target: () => (when && !when() ? null : head()),
-    rule: 1, once: 'seat1:' + key, warnAt: RULES.seat.warn, violateAt: RULES.seat.violate, maxDist: RULES.seat.maxDist,
+    rule: 1, once: 'seat1:' + key, warnAt: RULES.seat.warn, violateAt: RULES.seat.violate, maxDist: RULES.seat.maxDist, radius: RULES.seat.radius,
     onTick: acc => cushion(acc / RULES.seat.warn),      // 비추는 만큼 꺼지고, 거두면 천천히 돌아옴
     onWarn: () => {
       const p = head();
@@ -241,13 +241,12 @@ function* climax(g) {
   g.sfx('paper', { volume: 0.3 });
   // 휴대폰을 두는 순간 창(북쪽) 쪽으로 부드럽게 돌려세움 — 들어오는 쪽(서쪽)에서 비스듬히 두어도 '뒤'가 늘 등 뒤에 오게
   L.face = { t0: g.state.t, y0: g.player.yaw, p0: g.player.pitch, dy: wrapA(NORTH - g.player.yaw), p1: -0.12 };
-  // '1'이 꺼지는 휴대폰: E로 닫을 때까지 남음(minClose초 전의 E는 무시). 오래 안 닫으면 할 일 '휴대폰 닫기 [E]'
+  // '1'이 꺼지는 휴대폰: 스스로 닫히지 않음 — E로 닫고(UI가 '1'이 꺼지는 걸 다 보여 준 뒤 닫음), 닫혀야 사건. 오래 안 닫으면 할 일 '휴대폰 닫기 [E]'
   g.phoneRead(PHONE, { time: CLOCK.b0336, ms: P.ms });
   L.readT = g.state.t;
-  yield P.minClose;
   yield g.until(() => {
-    if (!L.closeHint && g.phoneIsOpen() && g.state.t - L.readT >= P.closeHint) { L.closeHint = true; g.objective('휴대폰 닫기 [E]'); }
-    return !g.phoneIsOpen();
+    if (!L.closeHint && !g.phoneClosing() && !g.phoneReadDone() && g.state.t - L.readT >= P.closeHint) { L.closeHint = true; g.objective('휴대폰 닫기 [E]'); }
+    return g.phoneReadDone();
   });
   if (L.closeHint) g.objective(null);
   g.log('phone closed', +(g.state.t - L.readT).toFixed(2));
@@ -444,7 +443,8 @@ export const BEAT_DEFS = {
     id: 'leave', clock: CLOCK.b0315, objective: null, noRadio: true,
     *script(g) {
       g.setControl(false);
-      g.phoneHide();                                   // 휴대폰을 들고 있었으면 내려놓음
+      g.phoneHide(true);                               // 휴대폰을 들고 있었으면 바로 내려놓음
+      if (g.ui.phone && typeof g.ui.phone.isOpen === 'function' && g.ui.phone.isOpen() && typeof g.ui.phone.hide === 'function') g.ui.phone.hide(true);
       g.ui.clock(CLOCK.b0315);                         // 04:44는 시간 카드와 함께
       g.say(SCRIPT.boardClose);
       doorChime(g); yield 0.6;
@@ -715,7 +715,7 @@ export const BEAT_DEFS = {
     exit(g) {
       g.event.on = false; g.behindAt(null); g.flags.phoneReady = false;
       g.flashOutStop(); g.hush(false);
-      if (g.phoneIsOpen()) g.phoneHide();
+      if (g.phoneIsOpen()) g.phoneHide(true);
     },
   },
 

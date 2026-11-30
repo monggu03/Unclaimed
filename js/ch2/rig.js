@@ -105,7 +105,9 @@ export function rig(g, k) {
     mirrorsArmed = true;
     syncMirrors();
     if (first) {
-      for (const f of ['precompileMirrors', 'warmMirrors', 'precompile', 'warmup']) {
+      // 반사 전용 인물(만석 군중·뒤에 선 것)도 미리 만들어 같이 컴파일(숨긴 채 — compile은 visible을 안 봄)
+      try { ensureCrowd(); behindAt(null); } catch (e) { console.error('[ch2] warm figures', e); }
+      for (const f of ['warmMirrors', 'precompileMirrors', 'precompile', 'warmup']) {
         if (has(r, f)) { try { r[f](g.scene, r.camera); } catch (e) { console.error('[ch2] r.' + f, e); } break; }
       }
       g.log('mirrors armed');
@@ -255,23 +257,39 @@ export function rig(g, k) {
     const ph = phoneProp(); if (ph) { ph.visible = phoneSt() === 'floor'; if (has(ph.userData, 'setLit')) ph.userData.setLit(true); }
     const cl = clipProp(); if (cl) cl.visible = !f.clip2;
     showSeatPhone(phoneSt() === 'placed');
+    // 휴대폰 둘 자리 방석 위의 희미한 빛(world): 두고 나면 끔(체크포인트로 되돌리면 다시)
+    const glow = world.phonePlaceGlow;
+    if (glow && glow.userData) glow.userData.on = phoneSt() !== 'placed';
   }
-  let phoneOpen = false, phoneReadT = null;
-  function phoneShow(P, o) { phoneOpen = true; phoneReadT = null; if (ui.phone && has(ui.phone, 'show')) ui.phone.show(P, o || { time: g.data.CLOCK[state.beat] || P.lock.time }); g.log('phone show'); }
-  function phoneHide() { if (!phoneOpen) return; phoneOpen = false; phoneReadT = null; if (ui.phone && has(ui.phone, 'hide')) ui.phone.hide(); g.log('phone hide'); }
-  // '1'이 꺼지는 휴대폰(b0336): ui.phone.read(PHONE, { time, ms })는 E(hide)로 닫을 때까지 남음. minClose초 전의 E는 삼킴(반사적으로 눌러 '1'을 놓치지 않게).
-  // UI가 스스로 내려가면(예전 read) 그때 닫힌 것으로
+  let phoneOpen = false, phoneReadT = null, readClosing = false;
+  function phoneShow(P, o) { phoneOpen = true; phoneReadT = null; readClosing = false; if (ui.phone && has(ui.phone, 'show')) ui.phone.show(P, o || { time: g.data.CLOCK[state.beat] || P.lock.time }); g.log('phone show'); }
+  // now = true면 연출 없이 바로 닫음(UI hide(true)) — 조기 엔딩·체크포인트
+  function phoneHide(now) {
+    if (!phoneOpen) return;
+    phoneOpen = false; phoneReadT = null; readClosing = false;
+    if (ui.phone && has(ui.phone, 'hide')) { try { ui.phone.hide(!!now); } catch (e) { /* */ } }
+    g.log('phone hide');
+  }
+  // '1'이 꺼지는 휴대폰(b0336): ui.phone.read(PHONE, { time, ms })는 스스로 닫히지 않고, 돌려준 Promise는 닫혀야 resolve.
+  // E → ui.phone.hide(): '1'이 꺼지기 전이면 UI가 꺼지는 걸 다 보여 준 뒤 0.7초 뒤에 닫음. 닫히면(resolve) 끝난 것으로(phoneReadDone)
   function phoneRead(P, o = {}) {
-    phoneOpen = true; phoneReadT = state.t;
+    phoneOpen = true; phoneReadT = state.t; readClosing = false;
     const t0 = phoneReadT;
+    let started = false;
     if (ui.phone && has(ui.phone, 'read')) {
       try {
         const pr = ui.phone.read(P, o);
-        if (pr && typeof pr.then === 'function') pr.then(() => { if (phoneReadT === t0 && phoneOpen) { phoneOpen = false; phoneReadT = null; g.log('phone read done'); } }, () => {});
+        if (pr && typeof pr.then === 'function') {
+          started = true;
+          pr.then(() => { if (phoneReadT === t0) { phoneOpen = false; phoneReadT = null; readClosing = false; g.log('phone read done'); } }, () => {});
+        }
       } catch (e) { console.error('[ch2] phone.read', e); }
     }
+    if (!started) { phoneOpen = false; phoneReadT = null; }   // 휴대폰 UI가 없으면 바로 끝난 것으로
     g.log('phone read', o.ms || null);
   }
+  // read가 끝났나: Promise가 resolve됐거나, 닫기를 부른 뒤 UI가 더는 열려 있지 않음(resolve를 주지 않는 UI 대비)
+  const phoneReadDone = () => phoneReadT == null || (readClosing && ui.phone && has(ui.phone, 'isOpen') && !ui.phone.isOpen());
 
   // ───────── 반사 전용 인물 ─────────
   const ML = () => (r.layers && r.layers.mirror != null ? r.layers.mirror : MIRROR.layer);
@@ -675,7 +693,7 @@ export function rig(g, k) {
     run.lastJoint = Math.floor(dist() / TRAIN.carLen);
     setWalk(f && f.boarded ? 'train' : 'platform');
     setCar(s.car || carOfX(player.pos.x) || 'c3', true);
-    hold = null; ui.hold(0); phoneHide(); flashOutStop();
+    hold = null; ui.hold(0); phoneHide(true); flashOutStop();
     event.on = false; behindAt(null); showCrowd(false); trainSent = '';
     armMirrors();
     syncProps();
@@ -706,7 +724,7 @@ export function rig(g, k) {
     gangSt.g32 = gangSt.g21 = true; gangClose('g32', true); gangClose('g21', true);
     cabLock('c1', true); cabLock('c3', true);
     setWalk('platform'); setCar('c3', true);
-    hold = null; ui.hold(0); phoneHide(); flashOutStop(); mw.clear(); seenW.clear();
+    hold = null; ui.hold(0); phoneHide(true); flashOutStop(); mw.clear(); seenW.clear();
     event.on = false; behindAt(null); showCrowd(false); trainSent = '';
     syncProps();
   }
@@ -733,7 +751,7 @@ export function rig(g, k) {
     openDoors, closeDoors, bounceDoors, allowExit, doorsOpen, doorSide: () => doorSt.side, doorWhich: () => doorSt.which, doorExit: () => doorSt.exit, inDoorBox, atThreshold, doorBoxes,
     gangOpen, gangClose, gangIsOpen, inGap, cabLock, cabLocked: id => cabSt[id], setWalk,
     // 물건
-    phoneShow, phoneHide, phoneRead, phoneIsOpen: () => phoneOpen, phoneReading: () => phoneOpen && phoneReadT != null, syncProps, showSeatPhone,
+    phoneShow, phoneHide, phoneRead, phoneReadDone, phoneIsOpen: () => phoneOpen, phoneReading: () => phoneOpen && phoneReadT != null, phoneClosing: () => readClosing, syncProps, showSeatPhone,
     // 사건
     event, headOfObj,
     beatReset() { mw.clear(); seenW.clear(); hold = null; ui.hold(0); },   // 비트가 바뀔 때(beats.beforeEnter)
@@ -775,10 +793,13 @@ export function rig(g, k) {
       };
     },
 
-    // E: 휴대폰 화면이 떠 있으면 E는 닫기
+    // E: 휴대폰 화면이 떠 있으면 닫기. read 중이면 UI에 닫기를 부탁(꺼지는 '1'을 다 보여 준 뒤 UI가 닫고 resolve)
     onUse() {
       if (!phoneOpen) return false;
-      if (phoneReadT != null && state.t - phoneReadT < RULES.phoneRead.minClose) { g.log('phone close too early'); return true; }   // '1'이 꺼지는 동안은 안 닫힘
+      if (phoneReadT != null) {
+        if (!readClosing) { readClosing = true; if (ui.phone && has(ui.phone, 'hide')) { try { ui.phone.hide(); } catch (e) { /* */ } } g.log('phone read close', +(state.t - phoneReadT).toFixed(2)); }
+        return true;
+      }
       phoneHide(); return true;
     },
     label(id) {

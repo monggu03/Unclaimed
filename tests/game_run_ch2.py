@@ -102,8 +102,8 @@ class Page:
         await self.E(f"(()=>{{const g={U}.game,h=g.A('fatherC3'),m=g.mirrorPos({{x:h.x,y:-4.8,z:h.z}},'N');{U}.setPlayer(16.0, 33.7, 0, 0);{U}.lookAt(m.x,m.y,m.z);return 1}})()")
         await self.E(f"{U}.advance(0.02)")
     async def close_phone_read(self):
-        """b0336 '1'이 꺼지는 휴대폰: 4.5초 전 E는 무시됨 → 4.6초에 E로 닫음"""
-        await self.E(f"{U}.advance(4.6)"); await self.press_e()
+        """b0336 '1'이 꺼지는 휴대폰(스스로 닫히지 않음): 4.6초 보고 E로 닫음"""
+        await self.E(f"{U}.advance(4.6)"); await self.press_e(); await self.E(f"{U}.advance(0.05)")
 
 
 async def main():
@@ -317,18 +317,17 @@ async def main():
         check('E "휴대폰 두기"(서쪽에서 비스듬히) → ui.phone.read(PHONE, { ms: 4500 })', t == 'phonePlace' and lbl == '휴대폰 두기' and rd and rd.get('ms') == 4500, f'{t} {lbl} {rd}')
         await E(f"{U}.advance(1.0)")
         y1 = await E(f"{U}.player.yaw")
-        await P.press_e(); await E(f"{U}.advance(1.0)")
-        early = [await E("MOCK.ui.phone.open"), await E(f"{U}.game.event.on"), await E(f"{U}.logs.some(l=>l[1]==='fake5')")]
-        check('두는 순간 창(북쪽) 쪽으로 돌려세움 + "1"이 꺼지는 동안(4.5초 전) E는 무시 — 휴대폰은 그대로, 사건은 아직', abs(abs(y1) - math.pi) < 0.05 and early == [True, False, False], f'yaw={y1:.2f} {early}')
-        await E(f"{U}.advance(7.5)")
+        await E(f"{U}.advance(8.5)")
         waited = [await E("MOCK.ui.phone.open"), await E(f"{U}.logs.some(l=>l[1]==='fake5')"), await E(f"{U}.state.objective")]
-        check('E로 닫을 때까지 기다림(사건 없음) — 오래 안 닫으면 할 일 "휴대폰 닫기 [E]"', waited[0] and not waited[1] and waited[2] == '휴대폰 닫기 [E]', str(waited))
+        check('두는 순간 창(북쪽) 쪽으로 돌려세움', abs(abs(y1) - math.pi) < 0.05, f'yaw={y1:.2f}')
+        check('휴대폰은 스스로 닫히지 않고 E를 기다림(사건 없음) — 오래 안 닫으면 할 일 "휴대폰 닫기 [E]"', waited[0] and not waited[1] and waited[2] == '휴대폰 닫기 [E]', str(waited))
         tclose = await E(f"{U}.state.t")
         await P.press_e()
+        hid = await E("MOCK.ui.log.some(l=>l[0]==='phone.hide')")
         ok = await P.adv_until(f"{U}.logs.some(l=>l[1]==='behind'&&l[2]===1)", 3)
         sil = await E(f"MOCK.audio.log.slice({a0}).filter(l=>l[0]==='silence').map(l=>l[1])")
         tb1 = await E(f"(()=>{{const l={U}.logs.find(l=>l[1]==='behind'&&l[2]===1);return l?l[0]:null}})()")
-        check('닫으면 → 0.7초 무음 → 깜빡 → 사건(…지우야.)', ok and not await E("MOCK.ui.phone.open") and sil[:1] == [0.7] and tb1 and 0.8 <= tb1 - tclose <= 1.2, f'{sil} {tb1 and round(tb1 - tclose, 2)}')
+        check('E → ui.phone.hide() → 닫혀서(Promise resolve) → 0.7초 무음 → 깜빡 → 사건(…지우야.)', ok and hid and not await E("MOCK.ui.phone.open") and sil[:1] == [0.7] and tb1 and 0.8 <= tb1 - tclose <= 1.3, f'{sil} {tb1 and round(tb1 - tclose, 2)}')
         await E(f"{U}.press('KeyQ')"); await E(f"{U}.advance(0.03)")
         cs = await E("MOCK.ui.state.clipboard")
         await E(f"{U}.press('KeyQ')"); await E(f"{U}.advance(0.03)")
@@ -397,16 +396,23 @@ async def main():
         await E(f"{U}.setPlayer(33.5, 33.65, 0, 0)"); await P.flash(True); await E(f"{U}.lookAt(27.1, -5.0, 34.8)")
         await E(f"{U}.advance(3.0)")
         check('수칙 1: 6m 밖(6.6m)에서는 비춰도 위반 아님', await E(f"{U}.state.violations===0"))
+        # 통로 끝을 비추며 들어설 때 원 가장자리에 걸린 좌석 덩어리는 '비춤'이 아님(판정 반경 0.15)
+        await P.fresh_jump('b0326'); await P.flash(False); await E(f"{U}.advance(1.0)")
+        await E(f"{U}.setPlayer(24.0, 33.65, -Math.PI/2, 0)"); await P.flash(True); await E(f"{U}.lookAt(40.4, -4.7, 33.65)")
+        await E(f"{U}.advance(3.0)")
+        check('수칙 1: 통로 끝을 비출 때 원 가장자리의 좌석 덩어리(3.3m, 약 22°)는 위반 아님', await E(f"{U}.state.violations===0"), str(await P.st()))
         # 수칙 1: 남자가 앉은 빈자리(수칙지를 읽은 뒤) — 비추는 만큼 방석이 꺼짐(world.cushion k) + cushion
         await P.fresh_jump('b0317')
         await E(f"{U}.game.flags.clip2 = true; {U}.game.flags.rulesRead = true; {U}.game.syncProps()")
         await E(f"{U}.advance(0.1)"); await E(f"{U}.game.ev.clipClose++"); await P.flash(False); await P.look_home_window()
         await P.adv_until(f"{U}.slots().some(s=>s.name==='fatherC3')", 30); await E(f"{U}.advance(1.0)")
         home = await E(f"{U}.logs.find(l=>l[1]==='fatherC3')")
+        # world.cushion 기록(가짜·실제 world 둘 다): 원래 함수는 그대로 부름
+        await E(f"(()=>{{const w={U}.world,f=w.cushion;w._ck=[];w.cushion=(p,k)=>{{w._ck.push(+(+k).toFixed(2));return typeof f==='function'?f.call(w,p,k):undefined}};return 1}})()")
         await E(f"{U}.setPlayer(16.3, 34.2, Math.PI, 0)"); await P.flash(True); await E(f"{U}.lookAt(16.33, -5.0, 32.5)")
         await E(f"{U}.advance(0.6)")
         cu = await P.played('cushion') and await P.caption('빈자리가 꺼진다')
-        ck = await E(f"{U}.world.cushionLog.map(c=>c[2])")
+        ck = await E(f"{U}.world._ck")
         await E(f"{U}.advance(1.7)")
         st = await P.st()
         check('창에 비친 남자가 앉았던 자리(fatherC3)를 보고 있으면 그 자리에', home and home[4] == 'home', json.dumps(home))

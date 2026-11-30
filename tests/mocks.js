@@ -353,7 +353,7 @@ export const ui = {
   toast(t) { say('toast', t); },
   hud(on) { say('hud', on); }, crosshair() {},
   loading() {},
-  reset() { say('reset'); ui.state.gameOver = false; ui.state.endCard = null; ui.state.black = false; ui.state.pauseWait = false; clip = false; for (const id of ['retry', 'restart']) { const b = document.getElementById(id); b && b.remove(); } },
+  reset() { say('reset'); if (ui.phone.open) ui.phone.hide(true); ui.state.gameOver = false; ui.state.endCard = null; ui.state.black = false; ui.state.pauseWait = false; clip = false; for (const id of ['retry', 'restart']) { const b = document.getElementById(id); b && b.remove(); } },
 };
 
 // ───────── 2장 가짜 world: 솔고개 승강장 블록 + 0호선 회송 열차 3량 (CH2 §2, /tmp 계약의 World 모양) ─────────

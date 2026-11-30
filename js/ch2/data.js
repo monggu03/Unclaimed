@@ -163,7 +163,7 @@ export const MIRROR = { lit: { dark: 1.0, stop: 0.25 }, unlit: 0, flashDown: 0.1
 
 // 판정 수치 (CH2 §6)
 export const RULES = {
-  seat:   { warn: 0.4, violate: 2.0, maxDist: 6, headY: -5.0 },
+  seat:   { warn: 0.4, violate: 2.0, maxDist: 6, headY: -5.0, radius: 0.15 },   // radius: 판정점 반경(1장 0.3) — 통로 끝을 비출 때 원 가장자리에 걸린 좌석이 '비춤'이 되지 않게
   window: { warn: 0.4, violate: 2.0, maxDist: 8, minStrength: 0.5 },
   doorBox: { inward: 0.7, warnBefore: 3 },
   fakeCallWindow: 15,
@@ -171,7 +171,7 @@ export const RULES = {
   // 지움 = 둘째 부름(eraseFrom)부터, 북쪽 창을 eraseHold초 이어서 비춤(부를 때마다 0부터). voice = 부르는 목소리 크기(철교 열차 소리 위로)
   behind: { turnDeg: 70, turnFrom: 110, turnHold: 0.25, grace: 0.5, eraseHold: 0.6, eraseFrom: 2, afterThird: 4, gap: 5, voice: 1.5 },
   flashOut: { flicker: 0.25, off: 2.5 },          // 5번이 가짜로 바뀌는 순간 손전등이 떨리다(flicker초) 꺼짐(off초)
-  phoneRead: { ms: 4500, minClose: 4.5, closeHint: 9, faceSec: 0.7 },   // '1'이 꺼지는 휴대폰: minClose초 전 E는 무시, closeHint초에 '닫기' 할 일. 두는 순간 faceSec초에 걸쳐 창 쪽으로 돌려세움
+  phoneRead: { ms: 4500, closeHint: 9, faceSec: 0.7 },   // '1'이 꺼지는 휴대폰(ui.phone.read ms): E로 닫을 때까지, closeHint초에 '닫기' 할 일. 두는 순간 faceSec초에 걸쳐 창 쪽으로 돌려세움
   phoneHint: 20,                                   // '휴대폰 두기'가 이만큼 안 되면 힌트(발소리·메모)
   gangHold: 1.0,
   boardWait: 60, leaveAfter: 120, departAfterBoard: 25, crossCloseDelay: 6, closeWarnEvery: 40, stopWait: 45,
