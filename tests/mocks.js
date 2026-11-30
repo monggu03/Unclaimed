@@ -1,7 +1,8 @@
 // Game 담당 테스트용 가짜 모듈 — SPEC API(라운드 1~3 약속 포함) 모양을 전부 흉내 낸다.
 // game.js는 이제 대체 분기 없이 약속된 함수를 바로 부르므로, 새 약속이 생기면 여기에도 채울 것.
 import * as THREE from 'three';
-import { AREAS, ANCHORS, OFFICE, GATES, CHAIN_Z, IDS, CCTV } from '../js/const.js';
+import { IDS } from '../js/const.js';
+import { AREAS, ANCHORS, OFFICE, GATES, CHAIN_Z } from '../js/ch1/data.js';   // 가짜 world = 1장 역을 상자로
 
 const v3 = a => new THREE.Vector3(a[0], a[1], a[2]);
 const phong = c => new THREE.MeshPhongMaterial({ color: c, shininess: 0 });

@@ -8,10 +8,9 @@
 //  리버브·에코 ─────────────────┘  (위치가 있는 소리는 HRTF Panner를 거쳐 버스로, 리버브 송신은 패너 앞에서)
 //  ambDuck = 손님이 말하는 동안 0.25로 가라앉음(세상이 숨을 죽임), ambHush = hush(on)로 환경음 바닥만 0.12까지 낮춤(floor=0이면 끔).
 //  hush·손님 duck·silence(duck)는 서로 다른 게인이라 겹치면 곱해진다(예: 소등 hush 0.12 × 손님 0.25). 셋 다 _dip 하나로 움직인다.
-//  소리 정의(s_<이름>)는 PLAY_NAMES·EXTRA_NAMES가 이름 표이고, pos 없이 불릴 때의 기본 자리는 CH1 표에만 있다.
+//  소리 정의(s_<이름>)는 PLAY_NAMES·EXTRA_NAMES가 이름 표이고, pos 없이 불릴 때의 기본 자리는 장 데이터의 SOUND_PLACES 표(audio.setPlaces)에만 있다.
 //  trainFar는 따로 먼 승강장 리버브(어두운 3.6초)를 갖고, 그 귀환은 fx.gate로(게임오버 때 함께 끊김).
 //  setBoost(true) = '작은 소리 키우기': 컴프레서 문턱·비율을 올리고 메이크업을 다시 맞춤(+ ambTrim으로 환경음 바닥은 덜 키움).
-import { ANCHORS, OFFICE } from './const.js';
 
 // ── 보정값 (tests/audio.html의 T.check()로 잰 결과에 맞춤) ───────────────────
 const MAKEUP = 0.406;      // 컴프레서 자동 메이크업 게인 상쇄 (작은 신호가 볼륨 그대로 나오게)
@@ -78,18 +77,9 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const xyz = (p) => p == null ? null : Array.isArray(p) ? { x: +p[0] || 0, y: +p[1] || 0, z: +p[2] || 0 }
   : typeof p === 'object' ? { x: +p.x || 0, y: +p.y || 0, z: +p.z || 0 } : null;
-const at3 = (a, dy = 0) => ({ x: a[0], y: a[1] + dy, z: a[2] });
-// ── 1장(솔고개역) 자리 표 ── 소리 정의가 pos 없이 불릴 때 쓰는 기본 자리는 전부 여기(s_* 안에서 ANCHORS를 직접 보지 않음).
-// 2장은 같은 이름의 표를 new Engine(ctx, { places })로 넘기면 같은 소리를 다른 역에서 쓴다.
-const CH1 = {
-  knock: at3(ANCHORS.officeDoorOut, 1.25),   // 노크: 역무실 문 바깥
-  door: at3(ANCHORS.officeDoorIn, 1.0),      // 문 여닫이·잠금·잠금 풀림·문손잡이: 문 안쪽 손잡이 높이
-  switch: at3(ANCHORS.officeSwitch),         // 벽 조명 스위치
-  gate: at3(ANCHORS.emergencyGate, 0.8),     // 비상게이트
-  chain: at3(ANCHORS.stairsTop, 0.85),       // 계단 입구 체인
-  train: { from: { x: 56, y: -5.4, z: 34 }, to: { x: 21, y: -5.4, z: 34 } }, // trainFar: 동쪽 터널 → 아래층 승강장 정차 위치
-  doorway: { x: OFFICE.door.x, z: (OFFICE.door.z0 + OFFICE.door.z1) / 2, r: 0.9 }, // 이 안의 현장 대사 = '문 바로 뒤'(_nearDoor)
-};
+// ── 기본 자리 표(places) ── 소리 정의가 pos 없이 불릴 때 쓰는 자리는 전부 이 표에서(s_* 안에서 장 좌표를 직접 보지 않음).
+// 표는 장 데이터가 갖는다(1장 = js/ch1/data.js SOUND_PLACES). 게임은 audio.setPlaces(표), 검사는 new Engine(ctx, { places }).
+// 이름: knock·door·switch·gate·chain = {x,y,z}, train = { from, to }, doorway = { x, z, r }. 표에 없는 이름은 위치 없이(정면) 남.
 const perc = (v, a, d) => [[0, 0], [a, v], [a + d, 1e-4, 'e']];
 const scl = (env, k) => env.map(([t, v, m]) => [t, v * k, m]);
 
@@ -270,7 +260,7 @@ export class Engine {
     this.rt = !(typeof OfflineAudioContext !== 'undefined' && ctx instanceof OfflineAudioContext);
     this.viol = 0; this.layers = null; this.active = new Set(); this._col = null; this._gs = null;
     this.L = { x: 0, y: 1.6, z: 0, fx: 0, fz: -1 };
-    this.at = { ...CH1, ...(o.places || {}) }; // 기본 자리 표 (위 CH1)
+    this.at = { ...(o.places || {}) }; // 기본 자리 표 (장 데이터의 SOUND_PLACES)
     this.white = makeNoise(c, 3, 'white'); this.pink = makeNoise(c, 5, 'pink'); this.brown = makeNoise(c, 6, 'brown');
     this.staticBuf = makeStatic(c, 2); this.irBuf = makeIR(c, 2.3);
     this.humWave = c.createPeriodicWave(new Float32Array(8), new Float32Array([0, 1, 0.42, 0.2, 0.12, 0.07, 0.05, 0.03]));
@@ -1027,7 +1017,7 @@ export class Engine {
 
 // ── 게임이 쓰는 싱글턴 ─────────────────────────────────────────────────────────
 let E = null;
-const S = { volume: 0.8, violation: 0, amb: false, L: null, hush: false, hushFloor: HUSH_FLOOR, boost: false, paused: false, warned: new Set() };
+const S = { volume: 0.8, violation: 0, amb: false, L: null, hush: false, hushFloor: HUSH_FLOOR, boost: false, paused: false, warned: new Set(), places: null };
 const wait = (sec) => new Promise((res) => setTimeout(res, Math.max(0, sec) * 1000));
 
 export const audio = {
@@ -1037,7 +1027,7 @@ export const audio = {
     if (!AC) return false;
     let ctx;
     try { ctx = new AC({ latencyHint: 'interactive' }); } catch (e) { return false; }
-    E = new Engine(ctx, { volume: S.volume, hush: S.hush, hushFloor: S.hushFloor, boost: S.boost });
+    E = new Engine(ctx, { volume: S.volume, hush: S.hush, hushFloor: S.hushFloor, boost: S.boost, places: S.places || undefined });
     E.setViolation(S.violation, true);
     if (S.L) E.setListener(S.L[0], S.L[1]);
     if (S.amb) E.ambience(true);
@@ -1053,6 +1043,8 @@ export const audio = {
     if (E) E.setListener(p, S.L[1]);
   },
   ambience(on) { S.amb = !!on; if (E) E.ambience(!!on); },
+  // 장의 기본 자리 표(chapter.data.SOUND_PLACES). init 전이면 기억했다가 init 때 Engine에 넘김
+  setPlaces(places) { S.places = places ? { ...places } : null; if (E) E.at = { ...(S.places || {}) }; },
   // play(name)에 그 이름의 소리가 있는가 (init 전에도 이름 표로 답함). 변형은 옵션이라 이름이 아님: door {unlock} 등
   has(name) { return typeof name === 'string' && NAMES.has(name) && typeof Engine.prototype['s_' + name] === 'function'; },
   play(name, opts = {}) { // 반환: { stop(fade) } 또는 null(init 전·모르는 이름)

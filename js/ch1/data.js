@@ -169,3 +169,15 @@ export const ENDCARD = {
 // 비트 순서 (수직 슬라이스). game.js가 실제 진행을 맡음.
 export const BEATS = ['intro', 'b0030', 'b0040', 'b0105', 'b0140', 'b0230', 'b0240', 'end'];
 export const CLOCK = { intro: '', b0030: '00:30', b0040: '00:40', b0105: '01:05', b0140: '01:40', b0230: '02:30', b0240: '02:40', end: '02:40' };
+
+// 소리 기본 자리 (audio.setPlaces): 소리 정의가 pos 없이 불릴 때 쓰는 1장 자리 (예전 audio.js의 CH1 표, 값은 그대로)
+const at3 = (a, dy = 0) => ({ x: a[0], y: a[1] + dy, z: a[2] });
+export const SOUND_PLACES = {
+  knock: at3(ANCHORS.officeDoorOut, 1.25),   // 노크: 역무실 문 바깥
+  door: at3(ANCHORS.officeDoorIn, 1.0),      // 문 여닫이·잠금·잠금 풀림·문손잡이: 문 안쪽 손잡이 높이
+  switch: at3(ANCHORS.officeSwitch),         // 벽 조명 스위치 (pos 없는 손전등 딸깍도 여기 — 예전 그대로)
+  gate: at3(ANCHORS.emergencyGate, 0.8),     // 비상게이트
+  chain: at3(ANCHORS.stairsTop, 0.85),       // 계단 입구 체인
+  train: { from: { x: 56, y: -5.4, z: 34 }, to: { x: 21, y: -5.4, z: 34 } }, // trainFar: 동쪽 터널 → 아래층 승강장 정차 위치
+  doorway: { x: OFFICE.door.x, z: (OFFICE.door.z0 + OFFICE.door.z1) / 2, r: 0.9 }, // 이 안의 현장 대사 = '문 바로 뒤'(_nearDoor)
+};

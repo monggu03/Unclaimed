@@ -1,7 +1,8 @@
 // ui.js — 인수인계 / Unclaimed: 게임 화면 위 HTML 오버레이 (UI 담당)
 // 모든 정보는 화면 안 물건처럼: 수칙지 클립보드, 근무일지, 손에 든 무전기, 포스트잇, CCTV 화면 표시.
 // API는 SPEC.md의 ui 계약(라운드 1·2·3 추가 포함) + 몇 가지 추가(아래 '추가' 표시). DOM은 init()이 #overlay 안에 만든다.
-import { CCTV, RULEBOOK, SEVEN_LINES } from './const.js';
+// 장 데이터(CCTV 채널, 수칙지, '일곱 줄')는 import하지 않고 ui.useChapter(chapter.data)로 받는다(게임이 init 전에 부름)
+let CCTV = [], RULEBOOK = { lines: [] }, SEVEN_LINES = { quote: '', mark: '' };
 import { KEYMAP, REBINDABLE, canBind, setBindings, bindingOf, defaultBindingOf, keyLabel } from './input.js';
 
 const SKEY = 'unclaimed.settings.v1';
@@ -791,6 +792,13 @@ function fitCapture() {
 
 // ── 공개 API ──
 export const ui = {
+  /** 추가(장 나누기): 장 데이터 { CCTV, RULEBOOK, SEVEN_LINES } — 채널 안내·수칙지 기본값·게임오버 '일곱 줄'이 이걸 씀. 빠진 이름은 그대로 둠 */
+  useChapter(d = {}) {
+    if (d.CCTV) CCTV = d.CCTV;
+    if (d.RULEBOOK) RULEBOOK = d.RULEBOOK;
+    if (d.SEVEN_LINES) SEVEN_LINES = d.SEVEN_LINES;
+    return ui;
+  },
   /** index.html의 #overlay(없으면 #screen 안에 만듦)에 오버레이를 만들고 페이지 설정 입력을 연결 */
   init() {
     if (root) return ui;

@@ -1,11 +1,19 @@
 // 인수인계 / Unclaimed — 진입점: 실제 모듈을 연결한다.
 import * as THREE from 'three';
-import { buildWorld } from './world.js';
 import { Renderer } from './render.js';
 import { audio } from './audio.js';
 import { ui } from './ui.js';
 import { makeFigure, loadFigureAssets } from './props.js';
 import { bootGame } from './game.js';
+
+// 장(chapter) 고르기: URL ?ch=1 (기본 1). 새 장은 js/ch<N>/index.js를 만들고 여기에 한 줄 더한다.
+// 없는 장 번호면 1장으로(경고만).
+const CHAPTERS = {
+  1: () => import('./ch1/index.js'),
+};
+const chWant = parseInt(new URLSearchParams(location.search).get('ch') || '1', 10);
+if (!CHAPTERS[chWant]) console.warn('[main] 없는 장 ?ch=' + chWant + ' — 1장으로');
+const chapterP = (CHAPTERS[chWant] || CHAPTERS[1])().then(m => m.chapter || m.default);
 
 // 실행할 수 없는 환경이면 빈 화면 대신 안내를 띄운다(index.html <head>의 window.__unclaimedFatal)
 function fatal(why, err) {
@@ -19,25 +27,24 @@ function fatal(why, err) {
 if (typeof ui.loading === 'function') ui.loading('역 불을 켜는 중…');
 await loadFigureAssets(document.querySelector('meta[name="unclaimed-figures"]')?.content || undefined, { timeoutMs: 6000 })
   .catch((e) => console.warn('[main] 인물 모델 불러오기 실패 — 대체 모델 사용', e));
+const chapter = await chapterP;
 if (typeof ui.loading === 'function') ui.loading(null);
 
 const canvas = document.getElementById('game');
 let game;
 try {
-  ({ game } = bootGame({ THREE, buildWorld, Renderer, audio, ui, makeFigure, canvas }));
+  ({ game } = bootGame({ THREE, Renderer, audio, ui, makeFigure, canvas, chapter }));
 } catch (e) {
   fatal('webgl', e);
   throw e;
 }
 
-// 시작 화면 뒤에 보이는 장면(이 게임의 얼굴): 불 꺼진 대합실, 손전등 원 안의 역명판, 원 가장자리에 걸린 덩어리 하나.
+// 시작 화면 뒤에 보이는 장면(이 게임의 얼굴)은 장이 정함(chapter.titleScene).
 // '근무 시작'을 누르면 덩어리는 치우고 원래 intro(검은 화면, 전화)로.
-// 원은 오른쪽(글씨에 안 가리게), 덩어리는 원 오른쪽 아래 가장자리에 반쯤 걸침.
-game.titleScene({ pos: [12.6, 5.4], yaw: 0.256, pitch: 0.05, aim: { x: 0.45, y: 0.02 }, blob: [15.0, 0, 1.6] });
+game.titleScene(chapter.titleScene || {});
 
 // 시작 버튼(사용자 제스처) → 소리 켜기 → 포인터 락 → intro
 ui.title(() => {
   try { audio.init(); } catch (e) { console.error('[main] audio.init', e); }
   game.start();
 });
-
