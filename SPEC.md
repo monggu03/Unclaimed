@@ -2,7 +2,7 @@
 
 1인칭 저해상도 공포 게임의 1장 앞부분(00:30~02:40)을 브라우저에서 돌아가게 만든다. 막차 끊긴 가상의 지하철역 '솔고개역', 첫 야간 근무 날인 신입 역무원 김지우. 한국 괴담이 숨은 근무 수칙을 지키며 버틴다. 추격·숨기 없음. 수칙을 어길수록 '손님'이 한 칸씩 가까워진다(쫓아오지 않음, 움직이는 순간을 절대 안 보여 줌).
 
-모든 공용 숫자·이름·수칙·대사는 `js/const.js`에 있다. **const.js는 읽기만 하고 고치지 말 것.** 필요하면 보고서에 요청으로 적는다.
+게임은 장(chapter) 단위로 나뉜다. 모든 장이 같이 쓰는 숫자(RES·EYE·PLAYER·IDS·PALETTE)는 `js/const.js`, 장마다 다른 배치·좌표·수칙·대사·비트 순서는 `js/ch<N>/data.js`(1장 = `js/ch1/data.js`)에 있다. **const.js와 장 data.js는 읽기만 하고 고치지 말 것.** 필요하면 보고서에 요청으로 적는다. 엔진 모듈(game·worldkit·render·audio·ui·props)은 장 데이터를 import하지 않고 `bootGame({ chapter })`로 주입받는다. 아래 라운드 기록에서 'const.js의 ANCHORS·SCRIPT…'처럼 1장 데이터를 가리키는 말은 이제 `js/ch1/data.js`다.
 
 ## 기술 규칙
 - ES 모듈, 번들러 없음. `index.html`의 importmap: `"three": "./vendor/three.module.min.js"` (three r187을 esbuild로 최소화한 판, three.core.min.js도 같은 폴더). 테스트 페이지(tests/*.html)는 읽기 쉬운 `three.module.js`를 씀.
@@ -16,20 +16,88 @@
 ## 파일과 담당
 | 파일 | 담당 |
 |---|---|
-| js/world.js, js/textures.js, js/props.js | World |
+| js/worldkit.js(장 world 공용 부품), js/textures.js, js/props.js | World |
 | js/render.js | Render |
 | js/audio.js | Audio |
 | index.html, css/ui.css, js/ui.js | UI |
-| js/main.js, js/game.js, js/beats.js, js/input.js | Game |
-| js/const.js, SPEC.md | 메인 세션 (읽기 전용) |
+| js/main.js(장 고르기), js/game.js(장과 무관한 엔진), js/input.js | Game |
+| js/ch1/station.js (1장 역 배치) | World |
+| js/ch1/beats.js, js/ch1/rig.js (1장 비트, 1장 장치·규칙 훅), js/ch1/index.js (1장 묶음) | Game |
+| js/const.js, js/ch1/data.js, SPEC.md | 메인 세션 (읽기 전용) |
+
+```
+js/
+  const.js        공용 상수만(RES·EYE·PLAYER·IDS·PALETTE)
+  main.js         ?ch=N(기본 1)으로 장을 골라 bootGame({ …, chapter })
+  game.js         엔진: 루프·입력·수칙 판정·손님·체크포인트·게임오버·CCTV·수칙지 (장 좌표·비트 이름 없음)
+  worldkit.js     장 world를 짓는 부품: 면·구역 형광등·충돌·걷기·상호작용·makeWorld
+  render.js audio.js ui.js props.js textures.js input.js
+  ch1/            1장 '솔고개역'
+    index.js      chapter 객체 (아래 '모듈 API → chapter')
+    data.js       배치·앵커·경로·CCTV·수칙지·대사·근무일지·끝 카드·비트 순서·시계·소리 기본 자리
+    beats.js      비트(BEAT_DEFS 등)
+    rig.js        1장 장치·규칙 훅(역무실 문·비상게이트·조명 규칙·손님 단계·CCTV 연출·상호작용)
+    station.js    buildWorld — 솔고개역 (worldkit으로)
+```
 
 다른 담당의 파일은 고치지 말 것. 각자 자기 모듈을 따로 확인할 수 있는 테스트 페이지를 `tests/<담당>.html`로 만들어도 된다.
 
 ## 모듈 API (계약). 이름과 모양을 지킬 것. 더 넣는 건 자유.
 
-### world.js
+### chapter (js/ch<N>/index.js)
 ```js
-import { buildWorld } from './world.js';
+export const chapter = {
+  id: 1,
+  data,        // import * as data from './data.js' — 아래 이름을 엔진이 읽음(없으면 그 기능이 빠짐)
+               //   BEATS(비트 순서 배열), CLOCK({ 비트: 'HH:MM', end }), ANCHORS({ 이름: [x,y,z] } — playerStart 필수),
+               //   CCTV([{ ch, label, pos, target, fov }]), RULEBOOK({ title, preface, stamp, redNote, lines, … }),
+               //   SCRIPT.controlIdle(아무 때나 무전하면 오는 관제 응답), ENDCARD({ rows, hook }), SEVEN_LINES, SOUND_PLACES
+  beats,       // import * as beats from './beats.js' — BEAT_DEFS(필수), beforeEnter(g, id), ruleStep(g, dt),
+               //   zoneLevels(beat, zone), JOURNAL_VIEW, overInfo() (빠지면 건너뜀)
+  buildWorld,  // (scene) → world (아래 world 계약)
+  rig,         // (g, k) → 장 장치·규칙 훅 (아래). 없으면 기본값(장치 없음, 구역 늘 켜짐)
+  intro: { beat: 'intro', seenKey: 'unclaimed.introSeen' },   // E 길게 눌러 건너뛰는 첫 비트, '봤음' 저장 키(없으면 건너뛰기 없음)
+  titleScene: { pos:[x,z], yaw, pitch, aim:{x,y}, blob:[x,y,z], dark:[구역] },  // 시작 화면 뒤 장면(main이 game.titleScene에 넘김)
+};
+```
+`rig(g, k)`: game이 `g`(비트에 넘기는 객체)를 만든 직후 한 번 부른다. `k` = 비트에 안 보이는 game 도구 `{ frameT(), enterCctv(ch?), toggleClip(), openJournal(), closeJournal() }`. 돌려주는 객체(모두 선택, 단 `guestStages`는 필수):
+```js
+{
+  api: { … },                     // g에 더해짐(1장: openDoor·closeDoor·lockDoor·doorOpen·closeGate·gateOpen·doorPos·inOffice·nearDoor)
+  snapshot() → {…},               // 체크포인트에 같이 저장(1장: { door, gate })
+  restore(snap), reset(), jump(), // 체크포인트 복원(손전등 다음) / 처음부터 / 디버그 점프 때 장치 상태
+  flags() → {…},                  // 판마다 새 g.flags(1장: { fake8: false })
+  zoneOn(z), zoneLevel(z), zoneEmergency(z), half: { zone, on() },   // 구역 조명 '평소' 값(게임오버·깜빡임·강제 소등은 game이 먼저 거름)
+  guestStages: [{ a: 앵커, pose, yaw | faceA }, ×4],   // 손님 0·1·2단계(위반 수) + 3(게임오버 때 방 안)
+  stareZones(stage) → [구역],      // 손님을 오래 보면 0.5초 꺼지는 구역
+  doorway: [x,y,z],               // 문을 열어 버린 게임오버(fatal(n, { door:true }))에서 손님이 서는 자리
+  cctvFirst, cctvPeek(ch) → ch|null, cutGuest(stage, ch) → [x,y,z]|null,   // 처음 채널 / 처음 켤 때 먼저 스치는 채널 / monitorCut 때 손님 자리
+  clipExtra(flags) → { n, text, font } | null,         // 수칙지에 더해지는 줄(1장: 02:40 여덟째 줄)
+  label(id) → 문자열|undefined, interact(id),           // E 대상 이름(prompt)과 E. 비트의 onInteract가 먼저
+}
+```
+
+### worldkit.js (장 world 공용 부품)
+```js
+import { createKit } from '../worldkit.js';
+const kit = createKit(scene, { zones: ['car1', …], zoneOf(x, y, z) → [구역, 반쪽 0|1], splitX: [], splitZ: [], em: { fill, k },
+                              background?, fog?: [색, 밀도], ambient?: [색, 세기] });
+kit.box(x0,y0,z0, x1,y1,z1, 텍스처 | { all, side, top, bot, px, nx, py, ny, pz, nz }, { col, occl })   // col = 충돌 상자
+kit.wall(x0,z0, x1,z1, y0,y1, f) / kit.plate(면, cx,cy,cz, w,h, s) / kit.quad(P, UV, s) / kit.face(면, lo, hi, s)
+kit.solo(이름, () => { …box… }, { zone: [구역, 반쪽], occl }) → THREE.Group   // 따로 움직이는 물건(문짝 등)
+kit.interact(obj, id, label) / kit.hitBox(id, label, cx,cy,cz, sx,sy,sz) / kit.halo(면, cx,cy,cz, w,h, 색, k)
+kit.zmat(구역, 반쪽, 텍스처) / kit.colliders / kit.dynamicCols.push(() => kit.seg(…) | null) / kit.occluders / kit.Z[구역].emPos·halfPos
+kit.fixture(구역, x,y,z, alongX, part, tilt, em) → kit.buildTubes({ dead, seed }) / kit.zoneLights({ 구역: [위치, 세기, 거리, 감쇠, 채움] })
+kit.finish()                      // 배치를 다 지은 뒤 한 번: 면 → 메시, 구역 조명 칠하기
+kit.motion(floorAt)               // floorAt(x,z) → 높이|null 로 moveCircle·free를 만듦
+kit.updateZones(dt)               // world.update 안에서(형광등 깜빡임)
+kit.makeWorld({ anchors: kit.anchorsOf(ANCHORS), update, …장 전용 API }) → world   // 아래 계약 모양
+```
+텍스처 이름은 `js/textures.js`의 것(새 텍스처는 textures.js에 `def`로 더함).
+
+### world (chapter.buildWorld의 결과, 1장 = js/ch1/station.js)
+```js
+import { buildWorld } from './ch1/station.js';
 const world = buildWorld(scene); // THREE.Scene에 역 전체를 추가
 world.floorAt(x, z)            // 걸을 수 있는 바닥 높이(number) 또는 null(못 감). 계단은 경사.
 world.moveCircle(pos, dx, dz, r) // pos {x,y,z}를 충돌 처리하며 이동(축 분리), pos.y = floorAt
@@ -42,8 +110,11 @@ world.emergencyGate            // { open(), close(), isOpen() } 열리면 충돌
 world.monitorMesh              // 역무실 책상 모니터의 화면 메시 (Render가 CCTV 텍스처를 붙임)
 world.chain                    // 계단참 체인 메시
 world.update(dt, t)            // 형광등 깜빡임 등
+world.reduceFlicker, world.lights, world.isFree(x, z, r)   // worldkit makeWorld가 채움
+// ↓ 1장 전용(1장 rig·비트만 씀, 엔진은 안 씀): officeDoor, emergencyGate, chain, monitorMesh, setClock, wallClock, zoneOf
 ```
-- 역 배치: const.js의 AREAS / OFFICE / GATES / SHUTTER / ELEVATOR / ANCHORS를 따른다. 벽은 공간 경계에, 공간끼리 이어지는 곳(대합실↔유료 구역은 개찰구 줄, 유료 구역↔계단 입구, 대합실↔화장실 통로)만 뚫는다. 역무실은 동쪽 벽에 유리창과 문.
+- 엔진(game)이 world에서 쓰는 것: floorAt·moveCircle·isFree·occluders·zones·anchors·interactables·update·reduceFlicker, 있으면 monitorMesh(CCTV 화면)·setClock(비트 시계).
+- 역 배치: js/ch1/data.js의 AREAS / OFFICE / GATES / SHUTTER / ELEVATOR / ANCHORS를 따른다. 벽은 공간 경계에, 공간끼리 이어지는 곳(대합실↔유료 구역은 개찰구 줄, 유료 구역↔계단 입구, 대합실↔화장실 통로)만 뚫는다. 역무실은 동쪽 벽에 유리창과 문.
 - **역무실 문은 E로 열고 닫는 여닫이문**(플레이어가 드나드는 유일한 길). 02:30 노크 비트 동안 game이 닫고 잠근다. `world.officeDoor = { open(), close(), isOpen(), lock(bool), isLocked(), mesh }` (mesh.userData.interact = { id: 'officeDoor', label: '문 열기/닫기' }).
 - 비상게이트도 E로 여닫는다(직원인 플레이어는 여기로 개찰구를 지나감). 일반 개찰구 9대는 막혀 있음.
 - 시각 요소: 타일 벽, 형광등 줄, 초록 출구 표지(픽토그램), 역명판 3단 표기(솔고개 / Solgogae / 松峴, 손전등으로 가까이 비춰야 영문·한자가 읽히게 작은 글씨), 가상 노선 '0호선' 쑥색(PALETTE.line0) 띠, 개찰구 9대 + 비상게이트, 발권기, 벤치, 셔터, 고장 난 엘리베이터(종이 '점검 중'), 화장실 앞 통로(막다른 곳), 계단과 계단참 체인('야간 출입 통제'), 승강장(안전선만, 스크린도어 없음), 선로, 양 끝 터널 입구. 역무실: 책상, 의자, 모니터, 수칙지 클립보드, 근무일지, 무전기와 충전기, 비상게이트 버튼 패널, 조명 스위치, 벽시계, 유리창, 문.
@@ -118,7 +189,14 @@ ui.toast(text)                             // 조작 안내 짧게
 - 체력바·미니맵 없음. 모든 정보는 화면 안 물건처럼.
 - 페이지 아래에 조작법 줄, 설정(마우스 감도, 소리, 자막, '어둠 속 저해상도' 끄기), 짧은 소개 카드. 모바일이면 "키보드와 마우스가 있는 컴퓨터에서" 안내.
 
-### main.js / game.js / beats.js / input.js (Game)
+### main.js / game.js / ch1/beats.js / ch1/rig.js / input.js (Game)
+```js
+import { bootGame } from './game.js';
+const { game, world, renderer } = bootGame({ THREE, Renderer, audio, ui, makeFigure, canvas, chapter, buildWorld? });
+// buildWorld를 따로 넘기면 chapter.buildWorld 대신(테스트의 가짜 world). audio.setPlaces(data.SOUND_PLACES)·ui.useChapter(data)를 부름
+game.titleScene(chapter.titleScene)   // 시작 화면 뒤 장면
+```
+- 이 아래 비트·수칙은 1장 이야기다. game.js에는 1장 좌표·비트 이름이 없고, 1장 분기는 ch1/rig.js 훅과 ch1/beats.js에 있다.
 - 조작: WASD 이동, 마우스 시점(포인터 락, 방향키 대체), Shift 빠른 걸음, C 웅크리기, F 손전등, Q 수칙지(누르면 열고 다시 누르면 닫기), E 상호작용(대상 이름이 prompt에 뜸), R 무전(누르고 있으면 송신), Esc 일시정지. CCTV 모드(의자에서 E): 1·2·3·5 채널, E/Esc로 나옴.
 - 상호작용 대상 찾기: 카메라 정면 2.6° 원뿔 안에서 시선에 가장 가까운 `userData.interact`(가림 판정 포함, 2m 안). world가 보이지 않는 판정 프록시를 둠.
 - 상태: `{ beat, violations, officeLight, flashlight, struck:Set, checkpoint }`. 체크포인트 = 각 비트 시작 시점 스냅샷.
@@ -172,6 +250,23 @@ ui.toast(text)                             // 조작 안내 짧게
 - **world/render**: 열린 문짝은 충돌 없음, 문틀은 미끄러짐. 손전등 빛 중심 = 가운데 점. 어둠 속 디더는 아주 어두운 곳에서 끄고 약하게 끓게.
 - **테스트**: `npm test`(= `tests/run_all.py`)가 서버를 띄우고 UI·소리 페이지 검사, 게임 로직, 스모크, 처음부터 끝까지를 모두 돌림. `npm run test:quick`은 마지막을 뺌.
 
+### 장 나누기 (chapters-split)
+- **game**: `bootGame({ …, chapter })`. 1장 전용 분기(역무실 문·비상게이트, 위반 단계별 소등·비상등·절반 소등, 손님 단계 자리·응시 깜빡임 구역, 문간 게임오버 자리, CCTV 처음 채널·00:40 CH3 스침·02:40 CH3 컷, 수칙지 여덟째 줄, 상호작용 이름과 E, intro 건너뛰기, 시작 화면 장면)는 chapter·rig로. CCTV 채널 키는 `ch<N>` 액션 → `setCh(N)`. `g.chapter`, `g.data`(지금 장 데이터).
+- **audio**: `setPlaces(표)` — pos 없이 부른 소리의 기본 자리 표(장 데이터 SOUND_PLACES: knock·door·switch·gate·chain = {x,y,z}, train = { from, to }, doorway = { x, z, r }). `new Engine(ctx, { places })`. 표가 없으면 위치 없이 남.
+- **ui**: `useChapter({ CCTV, RULEBOOK, SEVEN_LINES })` — 채널 안내·수칙지 기본값·게임오버 '일곱 줄'. ui.js는 장 데이터를 import하지 않음.
+- **world**: 공용 부품은 `js/worldkit.js`, 1장 역은 `js/ch1/station.js`(예전 world.js). const.js는 공용만(1장 데이터를 다시 내보내지 않음).
+- **도구**: `tools/build_web.py`는 js/ 하위 폴더까지 dist에, `tools/subset_fonts.py`는 js/**/*.js의 글자까지 담음.
+
+## 2장 추가하는 법
+1. `js/ch2/data.js` — 2장 데이터를 export: `BEATS`, `CLOCK`, `ANCHORS`(`playerStart`·손님 단계 앵커 4개 포함), `CCTV`(없으면 `[]`), `RULEBOOK`, `SCRIPT`(무전 관제 응답을 쓰려면 `SCRIPT.controlIdle`), `ENDCARD`, `SEVEN_LINES`, `SOUND_PLACES`. 1장 것을 그대로 쓰면 `export { RULEBOOK } from '../ch1/data.js'`처럼.
+2. `js/ch2/beats.js` — `export const BEAT_DEFS = { [id]: { enter, *script, update, exit, onRadio, onInteract, jumpPos, chime, objective, noRadio } }`, 필요하면 `beforeEnter`, `ruleStep`, `zoneLevels`, `JOURNAL_VIEW`, `overInfo`. 마지막 비트의 enter에서 `g.finish()`.
+3. `js/ch2/<무대>.js` — `export function buildWorld(scene)`: `createKit(scene, { zones, zoneOf, … })`로 짓고 `kit.finish()` → `kit.motion(floorAt)` → `return kit.makeWorld({ anchors: kit.anchorsOf(ANCHORS), update, …2장 전용 API })`. `update(dt)`에서 `kit.updateZones(dt)`.
+4. `js/ch2/rig.js` — `export function rig(g, k)`: 위 rig 훅. 최소 `guestStages`(손님 단계 4개), 그리고 구역 조명 규칙(zoneOn·zoneLevel·zoneEmergency)·상호작용(label·interact)·장치(api·snapshot·restore·reset).
+5. `js/ch2/index.js` — `export const chapter = { id: 2, data, beats, buildWorld, rig, intro?, titleScene }`.
+6. `js/main.js`의 `CHAPTERS`에 `2: () => import('./ch2/index.js')` 한 줄. `index.html?ch=2`로 열림.
+7. 새 텍스처는 `js/textures.js`에, 새 글자가 KS X 1001 밖이면 `tools/subset_fonts.py`. 테스트는 `tests/game.html`이 1장을 넘기는 식으로 2장용 페이지를 만들거나 `?ch=`를 받게.
+- 주의: index.html·ui.js의 시작 화면·끝 카드 문구('솔고개역 · 첫 야간 근무', '솔고개역 야간 근무일지')와 근무일지 화면은 아직 1장 문구다. ui.js의 CCTV 화면 층 표시는 카메라 y < -1이면 B2. 손님 0~2단계는 위반 수로 정해지고 1·2단계만 응시 깜빡임·몸 막기가 있다(game.js). `audio.play('switch')`를 pos 없이 부르면(손전등 딸깍) SOUND_PLACES.switch 자리에서 난다(1장은 역무실 스위치 — 예전 그대로). `state.officeLight`·`g.setOfficeLight`는 이름만 1장식인 공용 '내 쪽 불'(체크포인트 복원 때 켜짐) — 어느 구역에 걸지는 rig.zoneOn이 정함.
+
 ## 공포 연출 원칙
 - 손님은 움직이는 순간 0초, 정면으로 오래 보여 주지 않기. 얼굴은 손전등 안에서도 흐림.
 - 큰 사건 직전 0.7초 무음.
@@ -182,3 +277,4 @@ ui.toast(text)                             // 조작 안내 짧게
 - 서버: 저장소 루트에서 `python3 -m http.server <포트> &` (담당별 포트: World 8101, Render 8102, Audio 8103, UI 8104, Game 8105, 메인 8100).
 - 헤드리스 크롬: `python3 tests/shot.py <url> <out.png> [wait_ms] [js_to_eval]` — 에러 목록과 스크린샷. (swiftshader 옵션 포함)
 - 스크린샷은 `shots/<담당>-*.png`. Read 도구로 직접 보고 확인할 것.
+- 장 고르기: `index.html?ch=1`(기본). `tests/game.html`은 1장 chapter를 넘기고, `?real=world`면 chapter.buildWorld(js/ch1/station.js), 아니면 tests/mocks.js의 가짜 역.

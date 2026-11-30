@@ -19,7 +19,8 @@
 // 사용: window.T.show('clipboard') 등. 이름 목록은 T.list. T.play()는 전부 차례로. T.checks()는 새 API 자동 확인(결과 배열).
 // ?capture 를 붙이면 캡처 모드(HUD 없음, 화면 1920×1080 장치 픽셀).
 import { ui } from '../js/ui.js';
-import { RULEBOOK, SCRIPT, CLOCK, JOURNAL, ENDCARD, SEVEN_LINES } from '../js/const.js';
+import * as CH1 from '../js/ch1/data.js';
+const { RULEBOOK, SCRIPT, CLOCK, JOURNAL, ENDCARD, SEVEN_LINES } = CH1;
 import { KEYMAP, createInput, clampMove } from '../js/input.js';
 
 const html = await (await fetch('../index.html')).text();
@@ -43,6 +44,7 @@ function paint(bright = false) {
 }
 paint();
 
+ui.useChapter(CH1);   // 게임(bootGame)처럼 1장 데이터를 넘김
 ui.init();
 const logs = [];
 const log = (...a) => { logs.push(a.join(' ')); console.log('[T]', ...a); };

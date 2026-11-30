@@ -37,7 +37,7 @@ def charset():
         except UnicodeEncodeError:
             pass
     chars |= set('·…—–―‘’“”「」『』〈〉《》【】※○●◎◇◆□■△▲▽▼→←↑↓↔★☆♪♡♥℃°±×÷∼〜、。！？（）［］：；，．·ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎㅏㅓㅗㅜㅡㅣ')
-    for p in list(ROOT.glob('js/*.js')) + list(ROOT.glob('css/*.css')) + [ROOT / 'index.html']:
+    for p in list(ROOT.glob('js/**/*.js')) + list(ROOT.glob('css/*.css')) + [ROOT / 'index.html']:   # 장 폴더(js/ch1/ …)의 대사·수칙 포함
         chars |= set(p.read_text(encoding='utf-8'))
     return {ch for ch in chars if ord(ch) >= 0x20}
 

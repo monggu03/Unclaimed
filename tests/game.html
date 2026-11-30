@@ -16,15 +16,17 @@
 <div id="screen"><canvas id="game" width="480" height="270"></canvas><div id="overlay"></div></div>
 <script type="module">
 // 기본은 전부 가짜 모듈. ?real=render,ui,audio,world,props 로 실제 모듈을 골라 끼울 수 있음(통합 확인용).
+// 장은 1장(js/ch1/index.js의 chapter). world가 가짜면 bootGame에 buildWorld를 따로 넘겨 장의 역 대신 씀.
 import * as THREE from 'three';
 import * as M from './mocks.js';
 import { bootGame } from '../js/game.js';
+import { chapter } from '../js/ch1/index.js';
 
 const real = new Set((new URLSearchParams(location.search).get('real') || '').split(',').filter(Boolean));
 const mods = { buildWorld: M.buildWorld, Renderer: M.Renderer, audio: M.audio, ui: M.ui, makeFigure: M.makeFigure };
 if (real.has('render')) mods.Renderer = (await import('../js/render.js')).Renderer;
 if (real.has('audio')) mods.audio = (await import('../js/audio.js')).audio;
-if (real.has('world')) mods.buildWorld = (await import('../js/world.js')).buildWorld;
+if (real.has('world')) mods.buildWorld = chapter.buildWorld;   // 실제 1장 역
 if (real.has('props')) { const P = await import('../js/props.js'); await P.loadFigureAssets(); mods.makeFigure = P.makeFigure; }
 if (real.has('ui')) {
   const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '../css/ui.css'; document.head.appendChild(l);
@@ -32,7 +34,7 @@ if (real.has('ui')) {
 }
 else document.body.classList.add('mock');
 const canvas = document.getElementById('game');
-const { game } = bootGame({ THREE, ...mods, canvas });
+const { game } = bootGame({ THREE, ...mods, canvas, chapter });
 mods.ui.title(() => { mods.audio.init(); game.start(); });
 window.MOCK = { audio: mods.audio, ui: mods.ui, real: [...real] };
 </script>

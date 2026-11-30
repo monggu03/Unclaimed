@@ -1,7 +1,7 @@
-// 인수인계 / Unclaimed — 비트(수직 슬라이스 00:30 ~ 02:40)
+// 인수인계 / Unclaimed — 1장 비트(수직 슬라이스 00:30 ~ 02:40). chapter.beats로 game에 들어감(js/ch1/index.js)
 // 각 비트: { id, clock, objective, chime, enter(g), *script(g), update(g, dt), exit(g), onRadio(g), jumpPos }
 // script는 제너레이터 코루틴: yield 초 / yield g.until(fn, 제한) / yield g.say(대사) / yield* g.walk(...)
-import { SCRIPT, CLOCK, FOLLOW_Z, JOURNAL, CCTV, GATES, BEATS as ORDER, ANCHORS as AN, ROUTES } from './const.js';
+import { SCRIPT, CLOCK, FOLLOW_Z, JOURNAL, CCTV, GATES, BEATS as ORDER, ANCHORS as AN, ROUTES } from './data.js';
 
 const EAST = -Math.PI / 2; // +x(창·모니터 쪽)를 보는 yaw
 // 환경음 바닥(hush floor): 01:40·02:30은 0.3까지만 — 거의 무음(0.12)은 02:40 끝맺음에만 아껴 씀

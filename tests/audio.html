@@ -59,7 +59,8 @@ window.__AC_COUNT = 0;
 
 <script type="module">
 import { audio, Engine, PLAY_NAMES, EXTRA_NAMES, planVoice, readTime, voiceDuration, TRAIN, trainHits } from '../js/audio.js';
-import { SCRIPT, ANCHORS } from '../js/const.js';
+import { SCRIPT, ANCHORS, SOUND_PLACES } from '../js/ch1/data.js';
+audio.setPlaces(SOUND_PLACES);   // 게임처럼 1장 기본 자리 표(pos 없는 노크·문·스위치 등)
 
 const $ = (s) => document.querySelector(s);
 const LP = { x: ANCHORS.playerStart[0], y: 1.6, z: ANCHORS.playerStart[2] }, LF = { x: 1, y: 0, z: 0 }; // 동쪽을 봄 → 오른쪽 = +z
@@ -207,7 +208,7 @@ window.__HRTF_KEEP = HRTF_KEEP;
 // 오프라인 렌더 하나. 헤드리스 크롬이 몹시 바쁠 때 startRendering이 드물게 안 끝나는 일이 있어(같은 렌더 160번 반복으로는 재현 안 됨)
 // 30초 넘으면 한 번만 새 컨텍스트로 다시 렌더하고, 또 안 되면 실패로 보고한다(멈춰 있지 않게).
 async function off(dur, fn, o = {}, retry = 1) { // o: { L, F, boost, sr }
-  const sr = o.sr || 48000, ctx = new OfflineAudioContext(2, Math.ceil(dur * sr), sr), e = new Engine(ctx, { volume: 0.8, boost: !!o.boost });
+  const sr = o.sr || 48000, ctx = new OfflineAudioContext(2, Math.ceil(dur * sr), sr), e = new Engine(ctx, { volume: 0.8, boost: !!o.boost, places: SOUND_PLACES });
   e.setListener(o.L || LP, o.F || LF); await fn(e, ctx);
   const n = ++OFFN, t = performance.now();
   let to; const r = await Promise.race([ctx.startRendering(), new Promise((res) => { to = setTimeout(() => res(null), 30000); })]);
