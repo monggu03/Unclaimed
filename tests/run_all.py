@@ -79,7 +79,7 @@ def main():
         ok, msg, _ = run([sys.executable, 'tests/game_run_ch2.py', f'{BASE}/tests/game.html', '--real', 'render,ui,audio,world,props'])
         results.append(('2장 스모크(실제 모듈 전부)', ok, msg))
         if '--quick' not in sys.argv:
-            ok, msg, _ = run([sys.executable, 'tests/playthrough.py', f'{BASE}/'])
+            ok, msg, _ = run([sys.executable, 'tests/playthrough.py', f'{BASE}/?ch=1'])
             results.append(('처음부터 끝까지', ok, msg))
     finally:
         if srv: srv.terminate()

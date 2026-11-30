@@ -861,8 +861,12 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
     player.yaw += kl.yaw * dt; player.pitch = clamp(player.pitch + kl.pitch * dt, -1.35, 1.35);
     const fw = (input.down('forward') ? 1 : 0) - (input.down('back') ? 1 : 0);
     const st = (input.down('right') ? 1 : 0) - (input.down('left') ? 1 : 0);
+    if (R.canMove && !R.canMove()) { player.moving = false; return; }   // 장 훅: 숨어 있는 동안 못 움직임(hunt)
     const brisk = input.down('brisk') && !player.crouch;
-    const speed = player.crouch ? PLAYER.crouch : brisk ? PLAYER.brisk : PLAYER.walk;
+    const mode = player.crouch ? 'crouch' : brisk ? 'brisk' : 'walk';
+    const sp0 = player.crouch ? PLAYER.crouch : brisk ? PLAYER.brisk : PLAYER.walk;
+    const sp1 = R.moveSpeed ? R.moveSpeed(mode, sp0, !!(fw || st)) : null;   // 장 훅: 걸음 빠르기를 장이 정함(hunt: 뛰기 3.4·기운)
+    const speed = sp1 != null && isFinite(sp1) ? sp1 : sp0;
     const fx_ = -Math.sin(player.yaw), fz = -Math.cos(player.yaw), rx = Math.cos(player.yaw), rz = -Math.sin(player.yaw);
     const len = Math.hypot(fw, st) || 1;
     const vx = (fx_ * fw + rx * st) / len * speed, vz = (fz * fw + rz * st) / len * speed;
@@ -872,7 +876,7 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
     player.moving = moved > 1e-4;
     player.stride += moved; player.bob += moved * (brisk ? 7.5 : 6.5);
     const strideLen = player.crouch ? 0.6 : brisk ? 0.95 : 0.75;
-    if (player.stride > strideLen) { player.stride = 0; audio.play('footstep', { mode: player.crouch ? 'crouch' : brisk ? 'brisk' : 'walk' }); }
+    if (player.stride > strideLen) { player.stride = 0; audio.play('footstep', { mode }); if (R.onStep) R.onStep(mode); }   // 장 훅: 한 걸음(hunt: 발소리 = 소리 사건)
   }
   // 사람 형체(선임·취객·달걀귀신·손님 1~2단계)를 플레이어가 뚫고 지나가지 않게: 더 가까워지는 걸음만 막음(겹쳐 있어도 빠져나갈 수 있음)
   function bodyBlock(ox, oz) {
@@ -887,7 +891,8 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
     const y = floorAt(p.x, p.z); if (y != null) p.y = y;
   }
   function updateCamera(dt) {
-    const wantEye = player.crouch ? EYE.crouch : EYE.stand;
+    const eyeH = R.eyeHeight ? R.eyeHeight() : null;   // 장 훅: 눈높이를 장이 정함(hunt: 숨은 자리)
+    const wantEye = eyeH != null ? eyeH : player.crouch ? EYE.crouch : EYE.stand;
     player.eye = dt ? player.eye + (wantEye - player.eye) * Math.min(1, dt * 10) : player.eye;
     const bob = player.moving ? Math.sin(player.bob) * 0.025 * opt.shake : 0;   // 설정 '화면 흔들림'이 걸음 흔들림에도
     cam.position.set(player.pos.x, player.pos.y + player.eye + bob, player.pos.z);
@@ -1132,7 +1137,7 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
     dyingDone();
     return true;
   }
-  function retry() { if (state.mode !== 'over') return; audio.init(); audio.stopAll(); restore(); }
+  function retry() { if (state.mode !== 'over') return; audio.init(); audio.stopAll(); if (R.retry) { R.retry(); return; } restore(); }   // 장 훅: 다시 하기를 장이 정함(hunt: 처음부터 새 판)
   // 화면 위 것들을 전부 치움(검은 화면 포함)
   function uiReset() { black.on = false; ui.reset(); }
 
@@ -1225,7 +1230,7 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
   // ── 사건 처리 (프레임마다) ──
   function processInput() {
     for (const e of input.drain()) {
-      if (!e.down) { if (e.action === 'radio') radioUp(); continue; }
+      if (!e.down) { if (R.onActionUp && state.mode === 'play' && R.onActionUp(e.action, e)) continue; if (e.action === 'radio') radioUp(); continue; }
       if (e.repeat) continue;
       if (INTRO != null && state.beat === INTRO && state.mode === 'play') skip.wake = frameT;   // intro 중 아무 키 → 건너뛰기 안내
       if (state.mode === 'dying') { skipDying(); continue; }                  // 두 번째 죽음부터: 아무 키 → 바로 근무일지
@@ -1241,6 +1246,7 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
       }
       if (state.paused || !state.control) continue;
       if (e.action === 'radio' && radioGate) { log('radio gated'); continue; }   // 다시 하기에 쓴 R을 아직 안 뗐음
+      if (R.onAction && R.onAction(e.action, e)) continue;   // 장 훅: 장이 먼저 받는 행동(hunt: 던지기·무전기 켜고 끄기·숨기 중 E)
       switch (e.action) {
         case 'light': setFlashlight(!state.flashlight); break;
         case 'crouch': player.crouch = !player.crouch; break;
@@ -1331,7 +1337,7 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
     const look = input.takeLook();
     const running = (state.mode === 'play' && !state.paused) || state.mode === 'dying';
     if (running) {
-      if (state.mode === 'play' && state.control && state.cctv == null) { player.yaw += look.yaw; player.pitch = clamp(player.pitch + look.pitch, -1.35, 1.35); }
+      if (state.mode === 'play' && state.control && state.cctv == null) { player.yaw += look.yaw; player.pitch = clamp(player.pitch + look.pitch, -1.35, 1.35); if (R.clampLook) R.clampLook(player); }   // 장 훅: 시선 범위(hunt: 숨은 자리)
       acc += rdt * g.timeScale;
       let n = 0;
       while (acc >= STEP && n < 600) { acc -= STEP; step(STEP); n++; }
@@ -1394,8 +1400,9 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
 
   // ── 장 장치 ── 장 전용 장치·규칙 훅(1장: js/ch1/rig.js). g를 받아 만들고, api는 g에 더함(비트가 g.openDoor 등으로 씀).
   // 장이 안 주는 훅은 아래 기본값(장치 없음·늘 켜짐). K = 비트에는 안 보이는 game 안쪽 도구
-  const K = { frameT: () => frameT, enterCctv, toggleClip, openJournal, closeJournal,
-    target: () => target, guestPlace, makeFigure: makeFig, dropFigure: dropFig, opt };
+  const K = { frameT: () => frameT, enterCctv, exitCctv, toggleClip, openJournal, closeJournal,
+    target: () => target, guestPlace, makeFigure: makeFig, dropFigure: dropFig, opt,
+    restartAll, updateCamera, collapseOut, turnTo, scareHit, setDyingDark: on => { dyingDark = !!on; applyLights(); }, setOverFlash: sec => { overFlash = state.t + sec; applyLights(); } };
   R = Object.assign({
     api: {}, snapshot: () => ({}), restore() {}, reset() {}, jump() {}, flags: () => ({}),
     zoneOn: () => true, zoneLevel: z => (B.zoneLevels ? B.zoneLevels(state.beat, z) : 1), zoneEmergency: () => false, half: null,

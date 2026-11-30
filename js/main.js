@@ -6,15 +6,17 @@ import { ui } from './ui.js';
 import { makeFigure, loadFigureAssets } from './props.js';
 import { bootGame, loadProgress } from './game.js';
 
-// 장(chapter) 고르기: URL ?ch=1 (기본 1). 새 장은 js/ch<N>/index.js를 만들고 여기에 한 줄 더한다.
-// 없는 장 번호면 1장으로(경고만).
+// 장(chapter) 고르기: ?ch 없음(또는 ?ch=hunt) = 기본 게임 「막차 이후」(js/hunt). ?ch=1·2 = 이야기 장(1장·2장 원형).
+// 새 장은 js/ch<N>/index.js를 만들고 여기에 한 줄 더한다. 없는 장이면 기본 게임으로(경고만).
 const CHAPTERS = {
+  hunt: () => import('./hunt/index.js'),
   1: () => import('./ch1/index.js'),
   2: () => import('./ch2/index.js'),
 };
-const chWant = parseInt(new URLSearchParams(location.search).get('ch') || '1', 10);
-if (!CHAPTERS[chWant]) console.warn('[main] 없는 장 ?ch=' + chWant + ' — 1장으로');
-const chN = CHAPTERS[chWant] ? chWant : 1;
+const chRaw = new URLSearchParams(location.search).get('ch') || 'hunt';
+const chWant = /^\d+$/.test(chRaw) ? parseInt(chRaw, 10) : chRaw;
+if (!CHAPTERS[chWant]) console.warn('[main] 없는 장 ?ch=' + chRaw + ' — 기본 게임으로');
+const chN = CHAPTERS[chWant] ? chWant : 'hunt';
 const chapterP = CHAPTERS[chN]().then(m => m.chapter || m.default);
 // 장을 바꿀 때는 페이지를 다시 불러온다(가장 안전 — 장마다 world·조명·인물이 통째로 다름). 다른 쿼리(?capture 등)는 그대로
 function goChapter(n) {
@@ -24,7 +26,7 @@ function goChapter(n) {
 }
 // 앞 장에서 넘어온 것: 진행 저장({ chapter, v, flags })이 이 장을 가리키면 그 값. 없으면(?ch=2 직접) null → 시작 위반 0, flags 없음
 const prog = loadProgress();
-const carry = prog && prog.chapter === chN && chN > 1 ? { v: Math.max(0, Math.floor(+prog.v || 0)), flags: prog.flags || {} } : null;
+const carry = prog && prog.chapter === chN && typeof chN === 'number' && chN > 1 ? { v: Math.max(0, Math.floor(+prog.v || 0)), flags: prog.flags || {} } : null;
 
 // 실행할 수 없는 환경이면 빈 화면 대신 안내를 띄운다(index.html <head>의 window.__unclaimedFatal)
 function fatal(why, err) {
@@ -40,6 +42,8 @@ await loadFigureAssets(document.querySelector('meta[name="unclaimed-figures"]')?
   .catch((e) => console.warn('[main] 인물 모델 불러오기 실패 — 대체 모델 사용', e));
 const chapter = await chapterP;
 if (typeof ui.loading === 'function') ui.loading(null);
+// 제목 화면·조작 안내를 이 모드 것으로(hunt | story) — UI가 아직 모르면 그냥 둠
+if (typeof ui.useMode === 'function') { try { ui.useMode(chapter.mode || 'story'); } catch (e) { console.error('[main] ui.useMode', e); } }
 
 const canvas = document.getElementById('game');
 let game;
@@ -61,7 +65,7 @@ const startNow = () => {
 };
 ui.title(startNow);
 // 이어하기(시작 화면 '이어하기 — 2장 회송', 저장이 { chapter: 2 }일 때만 UI가 보여 줌): 저장된 장이 지금 장이면 바로 시작, 아니면 그 장으로 다시 불러옴
-if (typeof ui.onContinue === 'function') {
+if (typeof ui.onContinue === 'function' && chapter.mode !== 'hunt') {
   ui.onContinue(saved => {
     const p = saved && typeof saved === 'object' && saved.chapter ? saved : loadProgress();
     if (p && p.chapter && p.chapter !== chapter.id && CHAPTERS[p.chapter]) goChapter(p.chapter);

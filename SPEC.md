@@ -267,6 +267,14 @@ game.titleScene(chapter.titleScene)   // 시작 화면 뒤 장면
 7. 새 텍스처는 `js/textures.js`에, 새 글자가 KS X 1001 밖이면 `tools/subset_fonts.py`. 테스트는 `tests/game.html`이 1장을 넘기는 식으로 2장용 페이지를 만들거나 `?ch=`를 받게.
 - 주의: index.html·ui.js의 시작 화면·끝 카드 문구('솔고개역 · 첫 야간 근무', '솔고개역 야간 근무일지')와 근무일지 화면은 아직 1장 문구다. ui.js의 CCTV 화면 층 표시는 카메라 y < -1이면 B2. 손님 0~2단계는 위반 수로 정해지고 1·2단계만 응시 깜빡임·몸 막기가 있다(game.js). `audio.play('switch')`를 pos 없이 부르면(손전등 딸깍) SOUND_PLACES.switch 자리에서 난다(1장은 역무실 스위치 — 예전 그대로). `state.officeLight`·`g.setOfficeLight`는 이름만 1장식인 공용 '내 쪽 불'(체크포인트 복원 때 켜짐) — 어느 구역에 걸지는 rig.zoneOn이 정함.
 
+## 기본 게임 「막차 이후」(hunt) — docs/HUNT.md
+- `index.html`(?ch 없음 또는 `?ch=hunt`) = hunt. 이야기 장은 `?ch=1`, `?ch=2`.
+- 파일: `js/hunt/{layout,world}.js`(지도) · `nav.js`(0.5m 길찾기 격자, 소리 경로 거리) · `monster.js`('그것' 상태 기계, THREE 없음) · `rig.js`(한 판의 규칙, `g.hunt`) · `beats.js`(intro → hunt → end) · `data.js`(튜닝·대사).
+- **game.js 장 훅(hunt가 씀, 다른 장은 안 줘도 됨)**: `R.canMove()` · `R.moveSpeed(mode, base, moving)` · `R.onStep(mode)`(한 걸음) · `R.eyeHeight()` · `R.clampLook(player)` · `R.onAction(action, e)` / `R.onActionUp(action, e)`(참이면 game이 그 행동을 안 씀) · `R.retry()`(다시 하기를 장이 정함). K에 `exitCctv, restartAll, updateCamera, collapseOut, turnTo, scareHit, setDyingDark, setOverFlash`.
+- **input**: 행동 `breath`(Space, 누르고 있기), `throw`(G, 포인터 락 중 마우스 왼쪽). 둘 다 키 설정 가능.
+- **저장**: `localStorage['unclaimed.hunt'] = { scraps, notes, runs, deaths, wins }` — 죽어도 남는 수칙 조각·메모·근무일지.
+- **테스트**: `node tests/hunt_nav.mjs`, `node tests/hunt_ai.mjs`(Node, `npm run test:hunt`), `python3 tests/hunt_run.py`(실제 페이지).
+
 ## 공포 연출 원칙
 - 손님은 움직이는 순간 0초, 정면으로 오래 보여 주지 않기. 얼굴은 손전등 안에서도 흐림.
 - 큰 사건 직전 0.7초 무음.

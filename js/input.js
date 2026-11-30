@@ -6,12 +6,13 @@ const DEFAULT_KEYMAP = Object.freeze({
   lookLeft: ['ArrowLeft'], lookRight: ['ArrowRight'], lookUp: ['ArrowUp'], lookDown: ['ArrowDown'],
   brisk: ['ShiftLeft', 'ShiftRight'], crouch: ['KeyC'], light: ['KeyF'], rules: ['KeyQ'],
   use: ['KeyE'], radio: ['KeyR'], pause: ['Escape'],
+  breath: ['Space'], throw: ['KeyG'],                 // 「막차 이후」(hunt): 숨 참기(누르고 있기)·던지기(마우스 왼쪽도)
   ch1: ['Digit1', 'Numpad1'], ch2: ['Digit2', 'Numpad2'], ch3: ['Digit3', 'Numpad3'], ch5: ['Digit5', 'Numpad5'], // CCTV 4번은 없음
 });
 export const KEYMAP = {};
 const ACTION = {};
 // 설정에서 바꿀 수 있는 행동(순서 = 설정 화면 순서). Esc·방향키·숫자(CCTV)는 고정
-export const REBINDABLE = ['forward', 'back', 'left', 'right', 'brisk', 'crouch', 'light', 'rules', 'use', 'radio'];
+export const REBINDABLE = ['forward', 'back', 'left', 'right', 'brisk', 'crouch', 'light', 'rules', 'use', 'radio', 'breath', 'throw'];
 const SHIFTS = ['ShiftLeft', 'ShiftRight'];
 // 쓸 수 있는 키: 글자, 스페이스, Shift. (Ctrl·Alt·Cmd는 브라우저 단축키와 겹쳐서 안 됨)
 export const canBind = code => /^Key[A-Z]$/.test(code) || code === 'Space' || SHIFTS.includes(code);
@@ -144,6 +145,18 @@ export function createInput(canvas) {
   document.addEventListener('pointerlockerror', () => lockError(null));
   // 오버레이가 캔버스를 덮으므로 #screen(캔버스의 부모)에서 받는다. UI 버튼·입력칸 클릭은 무시.
   const clickHost = (canvas && canvas.parentElement) || canvas;
+  // 포인터 락 중 마우스 왼쪽 = 'throw'(hunt: 던지기). 락이 안 걸려 있으면 아래 click(다시 잡기)만
+  let mouseThrow = false;
+  document.addEventListener('mousedown', e => {
+    if (!locked() || e.button !== 0) return;
+    mouseThrow = true;
+    queue.push({ action: 'throw', down: true, repeat: false, code: 'Mouse0' });
+  });
+  document.addEventListener('mouseup', e => {
+    if (e.button !== 0 || !mouseThrow) return;
+    mouseThrow = false;
+    queue.push({ action: 'throw', down: false, repeat: false, code: 'Mouse0' });
+  });
   clickHost && clickHost.addEventListener('click', e => {
     const t = e.target;
     if (t && t.closest && t.closest('button, input, label, select, textarea, a, [data-act]')) return;

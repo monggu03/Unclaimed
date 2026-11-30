@@ -6,11 +6,13 @@
     "start": "python3 -m http.server 8100",
     "test": "python3 tests/run_all.py",
     "test:quick": "python3 tests/run_all.py --quick",
-    "build:web": "python3 tools/build_web.py"
+    "build:web": "python3 tools/build_web.py",
+    "test:hunt": "node tests/hunt_nav.mjs && node tests/hunt_ai.mjs"
   },
   "dependencies": {
     "galmuri": "^2.40.3",
     "three": "^0.187.0"
   },
-  "private": true
+  "private": true,
+  "type": "module"
 }

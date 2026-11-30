@@ -544,7 +544,7 @@ function extinguisher() {
 //   '.L' = 인물의 왼쪽(-x). 팔을 벌리면 L은 z -, R은 z +.
 const RIG_PARENT = { hips: null, spine: 'hips', chest: 'spine', neck: 'chest', head: 'neck' };
 for (const s of ['L', 'R']) Object.assign(RIG_PARENT, { ['shoulder.' + s]: 'chest', ['upperarm.' + s]: 'shoulder.' + s, ['forearm.' + s]: 'upperarm.' + s, ['hand.' + s]: 'forearm.' + s, ['fingers.' + s]: 'hand.' + s, ['thigh.' + s]: 'hips', ['shin.' + s]: 'thigh.' + s, ['foot.' + s]: 'shin.' + s });
-const KIND_VARIANT = { senior: 'senior', drunk: 'man', passenger: 'man', seated: 'man', faceless: 'woman', guest: 'guest', crew: 'man' };   // crew는 man에서 깎아 만든 체형(crewVariant)
+const KIND_VARIANT = { senior: 'senior', drunk: 'man', passenger: 'man', seated: 'man', faceless: 'woman', guest: 'guest', crew: 'man', it: 'guest' };   // crew는 man에서 깎아 만든 체형(crewVariant), it은 guest 얼굴을 평활(itVariantMH)
 let ASSETS = null, loading = null, lateLock = false;   // lateLock: 시간 초과로 대체 모델로 정함(이 페이지에서는 끝까지 절차적 모델 — 판 중간에 인물이 섞이지 않게)
 // 게임 시작 전에 한 번 await. 실패해도 throw하지 않음(false → 절차적 모델).
 // opts.timeoutMs: 그 시간 안에 못 오면 false로 resolve하고 대체 모델로 정함. 늦게 도착한 모델은 버린다(이번 판에 안 씀).
@@ -796,6 +796,7 @@ function walker(R, g, kind) {
 }
 function mhFigure(kind, opts = {}) {
   if (kind === 'crew') return mhCrew(opts);
+  if (kind === 'it') return itFigure(itVariantMH(), opts);   // 「막차 이후」 '그것' (아래 hunt 절)
   if (kind === 'seated') { const s2 = seat2Opts(opts); if (s2) return mhSeated2(s2); }
   const man = kind === 'faceless' && opts.build === 'man';   // 2장 안골의 남자: 달걀 얼굴 남자 체형(박만수와 같은 몸) + 작업 점퍼
   const V = man ? eggManVariant() : ASSETS[KIND_VARIANT[kind]];
@@ -1055,9 +1056,11 @@ function sitOn(R, o, mode = 'train') {
 // 달걀 얼굴 남자 체형(박만수: 1985 제모 + 얼굴 없음). woman의 달걀 얼굴(build_figs.py egg)과 같은 방식 — 머리 앞쪽(이마 아래~턱 위)을
 // 라플라스 평활로 매끈하게(코·눈두덩·입술이 사라짐). 공용(한 번만, 지우지 않음). 이음매 정점은 같은 자리끼리 묶어 틈이 안 생기게
 let EGG_MAN = null;
-function eggManVariant() {
-  if (EGG_MAN) return EGG_MAN;
-  const B = ASSETS.man, geo = B.geo.clone(), hd = B.meta.head;
+function eggManVariant() { return EGG_MAN || (EGG_MAN = smoothFace(ASSETS.man)); }
+// 체형 B의 머리 정점 중 sel(x, y, z, 뼈 이름)이 참인 곳을 라플라스 평활로 매끈하게(경계는 3번 번져 부드럽게 이어짐).
+// sel이 없으면 얼굴 앞쪽(이마 아래~턱 위) — 박만수·안골의 남자. '그것'(아래 hunt 절)은 얼굴 + 귀
+function smoothFace(B, sel) {
+  const geo = B.geo.clone(), hd = B.meta.head;
   geo.userData = { shared: true };
   const pos = geo.attributes.position, nrm = geo.attributes.normal, idx = geo.index ? geo.index.array : null, n = pos.count, dom = domBones(B);
   const id = new Int32Array(n), map = new Map(); let m = 0;
@@ -1067,7 +1070,7 @@ function eggManVariant() {
   for (let t = 0; t < T; t += 3) for (let a = 0; a < 3; a++) { const p = tri(t, a), q = tri(t, (a + 1) % 3); nb[p].add(q); nb[q].add(p); }
   for (let i = 0; i < n; i++) {
     const j = id[i]; P[j * 3] = pos.getX(i); P[j * 3 + 1] = pos.getY(i); P[j * 3 + 2] = pos.getZ(i);
-    if (dom[i] === 'head' && pos.getY(i) > hd.collar + 0.05 && pos.getY(i) < hd.crown - hd.hairDrop[0] && pos.getZ(i) < hd.zc - 0.01) w[j] = 1;
+    if (sel ? sel(pos.getX(i), pos.getY(i), pos.getZ(i), dom[i]) : dom[i] === 'head' && pos.getY(i) > hd.collar + 0.05 && pos.getY(i) < hd.crown - hd.hairDrop[0] && pos.getZ(i) < hd.zc - 0.01) w[j] = 1;
   }
   for (let k = 0; k < 3; k++) { const w2 = w.slice(); for (let j = 0; j < m; j++) if (nb[j].size) { let s = 0; for (const q of nb[j]) s += w[q]; w2[j] = Math.min(w[j], s / nb[j].size); } w.set(w2); }
   const lap = (lam, wt) => { const Q = P.slice(); for (let j = 0; j < m; j++) { const k = wt(j); if (!k || !nb[j].size) continue; const c = nb[j].size; let sx = 0, sy = 0, sz = 0; for (const q of nb[j]) { sx += P[q * 3]; sy += P[q * 3 + 1]; sz += P[q * 3 + 2]; } Q[j * 3] += lam * k * (sx / c - P[j * 3]); Q[j * 3 + 1] += lam * k * (sy / c - P[j * 3 + 1]); Q[j * 3 + 2] += lam * k * (sz / c - P[j * 3 + 2]); } P.set(Q); };
@@ -1083,8 +1086,7 @@ function eggManVariant() {
   }
   for (let i = 0; i < n; i++) { const j = id[i]; if (!(w[j] > 0)) continue; pos.setXYZ(i, P[j * 3], P[j * 3 + 1], P[j * 3 + 2]); a.set(N[j * 3], N[j * 3 + 1], N[j * 3 + 2]).normalize(); nrm.setXYZ(i, a.x, a.y, a.z); }
   geo.computeBoundingSphere();
-  EGG_MAN = Object.assign({}, B, { geo, dom, footDrop: undefined, skirt: undefined, stoopK: undefined });
-  return EGG_MAN;
+  return Object.assign({}, B, { geo, dom, footDrop: undefined, skirt: undefined, stoopK: undefined });
 }
 function mhSeated2(o) {
   // 얼굴 없는 승객 = 1장 달걀귀신과 같은 몸·얼굴(woman: 매끈한 달걀 머리, 긴 코트). 1985 제모(박만수)는 달걀 얼굴 남자 체형

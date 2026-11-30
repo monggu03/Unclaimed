@@ -28,9 +28,21 @@ const COPY = {
     // 멈춤 메뉴 '처음부터'는 이 장(2장)을 처음부터 다시 함(1장으로 가지 않음) — 이름도 그렇게
     restart: '이 장 처음부터', restartQ: '이 장을 처음부터 다시 할까요? 이 장에서 지금까지 한 승무는 남지 않습니다.',
   },
+  // 「막차 이후」(모드 hunt): 소리로 사냥하는 그것을 피해 셔터를 열고 나감. 죽으면 처음부터(근무일지에 줄이 쌓임)
+  hunt: {
+    kick: '솔고개역 · 01:12', start: '근무 시작', sub: '막차 이후',
+    lead: '소리를 내지 마세요. 그것은 귀로 봅니다.',
+    endTitle: '솔고개역 야간 근무일지', endNote: '막차 이후 · 계속 만드는 중',
+    overBook: '근무일지', overHead: '야간 근무자',
+    restart: '처음부터', restartQ: '처음부터 다시 할까요? 이번 근무는 여기서 끝납니다.',
+  },
 };
 let CHN = 1;
-const copy = () => COPY[CHN] || COPY[1];
+// 모드: 'story'(1장·2장, 장 번호 CHN) | 'hunt'(「막차 이후」). useChapter(d, { n: 'hunt' }) 또는 useMode로 바꿈
+let MODE = 'story';
+const copy = () => (MODE === 'hunt' ? COPY.hunt : COPY[CHN] || COPY[1]);
+// 페이지 글(index.html data-ch)·<html data-chapter>의 열쇠: '1'·'2'·'hunt'
+const pageKey = () => (MODE === 'hunt' ? 'hunt' : String(CHN));
 // 끝 카드 서명 칸: 승무 일지면 '승무원', 근무일지면 '근무자'(2장 조기 엔딩은 근무일지 제목으로 옴)
 const signOf = title => (/승무/.test(String(title)) ? '승무원' : '근무자');
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -143,7 +155,7 @@ const plain = t => String(t ?? '').replace(/\[([^\]]+)\]/g, '$1').replace(/\s+/g
 
 // ── 키 이름 (설정에서 바꾼 키를 화면 글씨에도) ──
 const K = a => keyLabel(bindingOf(a));
-const LETTER_ACT = { W: 'forward', A: 'left', S: 'back', D: 'right', C: 'crouch', F: 'light', Q: 'rules', E: 'use', R: 'radio' };
+const LETTER_ACT = { W: 'forward', A: 'left', S: 'back', D: 'right', C: 'crouch', F: 'light', Q: 'rules', E: 'use', R: 'radio', G: 'throw' };
 const remapKey = k => (LETTER_ACT[k] ? K(LETTER_ACT[k]) : k);
 // "[F] 손전등" → <kbd>F</kbd> 손전등. "[WASD]"처럼 기본 글자만 모이면 한 자씩 지금 키로
 function withKeys(text) {
@@ -153,7 +165,7 @@ function withKeys(text) {
   });
 }
 // 할 일·안내 글씨의 "(Q)", "(R 송신)" 같은 키 표시도 지금 키로 (기본값이면 그대로)
-const remapParen = t => String(t).replace(/\(([CFQER])(?=[\s)])/g, (m, k) => `(${remapKey(k)}`);
+const remapParen = t => String(t).replace(/\(([CFQERG])(?=[\s)])/g, (m, k) => `(${remapKey(k)}`);
 // 할 일 포스트잇(손글씨): "[E]" 꼴도 받는다(2장 설계서 문구). 괄호 안이면 키 글자만("(연결문 E 꾹)"), 밖이면 "(E)"로
 const objText = t => remapParen(String(t)
   .replace(/\(([^()]*?)\[([A-Z])\]([^()]*?)\)/g, (m, a, k, b) => `(${a}${remapKey(k)}${b})`)
@@ -163,6 +175,7 @@ function syncKeys() {
   document.querySelectorAll('[data-k]').forEach(el => { const l = K(el.dataset.k); if (l && el.textContent !== l) el.textContent = l; });
   document.querySelectorAll('[data-bind]').forEach(b => {
     const a = b.dataset.bind, code = bindingOf(a), changed = code !== defaultBindingOf(a);
+    b.dataset.label = keyName(a);
     b.querySelector('kbd').textContent = keyLabel(code);
     b.classList.toggle('changed', changed);
     b.setAttribute('aria-label', `${b.dataset.label}: ${keyLabel(code)}${changed ? ' (바꿈)' : ''}. 눌러서 바꾸기`);
@@ -369,12 +382,188 @@ function drawPhoto(cv) {
 const SIG_SVG = '<svg class="ph-sig" viewBox="0 0 11 7" aria-hidden="true"><path d="M0 0h5v1H0zM2 1h1v6H2zM5 5h1v2H5z"/><path class="off" d="M7 3h1v4H7zM9 1h1v6H9z"/></svg>';
 const BAT_SVG = '<svg class="ph-bat" viewBox="0 0 11 6" aria-hidden="true"><path d="M0 0h10v1H0zM0 5h10v1H0zM0 1h1v4H0zM9 1h1v4H9zM10 2h1v2h-1z"/><path class="lo" d="M2 2h1v2H2z"/></svg>';
 
+// ── 「막차 이후」 손에 든 것(ui.hand): 왼손에 든 빈 캔·유리병. 글자 격자 → 픽셀(한 칸 = 무전기와 같은 크기) ──
+const gridPX = (rows, pal) => {
+  const px = [];
+  rows.forEach((row, y) => { for (let x = 0; x < row.length;) { const c = row[x]; let n = 1; while (row[x + n] === c) n++; if (pal[c]) px.push([x, y, n, 1, pal[c]]); x += n; } });
+  return px;
+};
+const HAND_PAL = { h: SKIN, H: SKIN2, j: SKIN0, w: '#13141a', W: '#20222b' };
+// 빈 캔: 15×25. 무늬 없는 바랜 청록 띠 + 녹슨 주황 줄(상표 없음), 오른쪽 아래가 찌그러짐. 손가락이 오른쪽 옆을 감싸고 엄지가 왼쪽 앞에
+const CAN_ROWS = [
+  '....kkkkkk.....', '..kkrrrrrrkk...', '..krtToottrk...', '..kRRRRRRRRk...',
+  '..kssmmmmdek...', '..kssmmmmdek...', '..kLLlllllqk...', '..kLLlllllqk...',
+  '..kYYyyyyyzk...', '..kYYyyyyyzk...', '..kLLlllllqk...', '..kLLllNnlqk...',
+  '..kLLlllnlqk...', '..kLLllHHHHHHH.', '..HHhlhhhhhhhhj', '.Hhhhmjjjjjjjj.',
+  '.hhhjmmHHHHHHH.', 'Hhhhjmhhhhhhhhj', 'hhhhjmjjjjjjjj.', 'hhhhjmmHHHHHHH.',
+  'hhhhhhhhhhhhhhj', 'jhhhhhhhhhhhhh.', '.jhhhhhhhhhhhj.', '..WWWWWWWWWWW..', '..wwwwwwwwwww..',
+];
+const CAN_PAL = {
+  ...HAND_PAL, k: '#141519', R: '#5b5f66', r: '#8d9198', t: '#6a6e75', o: '#0c0d10', T: '#a3a7ad',
+  s: '#80858c', m: '#5d6269', d: '#3d4147', e: '#2a2d32', L: '#5a867f', l: '#3f6762', q: '#2b4744',
+  Y: '#a2743f', y: '#83592f', z: '#5a3d21', n: '#2a2f31', N: '#7fa39d',
+};
+// 유리병: 13×35. 초록 소주병(상표 없는 바랜 종이 띠), 마개 없음
+const BOTTLE_ROWS = [
+  '...kkkkkkk...', '...kcOOOck...', '...kGcccvk...', '....kGgvk....', '....kGgvk....', '....kGgvk....',
+  '....kGgvk....', '....kGgvk....', '....kGgvk....', '...kGggvVk...', '..kGGggvvVk..', '.kGGgggvvVVk.',
+  '.kGGgggvvVVk.', '.kGGgggvvVVk.', '.kGGgggvvVVk.', '.kGGgggvvVVk.', '.kPPpppppppk.', '.kPpbbbbpppk.',
+  '.kPppppppppk.', '.kPpbbpbbppk.', '.kPppppppppk.', '.kPPpppppppk.', '.kGGgggvvVVk.', '.kGGggHHHHHH.',
+  '.HHgghhhhhhhj', 'Hhhhgjjjjjjj.', 'hhhjgvHHHHHH.', 'hhhhjghhhhhhj', 'hhhhjgjjjjjj.', 'hhhhjgvHHHHH.',
+  'hhhhhhhhhhhhj', 'jhhhhhhhhhhh.', '.jhhhhhhhhhj.', '..WWWWWWWWW..', '..wwwwwwwww..',
+];
+const BOTTLE_PAL = {
+  ...HAND_PAL, k: '#0f1a14', c: '#8ab39d', O: '#070c09', G: '#6e9e84', g: '#3e7559', v: '#28513d', V: '#18362a',
+  P: '#a3a993', p: '#80876f', b: '#3c4a3f',
+};
+const HAND_KINDS = { can: { name: '빈 캔', rows: CAN_ROWS, pal: CAN_PAL }, bottle: { name: '유리병', rows: BOTTLE_ROWS, pal: BOTTLE_PAL } };
+const handSVG = k => { const d = HAND_KINDS[k]; return pixSVG(gridPX(d.rows, d.pal), d.rows[0].length, d.rows.length).replace('<svg ', `<svg class="hd-${k}" `); };
+
+// ── 숨은 시점 테두리(ui.hideView): 240×135 픽셀 그림(게임 화면의 반 해상도 — 눈앞의 것이라 조금 거칠게).
+//    늘 같은 모양. 가장자리는 렌더러처럼 4×4 순서 디더로 부드럽게(눈앞이라 초점이 안 맞음) ──
+const HW = 240, HH = 135;
+const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) / 16);
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const hsh = (x, y) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };   // 0..1
+const vn1 = (x, seed) => { const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f); return hsh(i, seed) * (1 - u) + hsh(i + 1, seed) * u; };
+const sn1 = (x, seed) => vn1(x, seed) * 2 - 1;   // -1..1
+// 어둠 속 색 단계(어두운 → 밝은). 빛이 닿는 가장자리만 윗단계
+const HIDE_RAMP = {
+  locker: ['#07080a', '#0d0f12', '#13161a', '#1a1e23', '#23282e', '#2e343b', '#3d454e', '#56606b'],
+  stall: ['#0a0908', '#11100e', '#181614', '#211f1c', '#2b2825', '#37342f', '#47433d', '#615c53'],
+  under: ['#07080a', '#0d0f12', '#14171b', '#1b1f24', '#24292f', '#2f353c', '#3d444c', '#525a63'],
+  niche: ['#080909', '#0f1011', '#171819', '#202223', '#2a2c2e', '#35383a', '#44474a', '#5a5e61'],
+  behind: ['#0a0806', '#120e0a', '#1a150f', '#241d15', '#2f261b', '#3c3123', '#4d3f2d', '#66543c'],
+};
+// 각 함수: (x, y) → [덮임 0..1, 밝기 0..1]. 덮임 0 = 뚫린 곳(게임 화면이 보임)
+const HIDE_FN = {
+  // 사물함: 문 위쪽 환기 틈 5줄(가로). 틈 아래 날개 끝이 바깥 빛을 받음, 문 테두리 틈으로 빛 한 줄
+  locker(x, y) {
+    const x0 = HW * 0.19, x1 = HW * 0.81, hh = 3.7;
+    let d = 1e9, below = false;
+    for (const cy of [0.3, 0.4, 0.5, 0.6, 0.7].map(v => v * HH)) {
+      const dx = Math.max(x0 - x, 0, x - x1), dy = y - cy, dd = Math.hypot(dx, dy) - hh;
+      if (dd < d) { d = dd; below = dy > 0; }
+    }
+    const c = sstep(-0.9, 0.9, d), dp = Math.max(d, 0);
+    let t = 0.17 + (hsh(Math.floor(x), 3) - 0.5) * 0.07 + (below ? 0.52 * Math.exp(-dp / 1.5) : 0.1 * Math.exp(-dp / 2.4));
+    const px = Math.min(Math.abs(x - HW * 0.15), Math.abs(x - HW * 0.85)), py = Math.min(Math.abs(y - HH * 0.22), Math.abs(y - HH * 0.78));   // 눌린 판 테두리
+    if (x > HW * 0.15 - 1 && x < HW * 0.85 + 1 && y > HH * 0.22 - 1 && y < HH * 0.78 + 1 && Math.min(px, py) < 1.2) t += (x < HW * 0.5 && y < HH * 0.5 ? 0.09 : -0.05);
+    for (const [rx, ry] of [[0.07, 0.1], [0.93, 0.1], [0.07, 0.9], [0.93, 0.9]]) if (Math.hypot(x - rx * HW, y - ry * HH) < 1.6) t += 0.22;   // 리벳
+    if (x > HW * 0.962 && x < HW * 0.972) t += 0.3 * sstep(0, 0.25, y / HH) * sstep(1, 0.75, y / HH);   // 문틈
+    return [c, t];
+  },
+  // 화장실 칸: 안에서 닫힌 문을 봄. 문과 칸막이 기둥 사이 세로 틈 + 문 아래 틈(바닥이 보임). 문 모서리·걸쇠가 틈 빛을 받음
+  stall(x, y) {
+    const g0 = HW * 0.455, g1 = HW * 0.585, p1 = HW * 0.625, fl = HH * 0.885;
+    const post = x >= g1 && x < p1;
+    let open = 0;
+    if (x > g0 && x < g1 && y < fl) open = sstep(0, 1.3, Math.min(x - g0, g1 - x, fl - y));
+    else if (y > fl && !post) open = sstep(0, 1.3, Math.min(y - fl, x <= g0 ? g0 - x + 99 : 99, Math.abs(x - g1), Math.abs(x - p1)));
+    let t;
+    if (post) t = x - g1 < 1.2 ? 0.78 : p1 - x < 1.2 ? 0.16 : 0.42;
+    else if (x <= g0) {
+      t = 0.2 + 0.32 * Math.exp(-(g0 - x) / 20);
+      if (g0 - x < 5) t = g0 - x < 1 ? 0.7 : 0.52 - (g0 - x) * 0.03;          // 문 모서리(두께)
+      else if (g0 - x < 6) t = 0.1;
+      if (x > g0 - 12 && x < g0 - 6 && y > HH * 0.46 && y < HH * 0.54) t = y < HH * 0.47 ? 0.85 : y > HH * 0.53 ? 0.3 : 0.6;   // 걸쇠
+      if (Math.hypot(x - HW * 0.24, y - HH * 0.15) < 2.2 || (Math.abs(x - HW * 0.24 - 2) < 1 && y > HH * 0.15 && y < HH * 0.2)) t = 0.5;   // 옷걸이
+    } else t = 0.13 + 0.22 * Math.exp(-(x - p1) / 26) + (Math.abs(x - HW * 0.86) < 0.7 ? -0.05 : 0);
+    if (y > fl - 2 && y <= fl && !post) t *= 0.45;   // 문·칸막이 아래 모서리
+    return [1 - open, t];
+  },
+  // 침대 밑: 위는 침대 밑판(가로 널) → 앞 틀 → 왼쪽은 이불 끝이 늘어짐. 양 끝 다리, 아래는 눈앞 바닥
+  under(x, y) {
+    const yR = HH * 0.29 + 1.2 * Math.sin(x * 0.045 + 1), bw = HW * 0.46;
+    const yB = x < bw ? yR + HH * 0.17 * Math.pow(1 - x / bw, 0.8) * (0.78 + 0.22 * Math.sin(x * 0.33)) : yR;
+    const yE = Math.max(yR, yB);
+    const leg = (x > HW * 0.03 && x < HW * 0.07) || (x > HW * 0.93 && x < HW * 0.97);
+    let c = 0, t = 0.1;
+    if (y < yE) {
+      c = 1 - sstep(0, 1.2, y - yE + 1.2);
+      if (x < bw && y > yR - 9) t = y > yB - 1.5 ? 0.42 : 0.17 + 0.07 * Math.sin(x * 0.33 + y * 0.06);   // 이불
+      else if (y > yR - 8) t = y > yR - 1.5 ? 0.5 : y < yR - 7 ? 0.12 : 0.27;                                // 앞 틀
+      else { const s = Math.floor(y / 7) % 2; t = 0.06 + 0.04 * s + (y % 7 > 5.5 ? 0.08 : 0) - (1 - y / yR) * 0.03; }   // 밑판 널
+    } else if (leg) {
+      c = 1;
+      const inner = x < HW * 0.5 ? HW * 0.07 - x : x - HW * 0.93;
+      t = inner < 1.2 ? 0.5 : 0.28;
+    } else {
+      c = sstep(HH * 0.86, HH * 1.0, y) * 0.96;   // 눈앞 바닥(초점이 안 맞음)
+      t = 0.08;
+    }
+    return [c, t];
+  },
+  // 터널 대피소: 거친 콘크리트 구멍 안에서 밖을 봄. 테두리는 울퉁불퉁하고 이가 빠짐, 아래는 턱
+  niche(x, y) {
+    const L = HW * 0.15 + 7 * sn1(y * 0.11, 1) + 2.4 * sn1(y * 0.5, 2), R = HW * 0.85 + 7 * sn1(y * 0.1, 3) + 2.4 * sn1(y * 0.47, 4);
+    const T = HH * 0.13 + 5 * sn1(x * 0.09, 5) + 1.6 * sn1(x * 0.45, 6), B = HH * 0.92 + 2.4 * sn1(x * 0.1, 7);
+    let d = Math.min(x - L, R - x, y - T, B - y);
+    if (d < 0 && d > -2.6 && hsh(Math.floor(x / 2), Math.floor(y / 2)) > 0.8) d = 0.8;   // 떨어져 나간 조각
+    const c = 1 - sstep(-0.6, 1.0, d);
+    let t = 0.2 + (hsh(x, y) - 0.5) * 0.16 + (hsh(Math.floor(x / 3), Math.floor(y / 3) + 9) > 0.9 ? 0.08 : 0);   // 콘크리트 잔돌
+    t += 0.4 * Math.exp(Math.min(d, 0) / 5) + (d < 0 && d > -1.6 ? 0.14 : 0);
+    if (y > B && x > L && x < R) t = y - B < 1.5 ? 0.6 : 0.28 + (hsh(x, y) - 0.5) * 0.1;   // 바닥 턱
+    return [c, t];
+  },
+  // 상자 뒤: 한쪽에 가까운 상자 모서리(테이프, '이쪽 위' 화살표), 아래에 낮은 상자 윗면
+  behind(x, y) {
+    const X = HW * 0.36 + HW * 0.03 * (y / HH), lw = HW * 0.63, lt = HH * 0.845 + HH * 0.012 * (x / HW);
+    const upper = x < X, lower = y > lt && x < lw;
+    const open = upper || lower ? 0 : sstep(0, 1.2, Math.min(x - X, y < lt ? 99 : x - lw, x < lw ? lt - y : 99));
+    let t = 0.1;
+    if (upper) {
+      const e = X - x;
+      t = 0.2 + (Math.floor(x) % 4 === 0 ? 0.03 : 0) + 0.25 * Math.exp(-e / 14);
+      if (y > HH * 0.44 && y < HH * 0.5 && e > 2) t = 0.33 + 0.12 * Math.exp(-e / 20) + (y < HH * 0.445 || y > HH * 0.495 ? -0.1 : 0);   // 테이프
+      if (Math.abs(y - HH * 0.08) < 0.6) t -= 0.06;                                                                              // 날개 접힌 금
+      const ax = HW * 0.17, ay = HH * 0.24;                                                                                      // ↑↑ 표시(인쇄)
+      for (const sx of [-5, 5]) {
+        const u = x - (ax + sx), v = y - ay;
+        if ((Math.abs(u) < 0.8 && v > -4 && v < 6) || (v > -6 && v < -1 && Math.abs(Math.abs(u) - (v + 6) * 0.8) < 0.8)) t = 0.05;
+      }
+      if (e < 2.2) t = 0.6; else if (e < 4) t = 0.34;   // 빛 받는 모서리
+    } else if (lower) {
+      const e = y - lt;
+      t = e < 2 ? 0.52 : 0.15 + 0.2 * Math.exp(-e / 8);
+      if (lw - x < 2) t = 0.45;
+    }
+    return [1 - open, t];
+  },
+};
+function drawHide(cv, kind, side) {
+  const fn = HIDE_FN[kind], ramp = HIDE_RAMP[kind], g = cv && cv.getContext('2d');
+  if (!fn || !g) return;
+  cv.width = HW; cv.height = HH;
+  const img = g.createImageData(HW, HH), D = img.data, rgb = ramp.map(c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16))), n = ramp.length;
+  const flip = kind === 'behind' && side === 'right';
+  for (let y = 0; y < HH; y++) for (let x = 0; x < HW; x++) {
+    const sx = flip ? HW - 1 - x : x;
+    let [c, t] = fn(sx + 0.5, y + 0.5);
+    const th = BAYER4[(y & 3) * 4 + (x & 3)], th2 = BAYER4[((y + 2) & 3) * 4 + ((x + 1) & 3)];
+    if (c <= th2 * 0.999 + 0.0005) continue;
+    const r = Math.hypot((x / HW - 0.5) * 2, (y / HH - 0.5) * 2);
+    t = clamp(t * (1 - 0.32 * r * r), 0, 1);
+    const k = clamp(Math.floor(t * (n - 1) + th), 0, n - 1), o = (y * HW + x) * 4;
+    D[o] = rgb[k][0]; D[o + 1] = rgb[k][1]; D[o + 2] = rgb[k][2]; D[o + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+}
+const HIDE_NAMES = { locker: '사물함 안', stall: '화장실 칸 안', under: '침대 밑', niche: '터널 대피소', behind: '상자 뒤' };
+
 const ARROW = '<svg viewBox="0 0 26 14" aria-hidden="true"><path d="M25 8.2C18 6.4 11 8.8 3.2 7M8.4 2.4 2.6 7l6 4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 // 소리 자막 방향 표시(글꼴에 기대지 않게 SVG)
 const DIR = d => `<svg class="dir" viewBox="0 0 18 10" role="img" aria-label="${d < 0 ? '왼쪽에서' : '오른쪽에서'}"><path d="${d < 0 ? 'M17 5H2M6 1 2 5l4 4' : 'M1 5h15M12 1l4 4-4 4'}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 // ── 설정 컨트롤 (멈춤 메뉴·시작 화면 설정이 같은 DOM을 같이 씀. 페이지 아래 설정은 같은 틀로 한 벌 더) ──
-const KEY_NAMES = { forward: '앞으로', back: '뒤로', left: '왼쪽', right: '오른쪽', brisk: '빠른 걸음', crouch: '웅크리기', light: '손전등', rules: '수칙지', use: '살피기 · 문', radio: '무전 (누르고)' };
+const KEY_NAMES = {
+  forward: '앞으로', back: '뒤로', left: '왼쪽', right: '오른쪽', brisk: '빠른 걸음', crouch: '웅크리기', light: '손전등', rules: '수칙지', use: '살피기 · 문', radio: '무전 (누르고)',
+  breath: '숨 참기 (누르고)', throw: '던지기',
+};
+// 「막차 이후」에서 바뀌는 이름. 숨 참기·던지기는 hunt에만 있는 행동(이야기 장 설정에서는 그 줄을 숨김)
+const KEY_NAMES_HUNT = { ...KEY_NAMES, brisk: '뛰기 (소리 큼)', crouch: '숙이기', rules: '수칙', use: '줍기 · 숨기 · 열기', radio: '무전기 켜기 · 끄기', throw: '던지기 (마우스 왼쪽도)' };
+const HUNT_ONLY = ['breath', 'throw'];
+const keyName = a => (MODE === 'hunt' ? KEY_NAMES_HUNT : KEY_NAMES)[a] || a;
 // 설정마다 한 줄 설명(합니다체, 짧게). 입력의 aria-describedby로도 읽힘
 const SET_DESC = {
   sens: '시점이 도는 빠르기입니다.',
@@ -414,7 +603,7 @@ function settingsControls(id, withKeys) {
   </div>${withKeys ? `
   <div class="s-grid s-keys" hidden>
     <fieldset><legend>조작 키</legend>
-      <div class="k-grid">${REBINDABLE.map(a => `<div class="k-row"><span class="s-n">${KEY_NAMES[a]}</span><button type="button" class="k-btn" data-bind="${a}" data-label="${KEY_NAMES[a]}"><kbd></kbd></button></div>`).join('')}</div>
+      <div class="k-grid">${REBINDABLE.map(a => `<div class="k-row" data-kact="${a}"${HUNT_ONLY.includes(a) ? ' hidden' : ''}><span class="s-n" data-kname="${a}">${KEY_NAMES[a] || a}</span><button type="button" class="k-btn" data-bind="${a}" data-label="${KEY_NAMES[a] || a}"><kbd></kbd></button></div>`).join('')}</div>
       <p class="k-msg" role="status" aria-live="polite">바꿀 행동을 누른 다음 새 키를 누르세요. <kbd>Esc</kbd> 취소</p>
     </fieldset>
   </div>
@@ -425,20 +614,51 @@ const KEYS_LINE = [
   '<kbd data-k="forward">W</kbd><kbd data-k="left">A</kbd><kbd data-k="back">S</kbd><kbd data-k="right">D</kbd> 걷기', '<kbd data-k="brisk">Shift</kbd> 빠른 걸음',
   '<kbd data-k="crouch">C</kbd> 웅크리기', '<kbd data-k="light">F</kbd> 손전등', '<kbd data-k="rules">Q</kbd> 수칙지', '<kbd data-k="use">E</kbd> 살피기', '<kbd data-k="radio">R</kbd> 누르고 무전',
 ].map(x => `<span class="kk">${x}</span>`).join(' · ');
+// 「막차 이후」 조작 줄(멈춤 메뉴. 페이지 아래 줄은 index.html의 data-ch="hunt")
+const KEYS_LINE_HUNT = [
+  '<kbd data-k="forward">W</kbd><kbd data-k="left">A</kbd><kbd data-k="back">S</kbd><kbd data-k="right">D</kbd> 이동', '<kbd data-k="brisk">Shift</kbd> 뛰기(소리 큼)',
+  '<kbd data-k="crouch">C</kbd> 숙이기', '<kbd data-k="breath">Space</kbd> 숨 참기', '<kbd data-k="use">E</kbd> 줍기/숨기/열기', '<kbd data-k="throw">G</kbd>·클릭 던지기',
+  '<kbd data-k="light">F</kbd> 손전등', '<kbd data-k="radio">R</kbd> 무전기', '<kbd data-k="rules">Q</kbd> 수칙',
+].map(x => `<span class="kk">${x}</span>`).join(' · ');
 
 // 가운데 점: 8×8 게임 픽셀 격자. 가운데 2×2 점 + 상호작용 대상이 잡히면 픽셀 고리
 const DOT_SVG = '<svg viewBox="0 0 8 8" aria-hidden="true"><path class="ring" d="M2 0h4v1H2zM1 1h1v1H1zM6 1h1v1H6zM0 2h1v4H0zM7 2h1v4H7zM1 6h1v1H1zM6 6h1v1H6zM2 7h4v1H2z"/><path class="pip" d="M3 3h2v2H3z"/></svg>';
 const LOADING_TEXT = '역 불을 켜는 중…';
 
+// 「막차 이후」 체크 메모: 손으로 그린 네모 + 챙기면 펜으로 체크(pathLength 1 → 선이 그어지는 애니메이션)
+const IT_BOX = '<svg class="it-box" viewBox="0 0 14 14" aria-hidden="true"><path class="bx" d="M2.3 3.2C5 2.7 8.5 2.4 11.5 2.8 11.9 5.7 11.8 8.6 11.3 11.4 8.4 11.9 5.3 11.8 2.5 11.3 2.1 8.6 2 5.8 2.5 2.5"/><path class="tk" pathLength="1" d="M3.2 7.2C4.5 8.3 5.4 9.6 6.3 11.2 8.3 6.5 10.8 2.6 15 -1"/></svg>';
+const ITEMS = [['fuse', '퓨즈'], ['key', '열쇠'], ['card', '사원증']];
+
 const OVERLAY_HTML = `
 <div class="u-load" role="status" aria-live="polite"><i class="u-tube" aria-hidden="true"></i><p></p></div>
+<div class="u-vision" aria-hidden="true">
+  <div class="u-hide"><canvas width="${HW}" height="${HH}"></canvas></div>
+  <div class="u-stam"><i></i></div>
+  <div class="u-breath"><i></i></div>
+</div>
 <div class="u-hud">
   <div class="u-dot">${DOT_SVG}</div>
+  <div class="u-items" role="status" aria-live="polite" aria-atomic="true"><span class="sr it-sr"></span>
+    <div class="it-paper" aria-hidden="true"><p class="it-h">셔터 제어반</p><ul class="it-list">${ITEMS.map(([k, n]) => `<li data-it="${k}"><span>${n}</span>${IT_BOX}</li>`).join('')}</ul></div>
+  </div>
   <div class="u-objective" role="status" aria-label="할 일"><span></span></div>
   <div class="u-clock" aria-label="시각"></div>
   <div class="u-toast" role="status"></div>
   <div class="u-radio" data-state="hidden" aria-hidden="true">${pixSVG(RADIO_PX, 24, 56)}</div>
   <div class="u-flash" data-state="hidden" aria-hidden="true">${pixSVG(FLASH_PX, 20, 11)}</div>
+  <div class="u-hand" data-kind="none" aria-hidden="true"><div class="hd-art">${handSVG('can')}${handSVG('bottle')}</div><p class="hd-k"><kbd data-k="throw">G</kbd> 던지기</p></div>
+</div>
+<div class="u-sheet u-note" role="document" aria-label="쪽지" aria-hidden="true">
+  <div class="n-hint"><kbd data-k="use">E</kbd> 닫기</div>
+  <div class="n-paper"></div>
+</div>
+<div class="u-pa" role="group" aria-labelledby="u-pa-h" aria-hidden="true" inert>
+  <div class="pa-box">
+    <p class="pa-h"><span id="u-pa-h">구내 방송</span><i class="pa-lamp" aria-hidden="true"></i></p>
+    <ol class="pa-btns"></ol>
+    <p class="pa-info"></p>
+  </div>
+  <p class="pa-hint"><span class="pa-keys"></span> 스피커 고르기 · <kbd data-k="use">E</kbd> 닫기</p>
 </div>
 <div class="u-cctv" aria-hidden="true">
   <div class="cc-ch"><b></b><span></span></div>
@@ -473,7 +693,7 @@ const OVERLAY_HTML = `
   </div>
 </div>
 <div class="u-phclose" aria-hidden="true"><kbd data-k="use">E</kbd> 닫기</div>
-<div class="u-lower"><div class="u-prompt"></div><div class="u-hold"><i></i></div></div>
+<div class="u-lower"><div class="u-prompt"></div><div class="u-hold"><i></i></div><div class="u-bhint" aria-hidden="true"><kbd data-k="breath">Space</kbd> 숨 참는 중</div></div>
 <div class="u-black"></div>
 <div class="u-wait" aria-hidden="true"><p><span class="w-t">화면을 클릭하면 계속합니다</span><span class="w-k"><kbd>Esc</kbd> 메뉴</span></p></div>
 <div class="u-subs">
@@ -489,13 +709,22 @@ const OVERLAY_HTML = `
     <p class="t-kick">솔고개역 · 첫 야간 근무</p>
     <h2 id="u-title-h"><span class="br" aria-hidden="true">「</span>인수인계<span class="br" aria-hidden="true">」</span></h2>
     <p class="t-en" lang="en">Unclaimed</p>
+    <p class="t-sub" data-mode="hunt" hidden><span class="br" aria-hidden="true">「</span>막차 이후<span class="br" aria-hidden="true">」</span></p>
     <p class="t-lead">막차가 끊긴 지하철역에서 첫 야간 근무를 섭니다. 선임이 두고 간 수칙지 한 장을 지키며 버티세요.</p>
-    <ul class="t-warn" aria-label="콘텐츠 안내">
+    <ul class="t-warn" data-mode="story" aria-label="콘텐츠 안내">
       <li><b>죽음, 고독사, 무연고 사망</b>을 다룹니다.</li>
       <li>갑자기 놀라는 장면이 <b>한 번</b> 있습니다.</li>
       <li><b>깜빡이는 조명</b>과 <b>화면 번쩍임</b>이 있습니다.</li>
       <li class="t-calm">설정에서 ‘깜빡임 줄이기’를 켜면 약해집니다.</li>
       <li>헤드폰을 권장합니다.</li>
+      <li class="t-calm">소리 없이 할 때는 설정에서 ‘효과음 자막’을 켜세요.</li>
+    </ul>
+    <ul class="t-warn" data-mode="hunt" hidden aria-label="콘텐츠 안내">
+      <li><b>죽음, 고독사, 무연고 사망</b>을 다룹니다.</li>
+      <li>잡히면 <b>갑자기 놀라는 장면</b>이 나옵니다.</li>
+      <li><b>깜빡이는 조명</b>과 <b>화면 번쩍임</b>이 있습니다.</li>
+      <li class="t-calm">설정에서 ‘깜빡임 줄이기’를 켜면 약해집니다.</li>
+      <li class="t-phones"><b>헤드폰을 꼭 쓰세요.</b> 그것이 어디 있는지는 소리로만 알 수 있습니다.</li>
       <li class="t-calm">소리 없이 할 때는 설정에서 ‘효과음 자막’을 켜세요.</li>
     </ul>
     <p class="u-touch">키보드와 마우스가 있는 컴퓨터에서 해 주세요.</p>
@@ -531,7 +760,8 @@ const OVERLAY_HTML = `
       </div>
     </div>
     <div class="p-sethost" role="group" aria-label="설정"><div class="p-set">${settingsControls('ov', true)}</div></div>
-    <p class="p-keys">${KEYS_LINE}</p>
+    <p class="p-keys" data-mode="story">${KEYS_LINE}</p>
+    <p class="p-keys" data-mode="hunt" hidden>${KEYS_LINE_HUNT}</p>
   </div>
 </section>
 
@@ -554,6 +784,28 @@ const OVERLAY_HTML = `
     <div class="e-act"><button type="button" class="u-btn main" data-act="next" hidden>2장으로</button><button type="button" class="u-btn main" data-act="again">다시 하기</button><span><kbd data-k="radio">R</kbd></span></div>
   </div>
   <p class="e-s"></p>
+</section>
+
+<section class="u-panel u-hover" role="dialog" aria-modal="true" aria-labelledby="u-hover-h" aria-describedby="hv-why" inert>
+  <h2 id="u-hover-h" class="sr">근무일지 — 막차 이후</h2>
+  <div class="hv-page j-paper">
+    <p class="hv-head" aria-hidden="true"><span>솔고개역 야간 근무일지</span></p>
+    <svg class="hv-tally" aria-hidden="true"></svg>
+    <p class="hv-cols" aria-hidden="true"><span>시각</span><span>근무자</span><span>한 일</span></p>
+    <ol class="hv-rows"></ol>
+  </div>
+  <p class="hv-why" id="hv-why" role="status"></p>
+  <div class="o-act hv-act"><button type="button" class="u-btn main" data-act="hretry">다시 근무</button><span><kbd data-k="radio">R</kbd></span></div>
+  <p class="hv-s"></p>
+</section>
+
+<section class="u-panel u-hend" role="dialog" aria-modal="true" aria-labelledby="u-hend-h" inert>
+  <div class="he-in">
+    <p class="he-kick" aria-hidden="true">솔고개역 · 1번 출구</p>
+    <h2 id="u-hend-h">인수인계 완료</h2>
+    <dl class="he-rows"></dl>
+    <div class="he-act"><button type="button" class="u-btn main" data-act="hagain">다시 근무</button><span><kbd data-k="radio">R</kbd></span></div>
+  </div>
 </section>`;
 
 // ── 초기화 ──
@@ -564,6 +816,8 @@ function panel(name, on) {
   if (!p) return;
   if (on) for (const [k, x] of Object.entries(E.panels)) if (k !== name && x.classList.contains('on')) { x.classList.remove('on'); x.inert = true; }
   if (on && name !== 'over') { clearTimeout(T.over); E.over.classList.remove('ready'); }
+  if (on && name !== 'hover') { clearTimeout(T.hover); E.hover.classList.remove('ready'); }
+  if (on && name !== 'hend') { clearTimeout(T.hend); E.hend.classList.remove('ready'); }
   if (name === 'pause' || (on && name !== 'pause')) confirmRestart(false, true);
   p.classList.toggle('on', !!on);
   p.inert = !on;
@@ -575,7 +829,7 @@ function panel(name, on) {
   updateModal();
   if (on) {
     const b = p.querySelector('.u-btn.main');
-    if (b && name !== 'over' && name !== 'title' && name !== 'end') requestAnimationFrame(() => { try { b.focus({ preventScroll: true }); } catch (e) { /* */ } });
+    if (b && !['over', 'title', 'end', 'hover', 'hend'].includes(name)) requestAnimationFrame(() => { try { b.focus({ preventScroll: true }); } catch (e) { /* */ } });
   } else if (p.contains(document.activeElement)) document.activeElement.blur();
 }
 const isOn = name => !!E.panels?.[name]?.classList.contains('on');
@@ -583,7 +837,7 @@ const isOn = name => !!E.panels?.[name]?.classList.contains('on');
 // ── 모달: 멈춤·설정·게임오버·끝 카드가 열려 있는 동안 페이지의 나머지는 inert, Tab은 패널 안에서 돈다 ──
 // 시작 화면은 모달이 아니다(페이지 아래 설정·소개를 같이 읽을 수 있게)
 // 휴대폰(ui.phone.show)도 같은 규칙. 다만 휴대폰을 보는 동안 게임은 계속되므로 자막·알림 줄(aria-live)과 HUD는 inert로 하지 않는다
-const MODAL = ['pause', 'set', 'over', 'end'];
+const MODAL = ['pause', 'set', 'over', 'end', 'hover', 'hend'];
 const LIVE_KEEP = '.u-subs, .u-say, .u-hud';
 let inerted = [];
 let phoneModal = false;
@@ -725,7 +979,7 @@ function onCaptureKey(e) {
   if (other) next[other] = cur[a];
   const btn = capBtn; stopCapture();
   setSetting('keys', next);
-  keyMsg(other ? `${esc(KEY_NAMES[a])} ↔ ${esc(KEY_NAMES[other])} 키를 맞바꿨습니다.` : `${esc(KEY_NAMES[a])}: <kbd>${esc(keyLabel(code))}</kbd>`);
+  keyMsg(other ? `${esc(keyName(a))} ↔ ${esc(keyName(other))} 키를 맞바꿨습니다.` : `${esc(keyName(a))}: <kbd>${esc(keyLabel(code))}</kbd>`);
   try { btn.focus({ preventScroll: true }); } catch (x) { /* */ }
   return true;
 }
