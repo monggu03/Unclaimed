@@ -9,7 +9,8 @@ export const ANCHORS = {
 };
 export const CCTV = L.CCTV || [];
 export const NAV_BOUNDS = L.NAV_BOUNDS || null;
-export const TITLE_SCENE = L.TITLE_SCENE || null;   // 지도 담당이 정하면 씀
+// 시작 화면 뒤 장면: 비상등만 켜진 솔고개 승강장 동쪽에서 서쪽 점검 통로(그것이 나오는 곳) 쪽을 봄. 원은 오른쪽(글씨에 안 가리게)
+export const TITLE_SCENE = L.TITLE_SCENE || { pos: [9.5, 29.6], yaw: 1.62, pitch: 0.03, aim: { x: 0.42, y: 0.02 }, dark: [] };
 export const BEATS = ['intro', 'hunt', 'end'];
 export const CLOCK = { intro: '01:12', hunt: '01:12', end: '' };
 export const START_CLOCK = [1, 12];          // 판 시작 시각(01:12) — 실제 1초 = 시계 1초
@@ -51,7 +52,7 @@ export const IT = {
   quietPush: 90,                             // 이만큼 아무 일 없으면 플레이어 쪽 구역으로 몰려옴
   coolAfterChase: [30, 45],                  // 추격 뒤엔 이만큼 멀어짐
   roamBand: [15, 35],                        // 평소 배회: 플레이어와 경로 거리 이 범위 안
-  stepLen: { walk: 0.9, run: 1.5 },
+  stride: { walk: 1.5, run: 2.6 },          // 다리 한 주기(두 걸음) 거리 m — props 'it'의 userData.stride와 같게
   breathEvery: [4, 7], clickEvery: [0.9, 1.8],
   nearFlicker: 6,                            // 이 거리 안이면 근처 형광등 틱틱
   heartFar: 14,                              // 심장 소리가 들리기 시작하는 거리
@@ -140,7 +141,12 @@ export const PLACE = {
   tunnel: '동쪽 터널', binteo: '빈터역', binteoOffice: '빈터역 역무실', outside: '바깥',
 };
 
-// 근무일지(죽음 카드) 사인
+// 근무일지(죽음 카드) 아래 한 줄: 왜 잡혔나(공정함 — 무슨 소리를 냈는지)
 export const CAUSE = {
-  caught: '잡힘', pulled: '숨은 곳에서 끌려 나옴', door: '문을 열어 줌', shutter: '셔터 앞에서 잡힘',
+  caught: '소리 없이 걷다가 마주쳤다', pulled: '숨은 곳 바로 앞에서 숨소리를 들었다', door: '문 앞에 서 있었다. 문을 열어 줬다',
+};
+export const HEARD = {   // 그것이 마지막으로 들은 플레이어 소리 → 죽음 사인
+  brisk: '뛰는 발소리를 듣고 왔다', walk: '걷는 발소리를 듣고 왔다', crouch: '숙여 걷는 소리까지 들었다', breath: '숨소리를 들었다',
+  pant: '헐떡이는 소리를 듣고 왔다', gasp: '참았던 숨이 터지는 소리를 들었다', door: '문 여닫는 소리를 듣고 왔다',
+  radio: '무전기 소리를 듣고 왔다', pickup: '물건 줍는 소리를 들었다',
 };

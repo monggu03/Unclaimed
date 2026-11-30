@@ -7,8 +7,8 @@
 //   navFree(x,z,r) · regionOf(x,z) · doors · hideSpots · itemSpots · throwSpots · noteSpots · scrapSpots ·
 //   exitPanel · shutter · paPanel · speakers · lair · exitZone  (+ bounds · floors · zoneAt · officeDoor · emergencyGate · chain)
 //
-// 조명: 실시간 라이트 8개 한도 = 손전등 1 + 구역 라이트 6(office·concourse·paid·platform·lounge·binteo) + 셔터 경광등 1.
-//   나머지 구역(gates·stairs·dorm·restroom·machine·storage·tunnel)은 형광등 관 + 재질 채움만. 터널 비상등은 관 + 번짐 판(라이트 아님).
+// 조명: 실시간 라이트 8개 한도 = 손전등 1 + 구역 라이트 5(office·concourse·paid·platform·binteo) + 셔터 경광등 1 → 7개(1개는 장·인물 몫으로 남김).
+//   나머지 구역(gates·stairs·dorm·restroom·machine·lounge·storage·tunnel)은 형광등 관 + 재질 채움만. 터널 비상등은 관 + 번짐 판(라이트 아님).
 //   라이트는 벽을 못 막으므로 재질마다 '방 상자' 덧대기(roomClip): 라이트마다 비추는 상자 밖이면 그 라이트를 안 받음
 //   (역무실 불이 숙직실 벽 너머로, 승강장 불이 창고 안으로 새지 않게).
 import * as THREE from 'three';
@@ -24,6 +24,24 @@ const CH = L.CEIL, B2C = L.B2_CEIL, PT = L.PLAT_CEIL, TY = L.TRACK_Y, TC = L.TUN
 const SPLIT_X = [0, 18.5, 182], SPLIT_Z = [6.5, 9.5];
 const WT = 'wallTile', PL = 'plaster', RC = 'rawConcrete';
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+// 정적 면 버킷을 자리로 나눔(worldkit chunk): 터널은 24m 토막, 서쪽 터널, 지하 2층 방·승강장, 지하 1층 동·서. 화면 밖 토막은 그리지 않음
+function chunk(x, y, z) {
+  if (x > 40.02 && x < 182) return 't' + Math.min(5, Math.floor((x - 40) / 24));
+  if (x < -0.02) return 'w';
+  if (x >= 182) return x < 206 ? 'b0' : 'b1';
+  if (x > 13.7 && x < 18.3 && z > 16.05 && z < 25.95) return 's';
+  if (y < -1) return z < 25.81 ? (x < 13.5 ? 'rm' : 'rl') : 'p';   // 뒷벽 두께(문설주·인방 밑면)는 승강장 쪽
+  return x < 18.5 ? 'a' : 'c';
+}
+// 자리별 보이는 자리(PVS): 카메라가 있는 자리 → 늘 그릴 자리. 벽 너머(지하 1층 ↔ 지하 2층 방 ↔ 터널 깊은 곳)는 안 그림.
+// 자리: a·c = 지하 1층 서·동, s = 계단, p = 솔고개 승강장(+선로), rm = 기계실, rl = 휴게실·창고, w = 서쪽 터널·통로, t0..t5 = 동쪽 터널 24m 토막, b0·b1 = 빈터역
+// 문으로만 이어진 곳은 world가 문 상태를 보고 더함(pvsExtra). 안개(exp2 0.068)로 25m 너머는 거의 검정이라 터널은 이웃 토막까지만
+const PVS = {
+  a: 'a c s', c: 'a c s', s: 'a c s p w t0', p: 's p w t0 t1', rm: 'rm', rl: 'rl', w: 's p w t0',
+  t0: 's p w t0 t1 t2', t1: 'p s w t0 t1 t2', t2: 't1 t2 t3', t3: 't2 t3 t4', t4: 't3 t4 t5 b0', t5: 't4 t5 b0 b1',
+  b0: 't4 t5 b0 b1', b1: 't5 b0 b1',
+};
+const PVS_SETS = Object.fromEntries(Object.entries(PVS).map(([k, v]) => [k, new Set(v.split(' '))]));
 
 // 면 가운데 → (구역, 반쪽). 지하 1층은 1장 zoneOf(+ 숙직실·화장실·바깥), 그 아래는 여기서
 export function zoneOf(x, y, z) {
@@ -54,7 +72,7 @@ const LIGHTS = {
   dorm: [null, 0, 0, 0, 0.22],
   restroom: [null, 0, 0, 0, 0.24],
   machine: [null, 0, 0, 0, 0.2],
-  lounge: [[24.0, -3.55, 22.0], 4.5, 9, 1.2, 0.2],
+  lounge: [null, 0, 0, 0, 0.24],
   storage: [null, 0, 0, 0, 0.2],
   tunnel: [null, 0, 0, 0, 0.07],
   binteo: [[207.0, -3.0, 29.5], 8, 20, 1.0, 0.13],
@@ -65,14 +83,13 @@ const CLIP = {
   concourse: [[[6.98, -0.5, -0.3], [30.02, 3.6, 8.05]], [[24.9, -0.5, 7.9], [29.1, 3.6, 12.02]]],
   paid: [[[6.98, -0.5, 7.95], [24.02, 3.6, 16.1]], [[13.9, -3.4, 16.0], [18.1, 3.6, 21.6]]],
   platform: [[[-0.1, -7.6, 25.97], [40.1, -2.0, 36.1]], [[13.9, -6.4, 21.0], [18.1, -2.0, 26.0]]],
-  lounge: [[[18.98, -6.4, 17.98], [29.02, -2.9, 25.82]]],
   binteo: [[[182.2, -7.6, 25.97], [230.1, -2.0, 36.8]]],
   beacon: [[[17.0, -0.5, -0.3], [30.02, 3.6, 8.05]], [[29.9, -0.5, 0.9], [40.0, 8.0, 7.1]]],
 };
 const BEACON = { pos: [29.88, 2.72, 7.42], color: 0xff5a1e, I: 6, dist: 14 };
 
 export function buildWorld(scene) {
-  const kit = createKit(scene, { zones: ZONE_NAMES, zoneOf, splitX: SPLIT_X, splitZ: SPLIT_Z, em: { fill: EM.fill, k: EM.k } });
+  const kit = createKit(scene, { zones: ZONE_NAMES, zoneOf, splitX: SPLIT_X, splitZ: SPLIT_Z, em: { fill: EM.fill, k: EM.k }, chunk });
   const { root, Z, zmat, face, box, wall, plate, quad, solo, interact, hitBox, halo, occluders, colliders, dynamicCols, interactables, seg, updateZones } = kit;
   const Fz = (t, zone, o) => Object.assign({ t, zone, part: 0 }, o || {});   // 구역을 정해 둔 면
   const sh = { f: 0, beacon: false, bt: 0 };                                  // 셔터 상태(floorAt이 처음부터 봄)
@@ -229,8 +246,9 @@ export function buildWorld(scene) {
   // ════════════════════════════════════════════
   // 3. 역무실: 북쪽 사물함 넷(가운데 둘은 숨는 곳) · 방송 패널 · 숙직실 문
   // ════════════════════════════════════════════
-  for (const [x0, x1] of [[1.6, 2.15], [3.25, 3.8]]) box(x0, 0, 5.55, x1, 1.85, 6.0, { nz: { t: 'locker', uv: 'f' }, side: 'deskSide', top: 'deskSide' });
-  colliders.push({ x0: 1.6, z0: 5.55, x1: 3.8, z1: 6.0 });
+  // 사물함 셋(x 2.15..3.8): 서쪽 둘이 숨는 곳, 동쪽 하나는 보통. 소파와 사이를 넉넉히(숙직실 문으로 가는 길)
+  box(3.25, 0, 5.55, 3.8, 1.85, 6.0, { nz: { t: 'locker', uv: 'f' }, side: 'deskSide', top: 'deskSide' });
+  colliders.push({ x0: 2.15, z0: 5.55, x1: 3.8, z1: 6.0 });
   // 방송 패널(북쪽 벽, 포스터 동쪽)
   const paPanel = solo('paPanel', () => {
     box(5.55, 1.2, 5.94, 6.15, 1.65, 6.0, { nz: Fz('paPanel', 'office'), side: Fz('deskSide', 'office'), top: Fz('deskSide', 'office'), bot: Fz('deskSide', 'office') });
@@ -270,7 +288,10 @@ export function buildWorld(scene) {
     box(2.9, 0.7, 9.7, 3.9, 0.74, 10.7, { top: Fz('deskTop', zn), side: Fz('deskSide', zn), bot: Fz('deskSide', zn) });
     for (const [lx, lz] of [[2.93, 9.73], [3.83, 9.73], [2.93, 10.63], [3.83, 10.63]]) box(lx, 0, lz, lx + 0.04, 0.7, lz + 0.04, Fz('darkMetal', zn), { occl: false });
     colliders.push({ x0: 2.9, z0: 9.7, x1: 3.9, z1: 10.7 });
-    for (const cz of [9.25, 11.15]) { box(3.15, 0.42, cz - 0.2, 3.65, 0.46, cz + 0.2, Fz('chairFab', zn), { occl: false }); box(3.15, 0.46, cz > 10 ? cz + 0.16 : cz - 0.2, 3.65, 0.85, cz > 10 ? cz + 0.2 : cz - 0.16, Fz('chairFab', zn), { occl: false }); }
+    for (const cz of [9.25, 11.15]) {
+      box(3.15, 0.42, cz - 0.2, 3.65, 0.46, cz + 0.2, Fz('chairFab', zn), { occl: false }); box(3.15, 0.46, cz > 10 ? cz + 0.16 : cz - 0.2, 3.65, 0.85, cz > 10 ? cz + 0.2 : cz - 0.16, Fz('chairFab', zn), { occl: false });
+      for (const [lx, lz] of [[3.17, cz - 0.18], [3.6, cz - 0.18], [3.17, cz + 0.15], [3.6, cz + 0.15]]) box(lx, 0, lz, lx + 0.03, 0.42, lz + 0.03, Fz('darkMetal', zn), { occl: false });
+    }
     // 텔레비전 장 + 브라운관
     box(6.4, 0, 8.8, 6.9, 0.55, 10.0, { top: Fz('deskTop', zn), side: Fz('deskSide', zn), nx: Fz('deskFront', zn), bot: null }, { col: true });
     box(6.45, 0.55, 9.0, 6.85, 0.95, 9.55, { nx: Fz('crtFront', zn), side: Fz('crtBody', zn), top: Fz('crtBody', zn), bot: null });
@@ -342,6 +363,8 @@ export function buildWorld(scene) {
     box(x - 0.18, 0, GATES.z - 0.7, x + 0.18, 0.012, GATES.z + 0.7, Fz('darkMetal', 'gates'), { occl: false });   // 남은 받침판
     for (const [dx, dz] of [[-0.08, -0.4], [0.07, 0.35], [0.02, -0.05]]) box(x + dx - 0.015, 0, GATES.z + dz - 0.015, x + dx + 0.015, 0.09, GATES.z + dz + 0.015, Fz('phone', 'gates'), { occl: false });   // 잘린 전선
   }
+  // 화장실 통로 입구 양옆 벽 끝면(1장 벽은 대합실 쪽 면만 있어 비스듬히 보면 틈이 보임)
+  face('px', [25.0, 0, 8.0], [25.0, CH, 8.2], Fz(WT, 'concourse', { part: 1 })); face('nx', [29.0, 0, 8.0], [29.0, CH, 8.2], Fz(WT, 'concourse', { part: 1 }));
   // 셔터(올라간 정도 f: 0 = 닫힘). 판은 위(y 2.6)를 기준으로 줄어듦, 아래 턱은 판 밑을 따라감
   const SH = L.SHUTTER, SH_H = SH.y1 - SH.y0;
   const shutterPanel = solo('shutterPanel', () => {
@@ -412,7 +435,7 @@ export function buildWorld(scene) {
       for (let i = 0; i < n; i++) {
         const xa = OS.x0 + i * run, xb = xa + run, yt = (i + 1) * rise, yr = i * rise;
         quad([[xa, yt, 7.0], [xb, yt, 7.0], [xb, yt, 1.0], [xa, yt, 1.0]], [[0, 1], [4, 1], [4, 0], [0, 0]], fz('stepTread'));
-        quad([[xa, yr, 7.0], [xa, yr, 1.0], [xa, yt, 1.0], [xa, yt, 7.0]], [[0, 0], [4, 0], [4, 1], [0, 1]], fz('stepRiser'));
+        quad([[xa, yr, 1.0], [xa, yr, 7.0], [xa, yt, 7.0], [xa, yt, 1.0]], [[0, 0], [4, 0], [4, 1], [0, 1]], fz('stepRiser'));   // 챌판은 셔터 쪽(-x)을 봄
       } }
     box(OS.x1, OS.y1, 1.0, 40.0, OS.y1, 7.0, { top: fz('screed') });
     // 양옆 벽 + 천장(계단을 따라 3m 위) + 끝(밤하늘·가로등)
@@ -427,8 +450,9 @@ export function buildWorld(scene) {
     quad([[30.2, 3.0, 7.0], [OS.x1 + 0.6, OS.y1 + 3.0, 7.0], [OS.x1 + 0.6, OS.y1 + 3.0, 1.0], [30.2, 3.0, 1.0]].map(p => p).reverse(), [[0, 0], [1, 0], [1, 1], [0, 1]], fz('outWall'));
     face('nx', [39.6, OS.y1, 1.0], [39.6, OS.y1 + 3.4, 7.0], { t: 'sky', basic: true });
     plate('nx', 39.55, OS.y1 + 2.0, 5.3, 0.22, 0.14, { t: 'streetLamp', basic: true });
-    halo('nx', 39.5, OS.y1 + 2.0, 5.3, 2.6, 2.0, 0xffa040, 0.55);
-    halo('py', 38.6, OS.y1 + 0.01, 5.0, 2.8, 2.2, 0xffa040, 0.25);
+    halo('nx', 39.5, OS.y1 + 2.0, 5.3, 3.2, 2.6, 0xffa040, 0.6);
+    halo('py', 38.6, OS.y1 + 0.01, 4.6, 3.4, 4.4, 0xffa040, 0.3);
+    halo('py', 35.8, 2.42, 4.0, 3.0, 5.0, 0x8090b0, 0.06);
     plate('nx', 39.55, OS.y1 + 1.0, 2.6, 0.8, 0.3, { t: plateTex('outExit', '0호선 솔고개역 1번 출구', { w: 96, bg: '#2b3a2e' }), ...C1 });
     // 셔터 위 바깥 면(셔터 통 뒤)
     face('px', [30.2, SH.y1, SH.z0], [30.2, CH, SH.z1], fz('outWall'));
@@ -495,7 +519,12 @@ export function buildWorld(scene) {
     box(21.4, y + 0.72, 21.8, 23.0, y + 0.76, 23.0, { top: Fz('deskTop', zn), side: Fz('deskSide', zn), bot: Fz('deskSide', zn) });
     for (const [lx, lz] of [[21.43, 21.83], [22.93, 21.83], [21.43, 22.93], [22.93, 22.93]]) box(lx, y, lz, lx + 0.04, y + 0.72, lz + 0.04, Fz('darkMetal', zn), { occl: false });
     colliders.push({ x0: 21.4, z0: 21.8, x1: 23.0, z1: 23.0 });
-    for (const [cx, cz] of [[21.8, 21.4], [22.6, 21.4], [21.8, 23.4], [22.6, 23.4]]) box(cx - 0.2, y + 0.42, cz - 0.2, cx + 0.2, y + 0.46, cz + 0.2, Fz('chairFab', zn), { occl: false });
+    for (const [cx, cz] of [[21.8, 21.4], [22.6, 21.4], [21.8, 23.4], [22.6, 23.4]]) {
+      const zb = cz < 22 ? cz - 0.2 : cz + 0.16;
+      box(cx - 0.2, y + 0.42, cz - 0.2, cx + 0.2, y + 0.46, cz + 0.2, Fz('chairFab', zn), { occl: false });
+      box(cx - 0.2, y + 0.46, zb, cx + 0.2, y + 0.85, zb + 0.04, Fz('chairFab', zn), { occl: false });
+      for (const [lx, lz] of [[cx - 0.18, cz - 0.18], [cx + 0.15, cz - 0.18], [cx - 0.18, cz + 0.15], [cx + 0.15, cz + 0.15]]) box(lx, y, lz, lx + 0.03, y + 0.42, lz + 0.03, Fz('darkMetal', zn), { occl: false });
+    }
     // 소파(북쪽 벽) · 텔레비전
     box(23.6, y, 25.1, 26.4, y + 0.42, 25.8, { all: Fz('sofa', zn), bot: null }, { col: true });
     box(23.6, y + 0.42, 25.6, 26.4, y + 0.85, 25.8, { all: Fz('sofa', zn), bot: null });
@@ -627,7 +656,7 @@ export function buildWorld(scene) {
     face('pz', [42.6, TY, 32], [182.4, TC, 32], R);                                         // 남쪽 벽
     // 북쪽 벽(대피소 구멍) + 대피소
     let spans = [[TX0, TX1]];
-    for (const nx of L.NICHES) spans = spans.flatMap(([p, q]) => [[p, nx - NW / 2], [nx + NW / 2, q]].filter(([u, v]) => v > u));
+    for (const nx of L.NICHES) { const g0 = nx - NW / 2, g1 = nx + NW / 2; spans = spans.flatMap(([p, q]) => g1 <= p || g0 >= q ? [[p, q]] : [[p, g0], [g1, q]].filter(([u, v]) => v - u > 1e-3)); }
     for (const [p, q] of spans) face('nz', [p, TY, 36.7], [q, TC, 36.7], R);
     face('px', [TX0, TY, 36.0], [TX0, TC, 36.7], R);                                        // 솔고개 쪽 벽 턱(z 36 → 36.7)
     face('ny', [TX0, TC, 32], [TX1, TC, 36.7], Fz('tunnel', zn));
@@ -804,7 +833,7 @@ export function buildWorld(scene) {
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.09, 0.22), [0, 1, 2, 3, 4].map(() => zmat(zn, part, 'cctvBody')).concat([zmat(zn, part, 'cctvLens')]));
     body.position.copy(p).addScaledVector(dir, -0.16);
     body.lookAt(body.position.clone().sub(dir));
-    const ceil = p.y > -1 ? CH : p.x > 40 ? TC : PT, armH = Math.max(0.05, ceil - body.position.y);
+    const inStair = p.x > 14 && p.x < 18 && p.z > 16, ceil = inStair ? stairY(p.z) + 3 : p.y > -1 ? CH : p.x > 40 ? TC : PT, armH = Math.max(0.05, ceil - body.position.y);
     const arm = new THREE.Mesh(new THREE.BoxGeometry(0.03, armH, 0.03), zmat(zn, part, 'darkMetal'));
     arm.position.set(body.position.x, body.position.y + armH / 2, body.position.z);
     for (const m of [body, arm]) { m.castShadow = m.receiveShadow = true; g.add(m); }
@@ -832,7 +861,7 @@ export function buildWorld(scene) {
   for (const z of [11.4, 14.4]) for (let x = 8.6; x < 23.6; x += 2.4) fx('paid', x, CH - 0.045, z);
   platformFixtures((zn, ...a) => { if (zn !== 'stairs') fx(zn, ...a); });                    // 승강장 줄만(계단은 hunt 모양에 맞춰 아래)
   { const sl = Math.atan((L.STAIRS.y[0] - L.STAIRS.y[1]) / (L.STAIRS.z[1] - L.STAIRS.z[0]));
-    for (const z of [17.4, 19.3]) fx('stairs', 16, stairY(z) + 3 - 0.045, z, true, 0, sl);
+    for (const z of [18.3, 19.7]) fx('stairs', 16, stairY(z) + 3 - 0.045, z, true, 0, sl);
     fx('stairs', 16, L.STAIRS.y[1] + 3 - 0.035, (L.STAIRS.z[1] + L.STAIRS.z[2]) / 2, true, 0, 0, true);
     for (const z of [22.7, 24.6]) fx('stairs', 16, stairY(z) + 3 - 0.045, z, true, 0, sl, z < 23); }
   for (const z of [9.0, 13.2]) fx('dorm', 3.45, CH - 0.045, z, true, 0, 0, z < 10);
@@ -850,13 +879,13 @@ export function buildWorld(scene) {
   kit.buildTubes({ dead: ['concourse', 'paid', 'platform', 'machine', 'storage', 'binteo'], seed: 5 });
   // 터널 비상등 번짐(관 하나마다 벽·바닥): 구역 밝기·비상(붉은빛)에 맞춰 update가 색을 바꿈
   const tunGlow = solo('tunnelGlow', () => {
-    for (const x of [...TUN_LAMPS]) { halo('nz', x, -4.32, 36.68, 3.2, 2.2, 0xffffff, 0.34); halo('py', x, TY + 0.01, 35.7, 3.6, 2.4, 0xffffff, 0.16); }
+    for (const x of [...TUN_LAMPS]) { halo('nz', x, -4.32, 36.68, 2.6, 1.1, 0xffffff, 0.3); halo('nz', x, -4.32, 36.675, 0.9, 0.35, 0xffffff, 0.35); halo('py', x, TY + 0.01, 35.9, 3.4, 1.4, 0xffffff, 0.13); }
     halo('py', -4.5, -6 + 0.01, 31.1, 3.0, 1.6, 0xffffff, 0.16);
-    halo('nz', -16, -4.32, 35.98, 3.0, 2.0, 0xffffff, 0.3);
+    halo('nz', -16, -4.32, 35.98, 2.6, 1.1, 0xffffff, 0.3);
   });
   const tunGlowMesh = tunGlow.children.find(m => m.isMesh); tunGlowMesh.material = tunGlowMesh.material.clone(); tunGlowMesh.material.name = 'tunnelGlow';
   root.add(tunGlow);
-  const binGlow = solo('binteoGlow', () => { for (let x = 188.5; x < 229; x += 6) halo('py', x, BY + 0.01, 29.4, 3.6, 3.0, 0xffffff, 0.14); });
+  const binGlow = solo('binteoGlow', () => { for (let x = 188.5; x < 229; x += 6) halo('py', x, BY + 0.01, 29.2, 3.4, 2.4, 0xffffff, 0.08); });
   const binGlowMesh = binGlow.children.find(m => m.isMesh); binGlowMesh.material = binGlowMesh.material.clone(); binGlowMesh.material.name = 'binteoGlow';
   root.add(binGlow);
 
@@ -889,10 +918,56 @@ export function buildWorld(scene) {
     const seen = new Set();
     for (let i = Math.floor((x - r) / CB); i <= Math.floor((x + r) / CB); i++) for (let j = Math.floor((z - r) / CB); j <= Math.floor((z + r) / CB); j++) {
       const list = cbuck.get(i + ',' + j); if (!list) continue;
-      for (const c of list) { if (seen.has(c)) continue; seen.add(c); const qx = clamp(x, c.x0, c.x1), qz = clamp(z, c.z0, c.z1); if ((x - qx) ** 2 + (z - qz) ** 2 < r * r) return false; }
+      for (const c of list) { if (seen.has(c)) continue; seen.add(c); const qx = clamp(x, c.x0, c.x1), qz = clamp(z, c.z0, c.z1); if ((x - qx) ** 2 + (z - qz) ** 2 < r * r - 1e-6) return false; }   // 딱 r 거리(1장 역무실 문 1.0m 양쪽 0.3)는 지나감
     }
     return true;
   }
+
+  // ── 자리별 숨기기(PVS): 그리기(render) 한 번마다 카메라 자리에서 안 보이는 자리의 면·물건을 잠깐 숨겼다가 끝나면 되돌림.
+  //    렌더 밖(상호작용·손전등 가림 레이캐스트)에서는 늘 전부 보임. 버킷은 worldkit chunk 키(|@자리), 따로 만든 물건은 경계 상자 가운데로
+  const pvsList = new Map(), pvsSkip = new Set([tunGlow, binGlow, lampGlow, beaconGlow, ...doorList.map(d => d.pivot)]);   // 문짝은 양쪽에서 보이므로 늘 그림
+  { const bb = new THREE.Box3(), bc = new THREE.Vector3();
+    const add = (ck, o) => { if (!pvsList.has(ck)) pvsList.set(ck, []); pvsList.get(ck).push(o); };
+    for (const o of root.children) {
+      if (pvsSkip.has(o) || o.isLight) continue;
+      const key = o.userData && o.userData.bucket;
+      if (key) { const m = /\|@([^|]+)/.exec(key); if (m) add(m[1], o); continue; }
+      if (/^(tubes:|fixtures:|halos|hit:)/.test(o.name)) continue;
+      if (o.isMesh && o.material && o.material.visible === false) continue;
+      bb.setFromObject(o); if (bb.isEmpty()) continue; bb.getCenter(bc);
+      add(chunk(bc.x, bc.y, bc.z), o);
+    } }
+  const pvs = { on: true, hidden: [], last: null, extra: new Set() };
+  const _cp = new THREE.Vector3();
+  const dOpen = id => { const d = doorList.find(q => q.id === id); return !!d && d.ang > 0.02; };
+  // 문·계단으로만 보이는 자리 더하기
+  function pvsExtra(cell, x, z, out) {
+    out.clear();
+    const mOpen = dOpen('machineDoor'), lOpen = dOpen('loungeDoor') || dOpen('storageDoor');
+    if ((cell === 'a' || cell === 'c') && z > 8.5) out.add('p');                          // 유료 구역에서 계단 아래로
+    if (cell === 'p' && Math.abs(x - 16) < 5) { out.add('a'); out.add('c'); }             // 계단 입구 앞에서 위로
+    if (cell === 'p' || cell === 'w' || cell === 't0' || cell === 's') { if (mOpen) out.add('rm'); if (lOpen) out.add('rl'); }
+    if ((cell === 'rm' && mOpen) || (cell === 'rl' && lOpen)) for (const k of ['s', 'p', 'w', 't0']) out.add(k);
+    if (cell === 'rm' && mOpen && lOpen) out.add('rl');
+    if (cell === 'rl' && lOpen && mOpen) out.add('rm');
+    return out;
+  }
+  const prevBefore = scene.onBeforeRender, prevAfter = scene.onAfterRender;
+  scene.onBeforeRender = function (r, s, camera, rt) {
+    if (prevBefore) prevBefore.call(this, r, s, camera, rt);
+    if (!pvs.on || !camera) return;
+    camera.getWorldPosition(_cp);
+    const cell = chunk(_cp.x, _cp.y, _cp.z);
+    const vis = PVS_SETS[cell], ex = pvsExtra(cell, _cp.x, _cp.z, pvs.extra);
+    pvs.last = cell;
+    if (!vis) return;
+    for (const [ck, list] of pvsList) if (!vis.has(ck) && !ex.has(ck)) for (const o of list) if (o.visible) { o.visible = false; pvs.hidden.push(o); }
+  };
+  scene.onAfterRender = function (r, s, camera) {
+    for (const o of pvs.hidden) o.visible = true;
+    pvs.hidden.length = 0;
+    if (prevAfter) prevAfter.call(this, r, s, camera);
+  };
 
   // ════════════════════════════════════════════
   // 15. 매 프레임
@@ -962,6 +1037,8 @@ export function buildWorld(scene) {
     exitZone: Object.assign({}, L.EXIT_ZONE),
     bounds: Object.assign({}, L.BOUNDS), navBounds: Object.assign({}, L.BOUNDS), floors: L.FLOORS,
     beaconLight,
+    // 자리별 숨기기(성능): pvs.setOn(false)로 끔(검사·디버그), cellOf(x,y,z) = 그 점의 자리 이름
+    pvs: { setOn(b) { pvs.on = !!b; }, isOn: () => pvs.on, cellOf: chunk, last: () => pvs.last, cells: () => [...pvsList.keys()] },
   });
 
   // ── 바닥 높이 ──

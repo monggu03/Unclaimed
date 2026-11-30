@@ -985,6 +985,8 @@ window.T = {
     ok('안 챙긴 네모엔 체크 흔적 없음', getComputedStyle(itLi('key').querySelector('.tk')).visibility === 'hidden');
     ui.items(null); ui.items({ fuse: true, card: true }); await sleep(30);
     ok('처음 보일 때 이미 챙긴 것은 그어지는 움직임 없이', itLi('fuse').classList.contains('got') && itLi('card').classList.contains('got') && !q('.u-items li.fresh'));
+    ui.items({ fuse: false, key: true, card: true, put: ['fuse'] }); await sleep(20);
+    ok("put(제어반에 넣음): 체크 + 글자에 펜 줄, 읽기 문구 '넣음'", itLi('fuse').classList.contains('got') && itLi('fuse').classList.contains('put') && getComputedStyle(itLi('fuse').querySelector('span')).textDecorationLine === 'line-through' && !itLi('key').classList.contains('put') && q('.u-items .it-sr').textContent.startsWith('셔터 제어반: 퓨즈 넣음, 열쇠 챙김'));
     ui.objective('셔터 제어반으로'); await sleep(600);
     ok('메모 + 할 일 포스트잇: 겹치지 않음(포스트잇이 아래로)', on('.u-objective') && !overlap(q('.u-items'), q('.u-objective')) && rectOf(q('.u-objective')).top > rectOf(q('.u-items')).top, `${Math.round(rectOf(q('.u-items')).bottom)} / ${Math.round(rectOf(q('.u-objective')).top)}`);
     ui.cctv({ ch: 1, label: '개찰구', time: '01:20' });
@@ -1117,7 +1119,8 @@ window.T = {
     keydown('KeyR', 'r'); keyup('KeyR'); await sleep(30);
     ok('R → onRetry, 닫힘, 무전으로 새지 않음', retried === 1 && !on('.u-hover') && !q('#game').inert && !inp.drain().some(e => e.action === 'radio'));
     const tQ = performance.now();
-    ui.huntOver({ runs: RUNS.slice(0, 2), deaths: 2 }, () => retried++); await sleep(20);
+    ui.huntOver({ runs: [...RUNS.slice(0, 1), { name: '김지우', from: '01:12', to: '01:14', got: 2 }], deaths: 2, cause: '뛰는 발소리를 들었다' }, () => retried++); await sleep(20);
+    ok('got 숫자 → n/3, info.cause가 이유 줄', q('.hv-row.cur .hv-g').textContent === '2/3' && q('.hv-why').textContent === '뛰는 발소리를 들었다');
     ok('두 번째 죽음부터 짧게(quick)', q('.u-hover').classList.contains('quick') && await until(() => q('.u-hover').classList.contains('ready'), 2500) && performance.now() - tQ < 2000, Math.round(performance.now() - tQ));
     q('.u-hover [data-act=hretry]').click(); await sleep(20);
     ok('다시 근무 클릭 → onRetry', retried === 2 && !on('.u-hover'));

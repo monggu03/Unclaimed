@@ -14,6 +14,9 @@
 //  2장 「회송」: train(state) = 계속 도는 열차 소리 → 환경음 버스(amb)로(그래서 hush·손님 duck·silence·게임오버를 같이 따름, 대사 중엔 −3dB).
 //  열차 안 소리(문·차임·방송)는 객실 울림(_car: 0.8초 금속 상자, fx.gate)으로 보냄. 방송 voice(…, { pa })는 천장 작은 스피커(400~3000Hz),
 //  1985년 테이프(히스·wow·'툭'), 손님 방송은 깨끗하고 마르게. 1장 소리는 이 길을 하나도 안 탐(1장 결과 그대로).
+//  「막차 이후」(hunt): play 이름 HUNT_NAMES(itStep·itClick·…·radioCrackle — 전부 { pos, volume, muffle }), 계속 도는 층 heart(v)·chase(v)·tunnel(on).
+//  역 환경음 층은 ambSt(1장·2장에선 늘 1)를 거쳐 amb로 → tunnel(on)이 이것만 줄이고 터널 층을 올림. 심장 = 효과음 버스, 추격·터널 = 환경음 버스.
+//  stopAll은 심장·추격 층도 끄고(터널은 남음), gameover는 셋 다 끔. 조각이 많은 소리(캔·병·북·심장·물방울·셔터 살·체인·찢김)는 JS로 한 번 합성한 버퍼(HBUF).
 
 // ── 보정값 (tests/audio.html의 T.check()로 잰 결과에 맞춤) ───────────────────
 const MAKEUP = 0.406;      // 컴프레서 자동 메이크업 게인 상쇄 (작은 신호가 볼륨 그대로 나오게)
@@ -88,9 +91,9 @@ export function trainHits() { // [{ t, v(m/s), a(크기), g(묶음: 앞 차 뒤 
 // 크기 배율(LV3)과 HRTF 거리 감쇠 기준(REF3, m: 이 거리까지는 그대로, 그 뒤로 기준/거리). '그것'의 소리는 위치를 알려 주는 단서라
 // 멀리까지 들리게(발소리 5m에서 환경음보다 +10dB 넘게, 15m에서도 환경음 위), 숨·혀 차는 소리는 가까이(3~6m)에서만 또렷하게.
 // 플레이어 쪽 소리(gasp·pant·throwWhoosh·pickup·kill·radioCrackle)는 pos가 없으면 머리 안(방향 없음).
-const LV3 = { itStep: 0.86, itRun: 1.2, itClick: 1.98, itBreath: 0.31, itShriek: 0.22, itBang: 0.52, lockerOpen: 0.49, lockerClose: 0.28, stall: 0.61, pickup: 3.0,
-  fuseIn: 0.9, keyTurn: 1.11, cardBeep: 0.74, shutterMotor: 0.59, shutterStop: 0.49, throwWhoosh: 1.0, canLand: 0.68, bottleBreak: 1.5, gasp: 0.85, pant: 0.95,
-  grate: 0.4, kill: 1.48, radioCrackle: 0.33, heart: 0.156, chase: 0.108 };
+const LV3 = { itStep: 0.86, itRun: 1.5, itClick: 1.98, itBreath: 0.31, itShriek: 0.22, itBang: 0.52, lockerOpen: 0.49, lockerClose: 0.28, stall: 0.61, pickup: 3.0,
+  fuseIn: 0.9, keyTurn: 1.11, cardBeep: 0.74, shutterMotor: 0.59, shutterStop: 0.49, throwWhoosh: 1.0, canLand: 0.68, bottleBreak: 2.0, gasp: 0.85, pant: 0.95,
+  grate: 0.4, kill: 1.8, radioCrackle: 0.33, heart: 0.156, chase: 0.108 };
 // '그것'의 위치 단서(발소리·혀 차기·비명·문·쇠창살)는 감쇠 기울기를 조금 눕혀(ROLL3 < 1) 멀리까지: 걷는 발소리 5m → 15m가 약 −8dB
 const ROLL3 = { itStep: 0.75, itRun: 0.75, itClick: 0.8, itShriek: 0.7, itBang: 0.75, grate: 0.7 };
 const REF3 = { itStep: 4, itRun: 4.5, itClick: 4, itBreath: 2.5, itShriek: 8, itBang: 6, lockerOpen: 2, lockerClose: 2, stall: 2, pickup: 1, fuseIn: 2,
@@ -1528,7 +1531,7 @@ export class Engine {
   _hdest(o, name, send = 0.2) {
     const d = this._dest(o, null, send, LV3[name], this.sfx, { ref: REF3[name] ?? 1.5, roll: ROLL3[name] ?? 1, fall: 0.05 }), mu = clamp(+o.muffle || 0, 0, 1);
     if (!(mu > 0)) return d;
-    const f = biq(this.ctx, 'lowpass', 16000 * Math.pow(450 / 16000, mu), 0.6), k = gn(this.ctx, 1 - 0.45 * mu);
+    const f = biq(this.ctx, 'lowpass', 16000 * Math.pow(450 / 16000, mu), 0.6), k = gn(this.ctx, 1 - 0.55 * mu);
     f.connect(k); k.connect(d);
     return f;
   }
@@ -1595,7 +1598,8 @@ export class Engine {
   }
   // 낮고 젖은 느린 숨: 길게 들이쉼(목 안이 25~30Hz로 그르렁 — 음높이가 아니라 떨림) → 멈춤 → 길게 내쉼 + 젖은 거품 '뽀글'. 사람 목소리 아님
   s_itBreath(t, o) {
-    const c = this.ctx, d = this._hdest(o, 'itBreath', 0.12), di = rnd(1.2, 1.6), te = t + di + rnd(0.3, 0.5), de = rnd(1.6, 2.1), end = te + de;
+    const c = this.ctx, d0 = this._hdest(o, 'itBreath', 0.12), di = rnd(1.2, 1.6), te = t + di + rnd(0.3, 0.5), de = rnd(1.6, 2.1), end = te + de;
+    const d = biq(c, 'lowpass', 1700, 0.6); d.connect(d0);   // 낮게: 쉬익 고역을 덜어 냄(크고 젖은 목 안)
     const am = gn(c, 0.55); am.connect(d); this._lfo(rnd(24, 30), 0.45, am.gain, t, end + 0.1, 'triangle');
     this._noise(am, t, di, { buf: 'pink', f: [{ type: 'bandpass', f: 300, f2: 560, q: 0.9 }], env: [[0, 0], [di * 0.75, 0.42], [di, 0]] });
     this._noise(d, t, di, { buf: 'pink', f: [{ type: 'bandpass', f: 1200, f2: 1600, q: 1.2 }, { type: 'highpass', f: 500 }], env: [[0, 0], [di * 0.8, 0.06], [di, 0]] });
@@ -1957,7 +1961,7 @@ export class Engine {
   }
   _chaseMix(C, t) {
     const v = C.v, sm = (a, b) => { const x = clamp((v - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
-    for (const [g, val] of [[C.drum, sm(0.02, 0.45)], [C.str, 0.9 * sm(0.25, 0.95)], [C.low, 0.12 * sm(0, 0.5)]]) { hold(g.gain, t); g.gain.setTargetAtTime(val, t, CHASE.tau); }
+    for (const [g, val] of [[C.drum, (0.35 + 0.65 * v) * sm(0.02, 0.3)], [C.str, 0.9 * sm(0.25, 0.95)], [C.low, 0.12 * sm(0, 0.5)]]) { hold(g.gain, t); g.gain.setTargetAtTime(val, t, CHASE.tau); }
   }
   _chasePump(until) {
     const C = this.ch; if (!C) return;

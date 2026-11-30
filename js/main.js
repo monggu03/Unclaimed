@@ -37,6 +37,8 @@ function fatal(why, err) {
 // 인물 모델(figures.glb)을 먼저 불러옴. 실패하거나 6초 넘게 응답이 없으면 props가 절차적 모델로 정하고
 // 늦게 온 모델은 이번 판에 쓰지 않는다(인물이 섞이지 않게). 시작 화면이 영영 안 뜨는 일은 없다.
 // 웹 빌드(tools/build_web.py)는 .glb를 못 올리는 호스트용으로 다른 파일을 가리키는 <meta name="unclaimed-figures">를 넣는다.
+// 제목 화면·조작 안내를 모드 것으로 먼저(인물 모델을 기다리는 동안 1장 문구가 보이지 않게) — 장 모듈이 오면 chapter.mode로 다시 맞춤
+if (typeof ui.useMode === 'function') { try { ui.useMode(chN === 'hunt' ? 'hunt' : 'story'); } catch (e) { console.error('[main] ui.useMode', e); } }
 if (typeof ui.loading === 'function') ui.loading('역 불을 켜는 중…');
 await loadFigureAssets(document.querySelector('meta[name="unclaimed-figures"]')?.content || undefined, { timeoutMs: 6000 })
   .catch((e) => console.warn('[main] 인물 모델 불러오기 실패 — 대체 모델 사용', e));

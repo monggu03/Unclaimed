@@ -8,6 +8,8 @@
 //   crew(반사 속 지우: place·setLamp), crowdSeated({ count, positions, capIndex }), lostItem({ type:'umbrella' }), phone(setLit).
 //   faceless({ build:'man' }) = 얼굴 없는 남자(안골 문간의 남자: 짧은 머리, 감색 작업 점퍼, 달걀 얼굴). seated { faceless, build:'man' }도 같은 사람이 앉은 것.
 //   모든 인물: userData.setLayer(n)(반사 전용 = MIRROR_LAYER 3), userData.dispose().
+// 「막차 이후」(hunt, 파일 아래쪽 'hunt' 절): makeFigure('it') = '그것'(손님 몸·매끈한 얼굴, setWalk·setRun·setListen·setSheen·headAt, 모델/대체 모두 뼈대),
+//   makeItem(kind, opts) = 작은 물건(fuse·key·card·can·bottle·note·scrap, 원점 = 놓인 면), ITEM_KINDS.
 import * as THREE from 'three';
 import { clothTex, faceTex, tex, figureTex } from './textures.js';
 import { EYE } from './const.js';
@@ -1951,7 +1953,7 @@ function cardItem() {
 function canItem(seed) {
   const r = 0.033, h = 0.122, R = lcgP(77 + seed * 131);
   const body = new THREE.CylinderGeometry(r, r, h - 0.016, 14, 6, true).translate(0, h / 2, 0);
-  const p = body.attributes.position, dents = [[R() * Math.PI * 2, h * (0.32 + 0.3 * R()), 0.3, 0.55], [R() * Math.PI * 2, h * (0.5 + 0.3 * R()), 0.16, 0.4]];
+  const p = body.attributes.position, dents = [[R() * Math.PI * 2, h * (0.32 + 0.3 * R()), 0.42, 0.6], [R() * Math.PI * 2, h * (0.5 + 0.3 * R()), 0.2, 0.4]];
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i), ang = Math.atan2(z, x);
     let k = 1;

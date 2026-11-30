@@ -34,7 +34,7 @@ export function createMonster({ nav, IT, PL, hooks }) {
     target: null, path: null, pathI: 0, repathT: 0, speed: IT.speed.roam,
     lastHeard: null, lastHeardT: -99, noise: null,
     hold: 0, holdListen: false, door: null, doorT: 0,
-    plan: [], stepAcc: 0, breathT: 3, clickT: 1, shriekT: -99,
+    plan: [], breathT: 3, clickT: 1, shriekT: -99,
     stuckT: 0, stuckAt: null, log: [],
   };
   const hearMul = () => Math.pow(IT.perItem.hear, m.items);
@@ -115,7 +115,7 @@ export function createMonster({ nav, IT, PL, hooks }) {
       return true;
     }
     if (n.player) {
-      m.lastHeard = { x: n.x, z: n.z, y: n.y }; m.lastHeardT = m.t;
+      m.lastHeard = { x: n.x, z: n.z, y: n.y }; m.lastHeardT = m.t; m.lastKind = n.kind;   // 죽음 카드: 무슨 소리를 듣고 왔나
       if (m.mode === 'chase') { chaseTo(m.lastHeard); return true; }
       if (d <= IT.chaseHear * hearMul()) { startChase(); return true; }
     } else if (m.mode === 'chase') {
@@ -181,11 +181,12 @@ export function createMonster({ nav, IT, PL, hooks }) {
     }
     const fy = hooks.floorAt(m.pos.x, m.pos.z); if (fy != null) m.pos.y = fy;
     m.walking = st > 0;
-    // 걸음 소리
-    m.stepAcc += st;
-    const sl = m.mode === 'chase' ? IT.stepLen.run : IT.stepLen.walk;
-    m.walkPhase = (m.walkPhase + st / (sl * 2)) % 1;
-    if (m.stepAcc > sl * (0.85 + rand() * 0.3)) { m.stepAcc = 0; hooks.sfx('itStep', { pos: { ...m.pos }, run: m.mode === 'chase' }); }
+    // 걸음: 다리 한 주기(두 걸음) = 모델 보폭(IT.stride), 발이 닿는 순간(주기 0.25·0.75)에 발소리 — 다리와 소리가 맞게
+    const cyc = m.mode === 'chase' ? IT.stride.run : IT.stride.walk;
+    const ph0 = m.walkPhase;
+    m.walkPhase = (m.walkPhase + st / cyc) % 1;
+    const crossed = c => (ph0 < c && m.walkPhase >= c) || (m.walkPhase < ph0 && (ph0 < c || m.walkPhase >= c));
+    if (st > 0 && (crossed(0.25) || crossed(0.75))) hooks.sfx('itStep', { pos: { ...m.pos }, run: m.mode === 'chase' });
     if (d - st < 0.15) m.pathI++;
   }
   function checkStuck(dt) {
@@ -275,7 +276,7 @@ export function createMonster({ nav, IT, PL, hooks }) {
     place(x, z, y, yaw = 0) { m.pos.x = x; m.pos.z = z; m.pos.y = y != null ? y : (hooks.floorAt(x, z) || 0); m.yaw = yaw; m.path = null; },
     wake() { if (m.mode !== 'dormant') return; setMode('roam'); m.quiet = 0; m.hold = rr(1.5, 3); m.holdListen = true; },
     sleep() { setMode('dormant'); m.path = null; },
-    reset() { Object.assign(m, { mode: 'dormant', t: 0, modeT: 0, quiet: 0, cool: 0, target: null, path: null, pathI: 0, lastHeard: null, lastHeardT: -99, noise: null, hold: 0, door: null, plan: [], cur: null, items: 0, shriekT: -99, listen: 0, run: false, rested: false, listened: false, log: [] }); },
+    reset() { Object.assign(m, { mode: 'dormant', t: 0, modeT: 0, quiet: 0, cool: 0, target: null, path: null, pathI: 0, lastHeard: null, lastHeardT: -99, lastKind: null, noise: null, hold: 0, door: null, plan: [], cur: null, items: 0, shriekT: -99, listen: 0, run: false, rested: false, listened: false, log: [] }); },
     goTo,
     info() { return { mode: m.mode, pos: { x: +m.pos.x.toFixed(2), y: +m.pos.y.toFixed(2), z: +m.pos.z.toFixed(2) }, target: m.target, hold: +m.hold.toFixed(2), quiet: +m.quiet.toFixed(1), cool: +m.cool.toFixed(1), items: m.items, door: !!m.door }; },
   });

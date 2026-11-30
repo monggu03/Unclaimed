@@ -1141,7 +1141,7 @@ def('sheet', 8, 8, { rep: [0.5, 0.5] }, (x, W, H) => { F(x, 0, 0, W, H, '#b9b4a4
 def('rawConcrete', 32, 32, { rep: [2.4, 1.2] }, (x, W, H) => {
   F(x, 0, 0, W, H, '#6b6861'); speck(x, 0, 0, W, H, '#6b6861', 260, 0.12);
   F(x, 0, 0, W, 1, '#55524c'); F(x, 0, 0, 1, H, '#5a5751');
-  for (const fx of [8, 24]) for (const fy of [8, 24]) { disc(x, fx, fy, 1.2, '#3a3834'); P(x, fx - 1, fy - 1, '#7c7972'); }
+  for (const fx of [8, 24]) for (const fy of [8, 24]) { P(x, fx, fy, '#45433e'); P(x, fx + 1, fy, '#504e48'); P(x, fx - 1, fy - 1, '#76736c'); }
   streaks(x, W, 0, 7, 30, '#4a4740');
 });
 def('screed', 32, 32, { rep: [2, 2] }, (x, W, H) => {

@@ -128,15 +128,15 @@ export const GATE_GONE = [6];                                                   
 // box = 잡기 상자 [cx, cy, cz, sx, sy, sz] (사물함은 문짝 자체도 잡힘)
 const yawTo = (dx, dz) => Math.atan2(-dx, -dz);   // (dx, dz) 쪽을 보는 yaw
 export const HIDE = [
-  // 역무실 북쪽 사물함 넷(x 1.6..3.8) 중 가운데 둘. 문은 남쪽(-z)으로 열림
+  // 역무실 북쪽 사물함 셋(x 2.15..3.8) 중 서쪽 둘. 문은 남쪽(-z)으로 열림
   { id: 'officeLockerA', kind: 'locker', region: 'office', at: [2.425, 5.0], eye: [2.425, 1.55, 5.8], yaw: 0, locker: { x0: 2.15, x1: 2.7, z0: 5.55, z1: 6.0, face: 'nz', hinge: 'x0' } },
   { id: 'officeLockerB', kind: 'locker', region: 'office', at: [2.975, 5.0], eye: [2.975, 1.55, 5.8], yaw: 0, locker: { x0: 2.7, x1: 3.25, z0: 5.55, z1: 6.0, face: 'nz', hinge: 'x1' } },
   // 숙직실: 동쪽 벽 옷장(문 둘, 서쪽으로 열림) / 서쪽 벽 침대 밑
   { id: 'dormWardrobe', kind: 'locker', region: 'dorm', at: [5.6, 13.8], eye: [6.6, 1.55, 13.8], yaw: yawTo(-1, 0), locker: { x0: 6.3, x1: 6.9, z0: 13.2, z1: 14.4, face: 'nx', hinge: 'both', h: 1.95 } },
   { id: 'dormBed', kind: 'under', region: 'dorm', at: [1.55, 9.4], eye: [0.45, 0.17, 9.4], yaw: yawTo(1, 0), box: [0.5, 0.25, 9.4, 0.95, 0.5, 1.9] },
   // 화장실 칸 둘(북쪽 벽, 칸 안 z 14.5..16)
-  { id: 'stallA', kind: 'stall', region: 'restroom', at: [27.97, 13.9], eye: [27.97, 1.2, 15.35], yaw: 0, door: 'stallA', box: [27.97, 0.9, 15.25, 0.95, 1.5, 1.3] },
-  { id: 'stallB', kind: 'stall', region: 'restroom', at: [29.32, 13.9], eye: [29.32, 1.2, 15.35], yaw: 0, door: 'stallB', box: [29.32, 0.9, 15.25, 0.95, 1.5, 1.3] },
+  { id: 'stallA', kind: 'stall', region: 'restroom', at: [27.97, 13.9], eye: [27.97, 1.2, 15.55], yaw: 0, door: 'stallA', box: [27.97, 0.9, 15.25, 0.95, 1.5, 1.3] },
+  { id: 'stallB', kind: 'stall', region: 'restroom', at: [29.32, 13.9], eye: [29.32, 1.2, 15.55], yaw: 0, door: 'stallB', box: [29.32, 0.9, 15.25, 0.95, 1.5, 1.3] },
   // 기계실: 공조기 뒤(서쪽 벽 사이 틈) / 서쪽 벽 공구 사물함(동쪽 +x로 열림)
   { id: 'machineAhu', kind: 'behind', region: 'machine', at: [1.55, 21.5], eye: [1.5, -5.15, 19.7], yaw: yawTo(0, 1), box: [1.5, -5.4, 19.9, 0.9, 1.2, 1.6] },
   { id: 'machineLocker', kind: 'locker', region: 'machine', at: [2.15, 23.5], eye: [1.27, -4.45, 23.5], yaw: yawTo(1, 0), locker: { x0: 1.0, x1: 1.55, z0: 23.2, z1: 23.8, face: 'px', hinge: 'z0' } },
@@ -199,7 +199,7 @@ export const NOTE_SPOTS = [
 // 생존 수칙 조각 후보(첫 장 'desk'는 역무실 책상 고정)
 export const SCRAP_SPOTS = [
   ['desk', 'office', 5.45, 0.79, 3.0], ['dormBed', 'dorm', 0.55, 0.62, 12.9], ['concourseAd', 'concourse', 9.2, 0, 0.45],
-  ['gates', 'paid', 12.4, 0, 9.0], ['restroom', 'restroom', 25.1, 0, 15.45], ['landing', 'stairs', 14.6, -3, 21.25],
+  ['gates', 'paid', 12.4, 0, 9.0], ['restroom', 'restroom', 26.4, 0, 14.6], ['landing', 'stairs', 14.6, -3, 21.25],
   ['machine', 'machine', 12.4, -6, 18.6], ['lounge', 'lounge', 27.4, -6, 19.6], ['storage', 'storage', 30.0, -6, 18.6],
   ['platformW', 'platform', 1.6, -6, 27.0], ['westway', 'westway', -3.0, -6, 30.65], ['niche1', 'tunnel', 56.3, TRACK_Y, 37.35],
   ['tunnelMid', 'tunnel', 100.0, TRACK_Y, 32.35], ['binteo', 'binteo', 189.6, -6, 27.0], ['binteoOffice', 'binteoOffice', 210.7, -6, 24.9],
@@ -217,9 +217,9 @@ export const SPEAKERS = {
 // ── CCTV(역무실 의자 E): 1장 CCTV와 같은 모양 { ch, label, pos, target, fov } ──
 export const CCTV = [
   { ch: 1, label: '대합실', pos: [7.6, 2.7, 7.5], target: [27.5, 0.6, 3.2], fov: 52 },
-  { ch: 2, label: '승강장', pos: [39.4, -2.62, 26.5], target: [8.0, -5.6, 30.2], fov: 56 },
-  { ch: 3, label: '계단', pos: [16.0, 2.65, 15.7], target: [16.0, -4.2, 24.5], fov: 62 },
-  { ch: 5, label: '터널 입구', pos: [41.9, -3.55, 36.3], target: [62.0, -6.4, 34.0], fov: 46 },
+  { ch: 2, label: '승강장', pos: [39.0, -2.65, 31.3], target: [8.0, -5.6, 27.4], fov: 56 },
+  { ch: 3, label: '계단', pos: [16.0, 2.45, 16.25], target: [16.0, -5.0, 25.5], fov: 62 },
+  { ch: 5, label: '터널 입구', pos: [42.5, -3.55, 32.5], target: [64.0, -6.6, 35.6], fov: 50 },
 ];
 
 // ── 앵커: 이름 → [x, y, z] (y는 바닥 높이, 물건은 놓이는 면 높이) ──

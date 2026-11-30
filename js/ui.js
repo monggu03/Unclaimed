@@ -2134,19 +2134,20 @@ export const ui = {
 
   // ═══ 「막차 이후」(hunt) — docs/HUNT.md §7 'ui.js 추가' ═══
   /** 왼쪽 위 손글씨 메모 "셔터 제어반 / 퓨즈 □ 열쇠 □ 사원증 □". 챙긴 것은 네모에 펜으로 체크(방금 챙긴 것만 그어지는 애니메이션).
-   *  { fuse, key, card } (참/거짓). null = 숨김. 할 일 포스트잇(ui.objective)이 같이 뜨면 그 아래로 내려감. CCTV를 보는 동안은 숨김 */
+   *  { fuse, key, card } (참/거짓), put?: ['fuse', …](제어반에 이미 넣은 것 — 체크 + 글자에 펜 줄). null = 숨김. 할 일 포스트잇(ui.objective)이 같이 뜨면 그 아래로 내려감. CCTV를 보는 동안은 숨김 */
   items(st) {
     ensure();
     if (!st) { IT.on = false; IT.have = {}; E.items.classList.remove('on'); root.classList.remove('has-items'); E.items.querySelectorAll('li').forEach(li => li.classList.remove('got', 'fresh')); return; }
-    const first = !IT.on;
+    const first = !IT.on, put = Array.isArray(st.put) ? st.put : [];
     for (const [k] of ITEMS) {
-      const li = E.items.querySelector(`[data-it="${k}"]`), got = !!st[k], was = li.classList.contains('got');
+      const li = E.items.querySelector(`[data-it="${k}"]`), got = !!st[k] || put.includes(k), was = li.classList.contains('got');
       li.classList.toggle('got', got);
+      li.classList.toggle('put', put.includes(k));   // 제어반에 이미 넣음 → 글자에 펜 줄
       if (got && !was && !first) { li.classList.remove('fresh'); void li.offsetWidth; li.classList.add('fresh'); }
       else if (!got) li.classList.remove('fresh');
       IT.have[k] = got;
     }
-    E.itSr.textContent = '셔터 제어반: ' + ITEMS.map(([k, n]) => `${n} ${IT.have[k] ? '챙김' : '아직'}`).join(', ');
+    E.itSr.textContent = '셔터 제어반: ' + ITEMS.map(([k, n]) => `${n} ${put.includes(k) ? '넣음' : IT.have[k] ? '챙김' : '아직'}`).join(', ');
     IT.on = true;
     E.items.classList.add('on'); root.classList.add('has-items');
     E.itemsH();
@@ -2245,7 +2246,7 @@ export const ui = {
   paOpen: () => PA.open,
   /** 죽음: 검은 화면 위 근무일지 한 장. runs = [{ name, from, to, got, cause }] (오래된 것 → 이번 판, 마지막이 이번 판).
    *  앞 판 줄들은 이미 빨간 줄로 그어져 있고, 이번 줄이 써진 뒤 빨간 펜이 긋고, 여백의 바를 정(正)에 한 획(죽은 횟수 deaths).
-   *  이번 판 cause는 종이 아래 이유 줄로. scraps(모은 수칙 조각: 숫자 또는 { n, of })는 맨 아래 작은 줄.
+   *  이번 판 cause(또는 info.cause)는 종이 아래 이유 줄로. got은 '퓨즈 1/3' 같은 글·['fuse'] 배열(→ '퓨즈 1/3')·{ fuse: true }·숫자(→ '1/3') 모두 됨. scraps(모은 수칙 조각: 숫자 또는 { n, of })는 맨 아래 작은 줄.
    *  다 써진 뒤 "다시 근무"(무전 키 R 또는 클릭) → onRetry. 그 전에 R·클릭이면 끝까지 건너뜀.
    *  quick(기본: 두 번째 죽음부터)이면 짧게. null = 닫기. 포인터 락 풀기는 game이(gameOver와 같음) */
   huntOver(info, onRetry) {
@@ -2253,7 +2254,7 @@ export const ui = {
     clearTimeout(T.hover); clearTimeout(T.hoverWhy);
     E.hover.classList.remove('ready', 'why');
     if (info === null) { panel('hover', false); return; }
-    const { runs = [], deaths, scraps, quick } = info || {};
+    const { runs = [], deaths, scraps, quick, cause } = info || {};
     H.hretry = onRetry;
     const all = (Array.isArray(runs) ? runs : []).map(r => ({
       name: String(r?.name ?? '김지우'), from: String(r?.from ?? ''), to: String(r?.to ?? ''), got: gotText(r?.got), cause: r?.cause ? String(r.cause) : '',
@@ -2272,7 +2273,7 @@ export const ui = {
       ...(more > 0 ? [h('li', { class: 'hv-more' }, `앞장에 ${more}줄`)] : []),
       ...shown.map((r, i) => row(r, i === shown.length - 1)));
     const cur = all[all.length - 1];
-    E.hvWhy.textContent = cur && cur.cause ? cur.cause : '';
+    E.hvWhy.textContent = cause ? String(cause) : cur && cur.cause ? cur.cause : '';
     tallySVG(E.hvTally, nD);
     E.hvTally.setAttribute('aria-hidden', 'true');
     E.hover.querySelector('.hv-page').setAttribute('aria-label', `죽은 횟수 ${nD}`);

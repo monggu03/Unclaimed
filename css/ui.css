@@ -983,6 +983,7 @@ html.touch .u-touch { display: block; }
 .it-list li.got .tk { stroke-dashoffset: 0; visibility: visible; }
 .it-list li.fresh .tk { animation: tick .42s cubic-bezier(.45, .05, .3, 1) .12s both; }
 @keyframes tick { from { stroke-dashoffset: 1; } }
+.it-list li.put span { text-decoration: line-through; text-decoration-thickness: .07em; text-decoration-color: rgba(27, 34, 54, .85); }   /* 제어반에 넣음 */
 /* 메모가 있으면 할 일 포스트잇은 그 아래(겹치지 않게). CCTV를 보는 동안 메모·손은 숨김(채널 글씨 자리) */
 #overlay.has-items:not(.is-cctv) .u-objective { top: calc(2.1cqw + var(--items-h, 0px) + .7cqw); }
 #overlay.is-cctv .u-items, #overlay.is-cctv .u-hand, #overlay.has-phone .u-hand { opacity: 0; }

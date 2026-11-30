@@ -204,6 +204,9 @@ export function rig(g, K) {
     player.eye = R.hideEye;
     player.crouch = false;
     if (has(spot, 'setOpen')) g.run(function* () { for (let t = 0; t <= 0.4; t += g.dt) { spot.setOpen(Math.sin(Math.PI * t / 0.4) * 0.8); yield; } spot.setOpen(0); }, 'persist');
+    // 숨으면 손전등을 끔(틈으로 새는 빛에 눈이 부시지 않게, 어둠 속 기다림). 나올 때 원래대로 — F로 다시 켤 수는 있음
+    R.lightBefore = state.flashlight;
+    if (state.flashlight) g.setFlashlight(false);
     uiCall('hideView', spot.kind);
     ui.prompt(null);
     log('hide', spot.id);
@@ -211,12 +214,13 @@ export function rig(g, K) {
   function hideExit() {
     const spot = R.hidden; if (!spot) return;
     const loud = spot.kind === 'locker' || spot.kind === 'stall';
-    if (loud) { sfx(spot.kind === 'stall' ? 'stall' : 'lockerClose', { pos: V3(spot.at) }); noise(spot.at, NOISE.locker, 'locker'); }
+    if (loud) { sfx(spot.kind === 'stall' ? 'stall' : 'lockerClose', { pos: V3(spot.at), open: spot.kind === 'stall' }); noise(spot.at, NOISE.locker, 'locker'); }
     R.hidden = null; R.hideEye = null;
     const out = P3(spot.out) || P3(spot.at);
     g.setPlayer(out.x, out.z, null, null);
     if (has(spot, 'setOpen')) g.run(function* () { for (let t = 0; t <= 0.4; t += g.dt) { spot.setOpen(Math.sin(Math.PI * t / 0.4) * 0.8); yield; } spot.setOpen(0); }, 'persist');
     uiCall('hideView', null);
+    if (R.lightBefore && !state.flashlight) g.setFlashlight(true);
     log('unhide', spot.id);
   }
 
@@ -407,7 +411,11 @@ export function rig(g, K) {
   function die(cause) {
     if (R.dead || !R.on || state.mode !== 'play') return;
     if (cause === 'caught' && R.knock && R.knock.opened) cause = 'door';
-    if (cause === 'caught' && R.shutter.f > 0) cause = 'shutter';
+    // 사인: 마지막으로 들은 내 소리(20초 안)
+    let why = D.CAUSE[cause] || cause;
+    if (cause === 'caught' && mon.lastKind && mon.t - mon.lastHeardT < 20 && D.HEARD[mon.lastKind]) why = D.HEARD[mon.lastKind];
+    if (R.shutter.f > 0 && cause !== 'door') why = '셔터 앞에서 — ' + why;
+    R.why = why;
     R.dead = true; R.on = false;
     state.mode = 'dying';
     quietAll();
@@ -425,7 +433,7 @@ export function rig(g, K) {
       fig.position.set(at.x, player.pos.y, at.z);
       fig.rotation.y = yawTo(player.pos.x - at.x, player.pos.z - at.z);
       fig.visible = true;
-      try { fig.userData.setWalk && fig.userData.setWalk(null); fig.userData.setRun && fig.userData.setRun(false); fig.userData.setListen && fig.userData.setListen(0.35); } catch (e) { /* */ }
+      try { const u = fig.userData; u.setWalk && u.setWalk(null); u.setRun && u.setRun(0, 0); u.setListen && u.setListen(0.35); u.setSheen && u.setSheen(true); } catch (e) { /* */ }   // 바로 앞: 젖은 듯 아주 어두운 살갗(매끈한 얼굴이 겨우 읽힘)
       fig.updateMatrixWorld(true);
       K.setDyingDark(true);
       g.setFlashlight(true, true);
@@ -444,10 +452,10 @@ export function rig(g, K) {
     state.mode = 'over';
     input.unlock();
     store.deaths++;
-    store.runs.push({ name: '김지우', from: R.clock0, to: clockNow(), got: gotCount(), cause: D.CAUSE[cause] || cause });
+    store.runs.push({ name: '김지우', from: R.clock0, to: clockNow(), got: [...new Set([...R.got, ...R.put])], cause: R.why || cause });
     if (store.runs.length > 14) store.runs.splice(0, store.runs.length - 14);
     save();
-    const info = { runs: store.runs.slice(), deaths: store.deaths, scraps: store.scraps.length, cause: D.CAUSE[cause] || cause };
+    const info = { runs: store.runs.slice(), deaths: store.deaths, scraps: store.scraps.length, cause: R.why || cause };
     if (has(ui, 'huntOver')) uiCall('huntOver', info, () => retry());
     else ui.gameOver({ names: [] }, () => retry());
   }
@@ -515,7 +523,7 @@ export function rig(g, K) {
       fig.position.set(mon.pos.x, mon.pos.y, mon.pos.z);
       fig.rotation.y = mon.yaw;
       const u = fig.userData;
-      try { u.setWalk && u.setWalk(mon.walking ? mon.walkPhase : null); u.setRun && u.setRun(!!mon.run); u.setListen && u.setListen(mon.listen); } catch (e) { /* */ }
+      try { u.setWalk && u.setWalk(mon.walking ? mon.walkPhase * 2 * Math.PI : null); u.setRun && u.setRun(!!mon.run); u.setListen && u.setListen(mon.listen); } catch (e) { /* */ }
     }
     // 거리(0.25초마다 경로 거리): 심장·추격 층·형광등
     R.fxT -= dt;
@@ -650,7 +658,7 @@ export function rig(g, K) {
     const seed = (Date.now() ^ (store.deaths * 7919)) >>> 0;
     rng = mulberry32(seed);
     Object.assign(R, {
-      seed, on: false, dead: false, won: false,
+      seed, on: false, dead: false, won: false, why: null,
       things: new Map(), flying: [], items: {}, got: new Set(), put: new Set(), hand: null, throwN: 0,
       hidden: null, hideEye: null, prevPos: null,
       stam: PL.stamina, pantT: 0, pantAcc: 0, holdT: 0, breathLock: 0, holding: false, breathAcc: 0, breathSaid: 0,
@@ -665,6 +673,8 @@ export function rig(g, K) {
       wakeAt: 0, chases: 0, lastChaseT: -99, noises: [], clock0: '01:12',
     });
     mon.reset(); fig.visible = false;
+    try { fig.userData.setSheen && fig.userData.setSheen(false); } catch (e) { /* */ }
+    inTunnel = false;
     const s = P3(g.A('itStart'));
     if (s) mon.place(s.x, s.z, null, 0);
     // 문·셔터·제어반·쇠창살 처음대로
