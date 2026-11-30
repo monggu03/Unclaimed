@@ -348,6 +348,13 @@ async function buildTrain() {
       r.mirrorAlternate = false; a = frame(); b = frame();
       ok('alternate off → every face every frame', a.passes === 2 && b.passes === 2 && b.reused === 0, JSON.stringify([a, b]));
       r.mirrorAlternate = true;
+      // 한 면만 보일 때(mirrorHalfRate): 두 프레임에 한 번 그리고 사이 프레임은 지난 텍스처로 계속 보임
+      extraT.at(16.9, TRAIN.z.aisle, 180, -6);
+      const hr = []; for (let i = 0; i < 4; i++) { const s = frame(); hr.push(s.passes + '/' + s.reused + '/' + r.mirrors().filter(m => m.live).length); }
+      ok('half rate: 1 face → every other frame, always shown', hr.join(' ') === '1/0/1 0/1/1 1/0/1 0/1/1', hr.join(' '));
+      r.mirrorHalfRate = false; const hr2 = [frame().passes, frame().passes]; r.mirrorHalfRate = true;
+      ok('half rate off → 1 face every frame', hr2.join() === '1,1', hr2.join());
+      extraT.at(19.5, TRAIN.z.aisle, 90, -3);
       // 세기 문턱 .02
       extraT.str(0.015); a = frame();
       ok('strength < .02 → no pass', a.passes === 0 && r.mirrors().every(m => !m.live), JSON.stringify(a));

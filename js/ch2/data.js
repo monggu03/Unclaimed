@@ -177,7 +177,7 @@ export const RULES = {
   boardWait: 60, leaveAfter: 120, departAfterBoard: 25, crossCloseDelay: 6, closeWarnEvery: 40, stopWait: 45,
   // b0317 첫 운행: 터널에 들면 앞쪽 연결문이 덜컹 → 창에 비친 자리가 화면에 들어오면(또는 revealMax초) 남자.
   // 다음 역 방송 = 출발 nextMax초 뒤, 또는 남자를 창에서 보고 afterSeen초(출발 nextMin초 넘어서)
-  ride: { revealPoll: 0.12, revealMax: 22, nextMin: 34, nextMax: 50, afterSeen: 8, arriveAfterPA: 2 },
+  ride: { revealPoll: 0.12, revealMax: 22, nextMin: 30, nextMax: 44, afterSeen: 8, arriveAfterPA: 2 },
   // b0326 불 꺼진 칸(t = 객실등이 꺼진 때부터 초): 손님 방송 fake1 → fake2Gap 뒤 둘째 → 만석 4초(칸 길이 방향을 보면, flashMin~flashMax)
   // → 관제(만석 ctlAfter초 뒤, 손님 방송 판정이 끝난 뒤) → angolAt초 넘어서 다음 역 방송
   c2: { fake1: 10, fake2Gap: 5, flashMin: 27, flashMax: 42, flashLen: 4, poll: 0.2, crowdMin: 3, ctlAfter: 4, ctlWait: 12, angolAt: 58,
