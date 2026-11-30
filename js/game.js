@@ -50,7 +50,7 @@ if (typeof window !== 'undefined') {
 // ─────────────────────────────────────────────
 // 모듈 연결 (main.js와 tests/game.html이 같이 씀)
 // chapter: 장 하나(js/ch1/index.js의 chapter). buildWorld를 따로 넘기면 장의 것 대신 씀(테스트의 가짜 world)
-export function bootGame({ THREE, buildWorld, Renderer, audio, ui, makeFigure, canvas, chapter }) {
+export function bootGame({ THREE, buildWorld, Renderer, audio, ui, makeFigure, canvas, chapter, carry, goChapter }) {
   if (!chapter || !chapter.beats) throw new Error('[game] bootGame: chapter가 없음 — js/ch1/index.js의 chapter를 넘길 것');
   const D = chapter.data || {};
   const scene = new THREE.Scene();
@@ -60,14 +60,27 @@ export function bootGame({ THREE, buildWorld, Renderer, audio, ui, makeFigure, c
   renderer.setOccluders(world.occluders);
   renderer.setupCCTV(D.CCTV || [], world.monitorMesh);
   if (typeof audio.setPlaces === 'function') audio.setPlaces(D.SOUND_PLACES || null);   // pos 없는 소리의 기본 자리(장마다)
-  if (typeof ui.useChapter === 'function') ui.useChapter(D);                           // CCTV 채널·수칙지·'일곱 줄'
+  if (typeof ui.useChapter === 'function') ui.useChapter(D, { n: chapter.id });       // CCTV 채널·수칙지·'일곱 줄'·장 문구
   ui.init();
-  const game = createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canvas, chapter });
+  const game = createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canvas, chapter, carry, goChapter });
   return { scene, renderer, world, game, chapter };
 }
 
+// ── 진행 저장(이어하기) ── 장이 끝 카드를 띄울 때 chapter.progress(g)를 저장하고, 시작 화면의 '이어하기'와 다음 장이 읽는다.
+// 모양: { chapter: 다음 장 번호, v: 끝낸 장의 위반 수, flags: { … }, at: 저장 시각(ms) }
+export const PROGRESS_KEY = 'unclaimed.progress';
+export function loadProgress() {
+  try { const o = JSON.parse(localStorage.getItem(PROGRESS_KEY) || 'null'); return o && typeof o === 'object' && o.chapter ? o : null; } catch (e) { return null; }
+}
+export function saveProgress(p) {
+  if (!p || typeof p !== 'object') return null;
+  const o = { ...p, at: Date.now() };
+  try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(o)); } catch (e) { /* 사생활 보호 모드 등 */ }
+  return o;
+}
+
 // ─────────────────────────────────────────────
-function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canvas, chapter }) {
+function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canvas, chapter, carry = null, goChapter = null }) {
   // ── 장 ── 데이터·비트. 장 장치·규칙 훅(R)은 g를 만든 뒤에 chapter.rig(g, K)로 (아래 '장 장치')
   const D = chapter.data || {}, B = chapter.beats;
   const BEAT_DEFS = B.BEAT_DEFS, ORDER = D.BEATS || Object.keys(BEAT_DEFS), CLOCK = D.CLOCK || {}, CCTV = D.CCTV || [];
@@ -98,11 +111,12 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
   };
   // 설정(ui.onSettings): 화면 흔들림 배수 0..1, 깜빡임 줄이기
   const opt = { shake: 1, reduceFlicker: false };
-  const player = { pos: { x: 0, y: 0, z: 0 }, yaw: 0, pitch: 0, crouch: false, eye: EYE.stand, stride: 0, moving: false, bob: 0 };
+  const player = { pos: { x: 0, y: 0, z: 0 }, yaw: 0, pitch: 0, roll: 0, crouch: false, eye: EYE.stand, stride: 0, moving: false, bob: 0 };
   const radio = { rx: false, busy: false, held: false, lastIdle: -99 };
   let radioGate = false;           // 다시 하기를 R로 눌렀으면 그 R을 뗄 때까지 무전 입력을 받지 않음(다시 하기 키 = 무전 키)
   const ev = { clipOpen: 0, clipClose: 0, gateOpen: 0 };
   let flags = {};                  // 장이 정함(R.flags()) — 판마다 새로
+  const memo = {};                 // 한 판의 기억: 체크포인트로 되돌려도 남음(처음부터 하면 지움) — 1장: 02:40에 문을 연 적이 있나
   let once = new Set();
   let local = {};
   let beatT = 0, objT = 0, objHint = null, blackout = 0, frameT = 0, lastLockLoss = -9, lastCctvExit = -9;
@@ -195,6 +209,7 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
     guest.obj.updateMatrixWorld(true);
     guest.stage = stage;
     guest.stare = 0; guest.stares = 0; guest.hidden = false; guest.away = 0; guest.ccStare = 0; guest.ccFaced = null; guest.held = false;
+    if (R.onGuest) R.onGuest(stage, !!nearPlayer);   // 장 훅(2장: 반사 전용 레이어)
   }
   // 손님이 p(카메라·플레이어)를 정면으로 봄. 바꾸는 순간은 깜빡임·잡음에 가려서만 부를 것
   function guestFace(p, pose = 'facing') {
@@ -236,7 +251,7 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
     }
     if (state.cctv != null) { guest.stare = 0; updateCctvStare(dt); return; }
     guest.ccStare = 0;
-    if (guest.stage < 1 || guest.stage > 2) { guest.stare = 0; return; }
+    if (guest.stage < 1 || guest.stage > 2 || (R.stare && !R.stare(guest.stage))) { guest.stare = 0; return; }
     if (state.t < stareCool || guest.blinks >= STARE_CAP) { guest.stare = 0; return; }
     const v = renderer.onScreen(h);              // 정면 가까이(화면 가운데 쪽)로 보고 있을 때만
     if (v > 0.55 && dist2(h) < 18) guest.stare += dt; else guest.stare = Math.max(0, guest.stare - dt * 0.5);
@@ -386,9 +401,11 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
       const want = zoneWanted(z);
       if (force || lastLight[z] !== want) { lastLight[z] = want; zz.setOn(want); }
     }
-    const H = R.half;                                  // 장 규칙: 한 구역의 절반 소등 { zone, on() }
+    const H = R.half;                                  // 장 규칙: 한 구역의 절반 소등 { zone, on() } — zone이 바뀌면(2장: 지금 칸) 앞 구역은 되돌림
     if (H && zs[H.zone]) {
       const half = H.on() && !dying();
+      if (lastLight._halfZone && lastLight._halfZone !== H.zone) { if (zs[lastLight._halfZone]) zs[lastLight._halfZone].setHalf(false); force = true; }
+      lastLight._halfZone = H.zone;
       if (force || lastLight._half !== half) { lastLight._half = half; zs[H.zone].setHalf(half); }
     }
   }
@@ -418,18 +435,20 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
   function violateOnce(key, n) { if (once.has(key)) return false; once.add(key); return violate(n); }
   // 그 자리에서 끝나는 위반: 남은 위반 수와 상관없이 게임오버. 이유 줄은 그 수칙.
   // how.door(02:40 문을 열어 줌): 위반 신호(삑·엿보기) 없이 곧바로 문간의 손님 → 카드에는 '본 수칙은 일곱 줄…'(info.seven)
+  // how.at([x,y,z] — 2장 돌아봄): door와 같은 연출을 장이 정한 자리에서(손님 자세 how.pose, 앞 어둠 how.pre초). how.redpen = 카드의 빨간 밑줄 { line, text, mark }
   function fatal(n, how = {}) {
     if (state.mode !== 'play') return false;
     state.violations = Math.max(3, state.violations + 1);
     state.struck.add(n); state.lastRule = n;
     if (clipOpen) refreshClip();
-    if (!how.door) {
+    const scare = !!(how.door || how.at);
+    if (!scare) {
       ui.ruleBroken(n);
       audio.play('beep'); audio.play('stinger');
       fx.red = 0.75; fx.shake = Math.max(fx.shake || 0, 0.5 * opt.shake);
     }
-    log('violate', n, 'fatal', how.door ? 'door' : '');
-    startGameOver(how.door ? 'door' : 'behind');
+    log('violate', n, 'fatal', how.door ? 'door' : how.at ? 'at' : '');
+    startGameOver(scare ? 'door' : 'behind', how);
     return true;
   }
 
@@ -477,17 +496,20 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
   function say(line, o = {}) {
     if (!line) return wait(0);
     const text = line.t || '', src = line.src || 'voice';
-    const vd = audio.voiceDuration(line.s, text, { radio: src === 'radio', fake: !!o.fake });
+    const vdo = { radio: src === 'radio', fake: !!o.fake };
+    if (src === 'pa') vdo.pa = true;                             // 안내방송(2장): 작은 스피커·객실 울림
+    const vd = audio.voiceDuration(line.s, text, vdo);
     const dur0 = isFinite(vd) ? Math.max(1.0, vd + 0.35) : Math.max(1.3, text.length * 0.07 + 0.8);
     const ty = typeSec(line.s, src, text);
     const dur = Math.max(dur0, ty + 0.3);                       // 다 찍히기 전에 다음 줄로 넘어가지 않게
     const ms = Math.round(Math.max(dur0 * 1000 + 500, (ty + 1.6) * 1000));
     const where = o.where != null ? o.where : line.where;
     ui.subtitle(text, where ? { speaker: line.s, src, ms, where } : { speaker: line.s, src, ms });
-    if (src === 'radio' || src === 'phone') subHiUntil = Math.max(subHiUntil, state.t + ms / 1000 * Math.max(1, g.timeScale));
+    if (src === 'radio' || src === 'phone' || src === 'pa') subHiUntil = Math.max(subHiUntil, state.t + ms / 1000 * Math.max(1, g.timeScale));
     const pos = o.pos ? vec(o.pos) : undefined;
     const vo = { pos, radio: src === 'radio', phone: src === 'phone' };
     if (o.fake) vo.fake = true;              // 가짜 무전: 닫히는 '칙'이 없고 쉬익만 남음(소리 모듈)
+    if (src === 'pa') vo.pa = true;
     if (o.volume != null) vo.volume = o.volume;
     audio.voice(line.s, text, vo).catch(() => {});
     log('say', line.s, text, ms, where || null);
@@ -575,7 +597,9 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
     };
     const ex = R.clipExtra(flags);   // 장이 더하는 줄(1장: 02:40 여덟째 줄)
     if (ex) st.extra = ex;
-    return st;
+    const rp = R.clipReplace ? R.clipReplace(flags) : null;   // 장이 갈아 끼우는 줄(2장: 03:36 가짜 5번) — { n, text, font } 또는 그 배열
+    if (rp) for (const r of [].concat(rp)) st.lines = st.lines.map(l => l.n === r.n ? { ...l, text: r.text, font: r.font || l.font, replaced: true } : l);
+    return R.clipState ? R.clipState(st) || st : st;           // 장이 보여 줄 종이를 통째로 바꿀 수 있음(2장: 새 수칙지를 줍기 전엔 1장 수칙지)
   }
   // 열린 수칙지 갱신 (새로 그어진 줄만 애니메이션)
   function refreshClip() { if (clipOpen) ui.clipboard.update(clipState()); }
@@ -853,7 +877,7 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
   // 사람 형체(선임·취객·달걀귀신·손님 1~2단계)를 플레이어가 뚫고 지나가지 않게: 더 가까워지는 걸음만 막음(겹쳐 있어도 빠져나갈 수 있음)
   function bodyBlock(ox, oz) {
     const p = player.pos, bodies = [];
-    if (guest.obj.visible && guest.stage >= 1 && guest.stage <= 2) bodies.push(guest.obj.position);
+    if (guest.obj.visible && guest.stage >= 1 && guest.stage <= 2 && !(R.guestSolid && !R.guestSolid(guest.stage))) bodies.push(guest.obj.position);   // 장 훅: 반사에만 있는 손님은 몸이 없음(2장)
     for (const s of slots.values()) if (s.obj.visible && BODY_KINDS.has(s.kind)) bodies.push(s.obj.position);
     if (!bodies.length) return;
     const hit = (x, z) => bodies.some(b => Math.abs(b.y - p.y) < 1.5 && Math.hypot(x - b.x, z - b.z) < BODY_GAP && Math.hypot(x - b.x, z - b.z) < Math.hypot(ox - b.x, oz - b.z));
@@ -867,7 +891,7 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
     player.eye = dt ? player.eye + (wantEye - player.eye) * Math.min(1, dt * 10) : player.eye;
     const bob = player.moving ? Math.sin(player.bob) * 0.025 * opt.shake : 0;   // 설정 '화면 흔들림'이 걸음 흔들림에도
     cam.position.set(player.pos.x, player.pos.y + player.eye + bob, player.pos.z);
-    cam.rotation.set(player.pitch, player.yaw, 0);
+    cam.rotation.set(player.pitch, player.yaw, player.roll || 0);   // roll: 장이 정함(2장: 열차 흔들림)
     cam.updateMatrixWorld(true);
   }
 
@@ -985,12 +1009,14 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
     renderer.flashlight.aim = null;
     clearWorldState();
     audio.stopAll(); audio.hush(false);   // 앞 판의 소리(무전·전화벨·긴 효과음)가 새 판에 남지 않게
-    state.violations = 0; state.struck = new Set(); once = new Set(); flags = R.flags(); g.flags = flags;
+    for (const k in memo) delete memo[k];
+    const v0 = clamp(Math.floor(+R.startViolations() || 0), 0, 2);   // 장이 정하는 시작 위반(2장: 1장 끝 위반 − 1)
+    state.violations = v0; state.struck = new Set(); once = new Set(); flags = R.flags(); g.flags = flags;
     state.officeLight = true; setFlashlight(true, true); state.playT = 0; lastCh = R.cctvFirst; // 처음부터면 CCTV도 처음 채널부터
     R.reset();                                     // 장 장치(1장: 문 열림·잠금 풀고 닫기, 비상게이트 닫기)
-    audio.setViolation(0);
+    audio.setViolation(v0);
     state.beat = null;
-    guestPlace(0);
+    guestPlace(v0);
     applyLights(true);
   }
 
@@ -1000,7 +1026,7 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
   // 'door'(02:40 문을 열어 줌): 열린 문틈은 어둠 → 0.6초 무음 → 문간 정면에 손님(형광등이 확 켜짐, 손전등도), DOOR_STAND초 서 있음
   //   → 같은 뭉개짐·소등 → 근무일지('본 수칙은 일곱 줄로…' — info.seven)
   // 점프스케어는 이 둘뿐(한 판에 하나). 두 번째 죽음부터는 정적을 줄이고(info.quick), 키·클릭으로 바로 근무일지로 넘길 수 있음.
-  function startGameOver(kind = 'behind') {
+  function startGameOver(kind = 'behind', how = {}) {
     state.mode = 'dying'; dyingDark = false; overFlash = 0;
     endDark = kind === 'door'; resetZoom();
     state.deaths++;
@@ -1012,7 +1038,8 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
     if (flashKill > 0) { flashKill = 0; renderer.flashlight.on = state.flashlight; }
     const info = B.overInfo ? B.overInfo() : { names: [] };
     if (state.lastRule != null) info.rule = state.lastRule;   // 마지막으로 어긴 수칙 → "수칙 n — …"
-    if (kind === 'door') info.seven = true;                    // 이유 줄 대신 수칙지 머리말 '일곱 줄'(UI)
+    if (kind === 'door' && !how.at) info.seven = true;         // 이유 줄 대신 수칙지 머리말 '일곱 줄'(UI)
+    if (how.redpen) info.redpen = how.redpen;                  // 이유 줄 대신 그 줄과 빨간 펜 밑줄(2장: 가짜 5번을 따라 돌아봄)
     if (quick) info.quick = true;
     dyingDone = () => {
       dyingTask = null; dyingDone = null;
@@ -1023,7 +1050,7 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
     applyLights(true);
     if (kind === 'behind') flickerZones(Object.keys(world.zones), 0.3);   // 틱틱 하더니 전부 환하게
     log('gameover', kind);
-    dyingTask = run(kind === 'door' ? doorScare : behindScare, 'persist', quick);
+    dyingTask = run(kind === 'door' ? doorScare : behindScare, 'persist', quick, how);
   }
   // 뭉개짐(collapse 0→1): COLLAPSE_DARK에서 전부 소등 + 손전등 꺼짐
   function* collapseOut(sec) {
@@ -1071,13 +1098,16 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
     yield 0.7;
     dyingDone();
   }
-  function* doorScare() {
+  function* doorScare(_, quick, how = {}) {
     // 문을 연 그 순간(문짝이 아직 문간을 가림) 손님이 문 바로 앞(장이 정한 문간 R.doorway)에 서 있다 — 움직이는 순간은 없음
-    const p = vec(R.doorway);
+    // how.at이면 그 자리(2장: 돌아본 쪽 0.5m 앞). 이때는 손전등도 끄고 어둠에서 시작(켜 둔 손전등에 미리 보이지 않게)
+    const p = vec(how.at || R.doorway);
+    if (how.at) setFlashlight(false, true);
     guest.obj.position.copy(p); guest.obj.rotation.y = yawTo(player.pos.x - p.x, player.pos.z - p.z);
-    setPose(guest.obj, 'facing'); guest.obj.visible = true; guest.hidden = false; guest.held = true; guest.obj.updateMatrixWorld(true);
+    setPose(guest.obj, how.pose || 'facing'); guest.obj.visible = true; guest.hidden = false; guest.held = true; guest.obj.updateMatrixWorld(true);
+    if (R.onGuest) R.onGuest(3, true);
     log('door guest', [+p.x.toFixed(2), +p.z.toFixed(2)]);
-    yield 0.35;                                  // 열린 문틈: 어둠뿐
+    yield how.pre != null ? how.pre : 0.35;      // 열린 문틈: 어둠뿐
     audio.silence(0.6); yield 0.6;               // 큰 사건 직전 무음
     const h = headOf(guest.obj), ey = player.pos.y + player.eye;
     yield* turnTo(yawTo(h.x - player.pos.x, h.z - player.pos.z), Math.atan2(h.y - ey, Math.hypot(h.x - player.pos.x, h.z - player.pos.z)), 0.12);
@@ -1143,15 +1173,24 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
   }
 
   // ── 끝 ──
-  function finish() {
+  // o = { card(끝 카드 — 기본 D.ENDCARD), time(마지막 줄 시각 — 기본 CLOCK.end), onNext(다음 장 버튼) }
+  // 장에 progress(g)가 있으면 끝 카드가 뜰 때 진행을 저장하고, 다음 장(chapter.next)으로 가는 버튼을 단다(bootGame의 goChapter)
+  function finish(o = {}) {
     state.mode = 'end';
     exitCctv(); ui.objective(null); ui.prompt(null); ui.hud(false);
     input.unlock();
     const s = Math.floor(state.playT);
+    let saved = null;
+    if (typeof chapter.progress === 'function') { try { saved = saveProgress(chapter.progress(g)); log('progress', saved); } catch (e) { console.error('[game] progress', e); } }
+    const onNext = o.onNext || (chapter.next && goChapter ? () => goChapter(chapter.next) : null);
     // time = 장 시계의 끝(CLOCK.end, 1장 02:40 — 여기까지). 실제로 걸린 시간은 playTime으로 따로. rows·hook = 근무일지 마지막 줄과 다음 장 훅(UI가 그림)
-    const EC = D.ENDCARD;
-    ui.endCard({ violations: state.violations, time: CLOCK.end || '', playTime: `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`,
-      rows: EC ? EC.rows : undefined, hook: EC ? EC.hook : undefined }, () => restartAll());
+    const EC = o.card || D.ENDCARD;
+    const info = { violations: state.violations, time: o.time != null ? o.time : CLOCK.end || '', playTime: `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`,
+      rows: EC ? EC.rows : undefined, hook: EC ? EC.hook : undefined };
+    if (EC && EC.title) info.title = EC.title;
+    if (onNext) ui.endCard(info, () => restartAll(), { onNext });
+    else ui.endCard(info, () => restartAll());
+    return saved;
   }
   function restartAll() { audio.init(); audio.stopAll(); resetRun(); uiReset(); state.mode = 'play'; state.paused = false; state.pauseWait = false; radioGate = radioKeyHeld(); input.lock(); enterBeat(ORDER[0]); }
 
@@ -1206,7 +1245,7 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
         case 'light': setFlashlight(!state.flashlight); break;
         case 'crouch': player.crouch = !player.crouch; break;
         case 'rules': toggleClip(); break;
-        case 'use': if (state.cctv != null) exitCctv(); else if (journalOpen) closeJournal(); else interact(); break;
+        case 'use': if (R.onUse && R.onUse()) break; if (state.cctv != null) exitCctv(); else if (journalOpen) closeJournal(); else interact(); break;
         case 'radio': radioDown(); break;
         default: if (/^ch\d+$/.test(e.action)) setCh(+e.action.slice(2));   // CCTV 채널 키(ch1·ch2·ch3·ch5 …) — 장의 CCTV에 없는 채널은 setCh가 무시
       }
@@ -1280,6 +1319,7 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
       const def = BEAT_DEFS[state.beat];
       try { if (B.ruleStep) B.ruleStep(g, dt); if (def && def.update) def.update(g, dt); } catch (e) { console.error('[game] update', e); } // ruleStep = 비트와 무관한 수칙(1장 수칙 2: 역무실 조명)
     }
+    if (R.step) { try { R.step(dt, state.mode); } catch (e) { console.error('[game] rig.step', e); } }   // 장 장치 매 스텝(진행·게임오버 연출 중) — 2장: 반사·열차·흔들림
   }
   const listenerPos = new THREE.Vector3(), listenerFwd = new THREE.Vector3();
   let last = performance.now(), acc = 0, cctvTick = -1;
@@ -1336,7 +1376,7 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
     // 손님을 연출이 잡아 둠(on): 안 보이게 하고, 비트가 끝날 때까지 돌아오지 않음 (02:40 — 이제 문 앞에 있다)
     guestHold: on => { if (on) { guestHide(); guest.held = true; } else { guest.held = false; } },
     checkpoint: () => { state.checkpoint = snapshot(); log('checkpoint', state.beat); },
-    slot: n => slots.get(n) || null, head: headOf, seen, lit, watchLit, unwatch: k => watchers.delete(k),
+    slot: n => slots.get(n) || null, head: headOf, seen, lit, watchLit, unwatch: k => watchers.delete(k), watchOf: k => watchers.get(k) || null,
     isDecided: n => { const s = slots.get(n); return !!(s && s.decided); }, decideNow: decideSlot,
     distTo: dist2, inCctv: () => state.cctv != null, cctvTime: ch => cctvTime[ch] || 0, resetCctvTime: ch => { cctvTime[ch] = 0; },
     setOfficeLight, blink, flickerZones, setFlashlight, setPlayer, radioLine, titleScene,
@@ -1345,17 +1385,23 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
     setEndDark: on => { endDark = !!on; applyLights(); },
     finish, start,
     chapter, data: D,   // 지금 장(비트가 장 데이터를 직접 볼 때)
+    memo,               // 한 판의 기억(체크포인트로 되돌려도 남음, 처음부터면 지움)
+    carry,              // 앞 장에서 넘어온 것(main이 진행 저장에서 읽음): { v, flags } 또는 null
+    goChapter,          // (n) → 다른 장으로(main이 줌. 테스트 페이지엔 없을 수 있음)
+    go: id => enterBeat(id),   // 순서(BEATS) 밖의 비트로(2장: 조기 엔딩 leave)
+    saveProgress, loadProgress,
   };
 
   // ── 장 장치 ── 장 전용 장치·규칙 훅(1장: js/ch1/rig.js). g를 받아 만들고, api는 g에 더함(비트가 g.openDoor 등으로 씀).
   // 장이 안 주는 훅은 아래 기본값(장치 없음·늘 켜짐). K = 비트에는 안 보이는 game 안쪽 도구
-  const K = { frameT: () => frameT, enterCctv, toggleClip, openJournal, closeJournal };
+  const K = { frameT: () => frameT, enterCctv, toggleClip, openJournal, closeJournal,
+    target: () => target, guestPlace, makeFigure: makeFig, dropFigure: dropFig, opt };
   R = Object.assign({
     api: {}, snapshot: () => ({}), restore() {}, reset() {}, jump() {}, flags: () => ({}),
     zoneOn: () => true, zoneLevel: z => (B.zoneLevels ? B.zoneLevels(state.beat, z) : 1), zoneEmergency: () => false, half: null,
     guestStages: null, stareZones: () => Object.keys(world.zones), doorway: null,
     cctvFirst: CCTV.length ? CCTV[0].ch : null, cctvPeek: () => null, cutGuest: () => null,
-    clipExtra: () => null, label: () => undefined, interact() {},
+    clipExtra: () => null, label: () => undefined, interact() {}, startViolations: () => 0,
   }, typeof chapter.rig === 'function' ? chapter.rig(g, K) : {});
   if (!R.guestStages) throw new Error('[game] 장에 손님 단계 자리(rig().guestStages)가 없음');
   Object.assign(g, R.api);
@@ -1370,7 +1416,7 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
     state.mode = 'play'; state.paused = false; ui.pause(false); state.control = true;
     uiReset();
     audio.hush(false);
-    R.jump();                                      // 장 장치(1장: 문 잠금 풀기)
+    R.jump(id);                                    // 장 장치(1장: 문 잠금 풀기 / 2장: 그 비트에 맞는 열차 상태)
     if (id !== INTRO) audio.ambience(true);
     guestPlace(clamp(state.violations, 0, 2));
     applyLights(true);

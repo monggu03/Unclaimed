@@ -54,6 +54,9 @@ kbd {
   color: var(--mut); vertical-align: .5em;
 }
 .top .lead { flex: 1 1 300px; margin: 0; font-size: 14px; color: var(--mut); }
+.top .lead .num { font-family: var(--f-num); font-size: 12px; }
+/* 장마다 다른 페이지 글(data-ch): 지금 장이 아닌 것은 ui.useChapter가 hidden — inline-flex 같은 display보다 먼저 */
+[data-ch][hidden] { display: none !important; }
 .badge { display: inline-flex; align-items: center; gap: 7px; font: 12px/1 var(--f-num); color: var(--mut); white-space: nowrap; }
 .badge i {
   display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%;
@@ -372,6 +375,12 @@ output { min-width: 3.4em; font: 12px/1 var(--f-num); color: var(--mut); }
   text-shadow: 0 0 .02em rgba(192, 38, 28, .6);
 }
 .c-red svg { width: 1.25em; height: .75em; flex: none; }
+/* 긴 메모(2장): 오른쪽 여백을 넓히고 메모를 여백 안에 두 줄로. 화살표는 첫 줄에서 그 줄을 가리킴 */
+.c-paper.note-wide { --mr: 13.2cqw; }
+.c-paper.note-wide .c-red { align-items: flex-start; top: -.55em; right: calc(-1 * var(--mr) + .5cqw); rotate: -5deg; font-size: min(1.8em, 2.05cqw); line-height: 1.02; }   /* 작은 화면(본문 13px 바닥)에서도 여백 안에 */
+.c-paper.note-wide .c-red svg { margin-top: .2em; width: 1.05em; }
+.c-red .c-rt { display: flex; flex-direction: column; }
+.c-red .c-rt span + span { margin-left: .35em; }
 
 /* 날짜 + 역장 직인 */
 .c-stamp {
@@ -388,6 +397,25 @@ output { min-width: 3.4em; font: 12px/1 var(--f-num); color: var(--mut); }
 }
 .seal::after { content: ""; position: absolute; inset: .2em; border: .07em solid currentColor; border-radius: 50%; }
 .seal b { display: block; font-weight: 700; letter-spacing: .06em; }
+.seal.s3 b { font-size: .7em; line-height: 1.06; letter-spacing: 0; }   /* 세 줄 직인(2장 '솔고개 / 승무사업 / 소장인') */
+
+/* 줄 갈아 끼우기(2장 가짜 5번): 같은 자리에 다른 종이 띠를 붙인 듯(레이저 글씨). 처음 볼 때 그 줄만 0.3초 번지며 배어 나옴 */
+.c-rules:not(.c-extra) > .c-line.laser { isolation: isolate; margin: .1em 0 .26em; padding-left: .18em; }
+.c-rules:not(.c-extra) > .c-line.laser::before {   /* 타자 글 위에 덧붙인 띠(여백의 빨간 메모는 덮지 않음) */
+  content: ""; position: absolute; z-index: -1; inset: -.1em -.5em -.12em -.55em;
+  background: rgba(240, 236, 220, .36); box-shadow: 0 -1px 0 rgba(255, 252, 240, .25), 0 1px 0 rgba(70, 50, 20, .1), .05em .1em .2em rgba(60, 40, 15, .12);
+}
+.c-line.swap::before { animation: bleedBand .3s ease-out both; animation-delay: calc(var(--swap-base, 0ms) + var(--swap-ago, 0ms)); }
+@keyframes bleedBand { from { opacity: 0; } }
+.c-line.swap .c-n, .c-line.swap .c-t {
+  animation: bleed .3s ease-out both; animation-delay: calc(var(--swap-base, 0ms) + var(--swap-ago, 0ms));
+}
+.c-paper.opening .c-line.swap { --swap-base: .6s; }
+@keyframes bleed {
+  0% { opacity: .1; filter: blur(.16em); text-shadow: 0 0 .4em rgba(30, 22, 12, .5); }
+  55% { opacity: .78; filter: blur(.05em); }
+  100% { opacity: 1; filter: none; }
+}
 
 /* 근무일지: 줄 노트 펼친 면 */
 .u-journal { width: 72cqw; bottom: -2cqw; }
@@ -449,6 +477,8 @@ output { min-width: 3.4em; font: 12px/1 var(--f-num); color: var(--mut); }
   -webkit-box-decoration-break: clone; box-decoration-break: clone;
 }
 #overlay.sub-bg .u-sub, #overlay.sub-bg .u-cap { text-shadow: 0 0 .1em #000; }
+/* 2장 안내방송 [방송]: 소리는 열차 소음에 묻히고 객실은 밝아서(흰 손잡이·형광등) 판을 조금 더 짙게 — 흰 바닥 위 본문 8:1, 태그 7:1 */
+#overlay.sub-bg .u-sub.src-pa .ln { background: rgba(0, 0, 0, .72); }
 .u-sub .src { margin-right: .4em; font-weight: 400; font-size: .86em; letter-spacing: .04em; color: #ece6da; }
 .u-sub .where { font-weight: 400; color: #ece6da; }
 /* 소리 자막: 한 단계 작게, 괄호, 방향 화살표 */
@@ -481,6 +511,100 @@ output { min-width: 3.4em; font: 12px/1 var(--f-num); color: var(--mut); }
 .u-peek .c-line { margin: 0; }
 .u-peek .c-line.fresh .ink { animation: strike .5s cubic-bezier(.3, .7, .3, 1) .32s both; }
 #overlay.modal .u-peek, #overlay.hud-off .u-peek { display: none; }
+
+/* ── 휴대폰(2장): 손에 든 2000년대 폴더폰(88×150 픽셀 그림, 한 칸 = 무전기와 같은 크기). 아래에서 올라오고 게임은 계속됨 ──
+   액정은 HTML(Galmuri, 12px 배수로 맞춰 픽셀이 뭉개지지 않게). 어두운 객실이라 액정 빛만 손과 테두리에 번짐 */
+#overlay.has-phone .u-dot, #overlay.has-phone .u-lower, #overlay.has-phone .u-radio, #overlay.has-phone .u-flash { opacity: 0; }
+#overlay .u-phone:focus, #overlay .u-phone:focus-visible { outline: none; }   /* 단추 없는 대화상자: 포커스는 자신에 머물 뿐 */
+.u-phone {
+  position: absolute; left: 50%; bottom: 0; z-index: 24; width: 34cqw; aspect-ratio: 88 / 150; outline: none;
+  visibility: hidden; transform: translate(-46%, 104%) rotate(-2.5deg); transform-origin: 50% 100%;
+  transition: transform .38s cubic-bezier(.5, 0, .75, .4), visibility 0s .38s;
+}
+.u-phone.on { visibility: visible; transform: translate(-46%, 9%) rotate(-2.5deg); transition: transform .52s cubic-bezier(.16, .9, .3, 1), visibility 0s; }
+.ph-body { position: absolute; inset: 0; filter: drop-shadow(0 0 1.4cqw rgba(0, 0, 0, .8)); }
+.ph-body > svg { display: block; width: 100%; height: 100%; shape-rendering: crispEdges; }
+.ph-body .gly { opacity: .5; }
+.ph-hint {
+  position: absolute; left: 100%; top: 9%; margin-left: 1.3cqw; white-space: nowrap;
+  font: 500 max(11px, 1.05cqw)/1 var(--f-body); color: rgba(238, 225, 200, .82); text-shadow: 0 0 .3cqw #000, 0 1px 2px #000;
+  opacity: 0; transition: opacity .3s;
+}
+.ph-hint kbd { background: rgba(0, 0, 0, .45); border-color: rgba(255, 255, 255, .18); }
+.u-phone.on:not(.reading) .ph-hint { opacity: 1; transition-delay: .5s; }
+/* 액정 글씨 크기: 12px의 배수(12·24·36)로 픽셀을 지키되, 12와 24 사이(게임 화면 가로 880~1180px: 1280×720, 1366×768 등)는
+   18px(1.5배)로 — 12px로 떨어지면 문자 본문이 너무 작아 읽히지 않음(2장 리뷰). 작은 글씨(--ls: 날짜·상태 줄)는 12px 배수 그대로 */
+.ph-lcd {
+  --lf: max(12px, round(down, 2.04cqw, 12px), min(18px, round(down, 2.04cqw, 6px)));
+  --ls: max(12px, round(down, 1.36cqw, 12px)); --lp: calc(var(--lf) / 12);
+  position: absolute; overflow: hidden; background: #0d1416; font-family: var(--f-num); font-size: var(--lf); line-height: 1.2;
+  box-shadow: 0 0 2.4cqw .5cqw rgba(160, 196, 210, .14);
+}
+.ph-scr { position: absolute; inset: 0; display: none; }
+.u-phone[data-screen=lock] .ph-lock { display: block; }
+.u-phone[data-screen=thread] .ph-thread { display: flex; flex-direction: column; }
+.ph-lcd.redraw .ph-scr { animation: lcdRedraw .16s steps(2, end); }
+@keyframes lcdRedraw { from { opacity: .12; } }
+/* 상태 줄: 안테나 한 칸, 시각, 배터리 1%(호박색 한 칸) */
+.ph-bar {
+  position: relative; display: flex; align-items: center; justify-content: space-between; gap: .4em;
+  height: calc(var(--ls) * 1.6); padding: 0 .45em; font-size: var(--ls); line-height: 1; color: #e8eef0;
+}
+.ph-sig, .ph-bat { height: .75em; fill: currentColor; shape-rendering: crispEdges; flex: none; }
+.ph-sig { width: calc(.75em * 11 / 7); }
+.ph-bat { width: calc(.75em * 11 / 6); }
+.ph-sig .off { opacity: .3; }
+.ph-bat .lo { fill: #e8b54a; }
+.ph-bt { display: inline-flex; align-items: center; gap: .3em; }
+.ph-bt b { font-weight: 400; }
+/* 잠금 화면: 사진을 깔고 위에 큰 시각·날짜 */
+.ph-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+.ph-lock::before {   /* 시각·날짜가 사진 위에서 읽히게 위쪽만 살짝 어둡게 */
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 42%; z-index: 1;
+  background: linear-gradient(rgba(6, 8, 12, .62), rgba(6, 8, 12, .3) 60%, rgba(6, 8, 12, 0));
+}
+.ph-lock > :not(.ph-photo) { z-index: 2; }
+.ph-time, .ph-date { position: relative; margin: 0; text-align: center; color: #f4f1e8; text-shadow: 0 var(--lp) 0 rgba(0, 0, 0, .65), var(--lp) 0 0 rgba(0, 0, 0, .35); }
+.ph-time { margin-top: calc(var(--lf) * .3); font-size: calc(var(--lf) * 2); line-height: 1; letter-spacing: .02em; }
+.ph-date { margin-top: .5em; font-size: var(--ls); }
+/* 문자 화면: 받는 사람 '지우', 보낸 수 88. 보낸 말풍선만(받은 건 없음), 사이 '…', 마지막 줄 왼쪽에 읽지 않음 '1' */
+.ph-thread { background: linear-gradient(#cfd8d6, #b7c2c0); color: #1d262b; }
+.ph-thread .ph-bar { background: #1e2930; }
+.ph-head {
+  margin: 0; display: flex; justify-content: space-between; align-items: baseline;
+  padding: .22em .45em .18em; line-height: 1.1; background: #3b505c; color: #f1f4f2;
+  box-shadow: 0 var(--lp) 0 #22323b;
+}
+.ph-cnt { font-size: var(--ls); color: #c9d6da; }
+.ph-msgs { flex: 1; min-height: 0; list-style: none; margin: 0; padding: .1em .25em .3em; display: flex; flex-direction: column; }
+.ph-soft {
+  margin: 0; display: flex; justify-content: space-between; padding: .3em .55em .25em;
+  font-size: var(--ls); line-height: 1; background: #1e2930; color: #dbe4e6;
+}
+.ph-d { align-self: center; margin-top: .45em; font-size: var(--ls); line-height: 1.3; color: #55646a; }
+.ph-m { display: flex; justify-content: flex-end; align-items: flex-end; gap: .25em; }
+.ph-b {
+  display: inline-block; max-width: 94%; padding: .16em .3em .12em; line-height: 1.15; word-break: keep-all;
+  background: #f3eedc; border: var(--lp) solid #66757a; box-shadow: var(--lp) var(--lp) 0 rgba(40, 56, 62, .25);
+}
+/* 읽지 않음 '1': 작은 글씨(--ls)의 2배, 진한 호박색. 글꼴에 굵은 꼴이 없어 글꼴 한 픽셀(= 크기 ÷ 12)만큼 오른쪽으로 덧칠해 굵게 */
+.ph-1 {
+  --px: calc(var(--ls) / 6);
+  font-size: calc(var(--ls) * 2); line-height: 1; color: #a86400; text-shadow: var(--px) 0 0 currentColor;
+  padding: 0 var(--px) .04em 0;
+}
+.ph-gap { align-self: center; margin-top: .3em; line-height: .9; color: #55646a; }
+/* '1'이 꺼짐(read): 전환 없이 툭. 자리는 그대로(말풍선이 움직이지 않게) */
+.u-phone.read .ph-1 { visibility: hidden; }
+/* read에서 '1'이 꺼지고 1초 뒤: 화면 아래(오른쪽, 건너뛰기 안내 자리)에 작게 'E 닫기'. 휴대폰 옆 안내는 read 중엔 안 나옴 */
+.u-phclose {
+  position: absolute; right: 2.6cqw; bottom: 2.6cqw; z-index: 46; pointer-events: none; white-space: nowrap;
+  font: 400 max(12px, 1.05cqw)/1 var(--f-body); color: rgba(226, 218, 203, .8); text-shadow: 0 0 .3cqw #000, 0 1px 2px #000;
+  opacity: 0; transition: opacity .5s;
+}
+.u-phclose kbd { background: rgba(0, 0, 0, .45); border-color: rgba(255, 255, 255, .18); }
+.u-phclose.on { opacity: 1; }
+#overlay.modal .u-phclose, #overlay.capture .u-phclose { display: none; }
 
 /* 건너뛰기 안내: 오른쪽 아래, 검은 화면 위에서도 */
 .u-skip {
@@ -530,6 +654,15 @@ output { min-width: 3.4em; font: 12px/1 var(--f-num); color: var(--mut); }
   opacity: 0; transition: opacity var(--fd, 900ms) ease;
 }
 .u-card p.on { opacity: 1; }
+/* 장 제목 카드(ui.chapterCard): 같은 검은 판 위에 작은 'n장', 큰 제목(Song Myung), 조금 늦게 작은 부제. 움직임 없이 나타났다 사라짐 */
+.u-chap { position: absolute; inset: 0; display: none; place-content: center; justify-items: center; text-align: center; }
+.u-card.chap > p { display: none; }
+.u-card.chap .u-chap { display: grid; }
+.u-chap p { margin: 0; padding: 0; opacity: 0; transition: opacity var(--fout, 800ms) ease; }
+.u-chap .ch-n { font: 400 max(12px, 1.15cqw)/1 var(--f-body); letter-spacing: .6em; padding-left: .6em; color: #8f877a; margin-bottom: 2.1cqw; }
+.u-chap .ch-t { font: 400 max(40px, 7.2cqw)/1 var(--f-title); letter-spacing: .34em; padding-left: .34em; color: #e4dccd; }
+.u-chap .ch-s { font: 400 max(12px, 1.2cqw)/1 var(--f-body); letter-spacing: .3em; padding-left: .3em; color: #857d71; margin-top: 2.6cqw; }
+.u-chap.in .ch-n, .u-chap.in .ch-t, .u-chap.in.sub .ch-s { opacity: 1; transition-duration: var(--fin, 1100ms); }
 .num { font-family: var(--f-num); font-size: max(12px, round(nearest, .92em, 12px)); letter-spacing: .02em; }
 
 /* ── 패널 (시작, 멈춤, 게임오버, 끝) ── */
@@ -688,6 +821,22 @@ html.touch .u-touch { display: block; }
 }
 .u-over.why .o-mark { animation: underline var(--ul-dur, .6s) cubic-bezier(.3, .7, .3, 1) var(--ul-at, .8s) forwards; }
 @keyframes underline { to { background-size: 100% .55em; } }
+/* 빨간 펜(2장: 가짜 5번을 따라 돌아봄): 수칙지 5번 옆 여백의 메모를 오려 낸 조각. 손글씨 그대로, 한참 뒤 같은 펜으로 '나 아니다'에 밑줄 */
+.o-redpen {
+  display: inline-block; padding: .5em 1.5em .7em 1.1em; rotate: -1.1deg; white-space: nowrap;
+  background-color: #d2c297;
+  background-image: radial-gradient(ellipse 90% 90% at 50% 45%, transparent 45%, rgba(46, 30, 10, .32) 100%), var(--paper-noise);
+  box-shadow: 0 0 3cqw rgba(0, 0, 0, .9); filter: brightness(.86) sepia(.1);
+  clip-path: polygon(1% 6%, 30% 0, 58% 4%, 100% 1%, 98.6% 48%, 100% 97%, 70% 100%, 33% 96%, 0 100%, .8% 52%);
+}
+.o-pw {
+  display: inline-flex; align-items: center; gap: .14em; rotate: -3.5deg;
+  font: 400 max(24px, 3cqw)/1.15 var(--f-pen); color: var(--pen); text-shadow: 0 0 .02em rgba(192, 38, 28, .6);
+}
+.o-pw svg { width: 1.2em; height: .72em; flex: none; translate: 0 .06em; }
+.o-pmark { padding: 0 .1em .16em; margin: 0 -.1em; background-size: 0% .42em; }
+.u-over.why .o-pmark { animation-name: underlinePen; }
+@keyframes underlinePen { to { background-size: 100% .42em; } }
 .o-act { display: flex; align-items: center; gap: 1.2cqw; opacity: 0; visibility: hidden; transition: opacity .5s; }
 .u-over.quick .o-act, .u-over.quick .o-why { transition-duration: .2s; }
 .u-over.ready .o-act { opacity: 1; visibility: visible; }
@@ -698,7 +847,8 @@ html.touch .u-touch { display: block; }
 .u-end { background: #000; }
 .e-in { display: flex; flex-direction: column; align-items: center; gap: 1.1cqw; }
 .e-page {
-  --rule: 3cqw; width: 40cqw; padding: calc(var(--rule) * .6) 3cqw calc(var(--rule) * .7); text-align: left; rotate: -.8deg;
+  /* 너비는 가장 긴 줄에 맞춤(최소 40cqw — 1장은 그대로). 2장 훅처럼 빨간 펜 메모가 길면 종이가 그만큼 넓어짐 */
+  --rule: 3cqw; width: max-content; min-width: 40cqw; max-width: 66cqw; padding: calc(var(--rule) * .6) 3cqw calc(var(--rule) * .7); text-align: left; rotate: -.8deg;
   box-shadow: 0 0 6cqw rgba(0, 0, 0, .9); filter: brightness(.86) sepia(.1); margin-bottom: 1.6cqw;
 }
 .u-end.on .e-page { animation: pageIn 1.1s ease-out both; }
@@ -727,14 +877,19 @@ html.touch .u-touch { display: block; }
 .u-end .e-hook .tw i.lo { opacity: .55; }
 .u-end.on .e-hook .tw { animation: surface 1s ease-in var(--hook-at, 3.6s) both; }
 @keyframes surface { 0% { opacity: 0; filter: blur(1.5px); } 100% { opacity: .5; filter: blur(.2px); } }
+/* 훅 둘째 칸: 흐린 타자 글씨 바로 뒤에 빨간 펜 메모(한 줄). 메모가 길면(.long) 조금 작은 손글씨 */
+.u-end .e-hc { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
 .e-pen {
-  position: absolute; left: calc(7cqw + 1.2cqw + 1.9em); top: -.4em; display: flex; align-items: center; gap: .16em;
+  position: relative; top: -.32em; display: flex; align-items: center; gap: .16em; margin-left: .55em;
   font: 400 1.3em/1 var(--f-pen); color: var(--pen); white-space: nowrap; rotate: -5deg;
   text-shadow: 0 0 .02em rgba(192, 38, 28, .6);
   clip-path: inset(-40% 102% -40% -4%);
 }
+.e-pen[hidden] { display: none; }
+.e-hook.long .e-pen { font-size: 1.08em; rotate: -3.5deg; top: -.22em; }
 .e-pen svg { width: 1.15em; height: .7em; flex: none; translate: 0 .06em; }
 .u-end.on .e-pen { animation: penWrite var(--pen-w, .8s) steps(9, end) var(--pen-at, 4.8s) forwards; }
+.u-end.on .e-hook.long .e-pen { animation-timing-function: steps(16, end); }
 @keyframes penWrite { to { clip-path: inset(-40% -6% -40% -4%); } }
 .e-act { display: flex; align-items: center; gap: 1.2cqw; margin-top: 1.6cqw; visibility: hidden; opacity: 0; }
 .u-end.ready .e-act { visibility: visible; animation: fadeIn .6s ease-out forwards; }
@@ -770,7 +925,7 @@ html.capture #screen {
   border-radius: 0; box-shadow: none;
 }
 #overlay.capture .u-hud, #overlay.capture .u-lower, #overlay.capture .u-subs, #overlay.capture .u-peek,
-#overlay.capture .u-skip, #overlay.capture .cc-keys { display: none; }
+#overlay.capture .u-skip, #overlay.capture .cc-keys, #overlay.capture .ph-hint { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .c-board { animation: none; }
@@ -783,4 +938,9 @@ html.capture #screen {
   .u-end.on .e-pen { clip-path: none; opacity: 0; animation: fadeIn .4s ease-out var(--pen-at, 4.8s) forwards; }
   .u-prompt.nudge { animation: nudgeCalm .3s ease-out; }
   .u-over.why .o-mark { animation-duration: 1ms; }   /* 밑줄은 0.8초 뒤 한 번에 */
+  .u-phone, .u-phone.on { transition-duration: .01s; }
+  .ph-lcd.redraw .ph-scr { animation: none; }
+  .c-line.swap .c-n, .c-line.swap .c-t { animation-name: bleedCalm; }
+  @keyframes bleedCalm { from { opacity: .2; } }
 }
+#overlay.calm .ph-lcd.redraw .ph-scr { animation: none; }

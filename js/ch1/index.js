@@ -16,5 +16,9 @@ export const chapter = {
   // 시작 화면 뒤에 보이는 장면(이 게임의 얼굴): 불 꺼진 대합실, 손전등 원 안의 역명판, 원 가장자리에 걸린 덩어리 하나.
   // 원은 오른쪽(글씨에 안 가리게), 덩어리는 원 오른쪽 아래 가장자리에 반쯤 걸침. dark = 이 화면에서 꺼 두는 구역
   titleScene: { pos: [12.6, 5.4], yaw: 0.256, pitch: 0.05, aim: { x: 0.45, y: 0.02 }, blob: [15.0, 0, 1.6], dark: ['concourse', 'gates'] },
+  // 끝 카드가 뜰 때 진행 저장(이어하기·2장 시작 위반): 끝 위반 수와 02:40에 문을 연 적이 있나(게임오버 뒤 다시 해서 깬 경우 포함 — g.memo)
+  // 끝 카드에 '2장으로'(game.finish가 bootGame의 goChapter로)
+  next: 2,
+  progress: g => ({ chapter: 2, v: g.state.violations, flags: { doorOpened: !!(g.memo && g.memo.doorOpened) } }),
 };
 export default chapter;

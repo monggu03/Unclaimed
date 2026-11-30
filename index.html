@@ -52,8 +52,11 @@
 
 <header class="top col">
   <h1><span class="br" aria-hidden="true">「</span>인수인계<span class="br" aria-hidden="true">」</span><small lang="en">Unclaimed</small></h1>
-  <p class="lead">막차가 끊긴 솔고개역, 첫 야간 근무. 선임이 두고 간 수칙지 한 장으로 버팁니다.</p>
-  <span class="badge" aria-label="가상 노선 0호선 솔고개역"><i aria-hidden="true">0</i>솔고개 Solgogae</span>
+  <!-- data-ch: 장마다 다른 글. ui.useChapter가 지금 장의 것만 보이게 함(자바스크립트 전에는 1장) -->
+  <p class="lead" data-ch="1">막차가 끊긴 솔고개역, 첫 야간 근무. 선임이 두고 간 수칙지 한 장으로 버팁니다.</p>
+  <p class="lead" data-ch="2" hidden><span class="num">03:15</span>, 시간표에 없는 0호선 회송 열차. 승강장에 떨어진 휴대폰을 돌려주러 탑니다.</p>
+  <span class="badge" data-ch="1" aria-label="가상 노선 0호선 솔고개역"><i aria-hidden="true">0</i>솔고개 Solgogae</span>
+  <span class="badge" data-ch="2" hidden aria-label="가상 노선 0호선 회송 열차"><i aria-hidden="true">0</i>회송 Not in Service</span>
 </header>
 
 <main>
@@ -72,7 +75,7 @@
     <li><kbd data-k="use">E</kbd> 살피기 · 문</li>
     <li><kbd data-k="radio">R</kbd> 누르고 무전</li>
     <li><kbd>Esc</kbd> 멈춤</li>
-    <li class="sep">CCTV <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>5</kbd></li>
+    <li class="sep" data-ch="1">CCTV <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>5</kbd></li>
   </ul>
 
   <section class="lower col" aria-label="설정과 소개">
@@ -83,17 +86,25 @@
     </form>
 
     <div class="cards">
-      <section class="card">
+      <section class="card" data-ch="1">
         <h3>솔고개역, <span class="num">00:30</span></h3>
         <p>가상의 노선 0호선의 작은 역. 막차는 끊겼고 첫차까지는 멉니다. 오늘이 첫 야간 근무입니다. 선임은 수칙지 한 장을 책상에 두고 나갑니다.</p>
       </section>
-      <section class="card">
+      <section class="card" data-ch="2" hidden>
+        <h3>0호선 회송 열차, <span class="num">03:15</span></h3>
+        <p>첫 야간 근무가 끝나 가는 새벽, 시간표에 없는 회송 열차가 솔고개역에 섭니다. 승강장에 떨어진 휴대폰을 돌려주러 탑니다. 승객은 타지 않는 열차입니다.</p>
+      </section>
+      <section class="card" data-ch="1">
         <h3>수칙지</h3>
-        <p><kbd>Q</kbd>로 꺼내 봅니다. 읽는 동안에도 역은 멈추지 않습니다. 어긴 줄에는 빨간 줄이 그어지고, 그때마다 손님이 역무실 쪽으로 한 칸 가까워집니다.</p>
+        <p><kbd data-k="rules">Q</kbd>로 꺼내 봅니다. 읽는 동안에도 역은 멈추지 않습니다. 어긴 줄에는 빨간 줄이 그어지고, 그때마다 손님이 역무실 쪽으로 한 칸 가까워집니다.</p>
+      </section>
+      <section class="card" data-ch="2" hidden>
+        <h3>승무원 수칙</h3>
+        <p><kbd data-k="rules">Q</kbd>로 꺼내 봅니다. 읽는 동안에도 열차는 달립니다. 어긴 줄에는 빨간 줄이 그어지고, 그때마다 손님이 한 칸 가까워집니다.</p>
       </section>
       <section class="card warn">
         <h3>읽고 시작하세요</h3>
-        <p>죽음, 고독사, 무연고 사망을 다룹니다. 갑자기 놀라는 장면이 한 번 있습니다. 깜빡이는 조명과 화면 번쩍임이 있습니다(설정의 ‘깜빡임 줄이기’로 약하게 할 수 있습니다). 헤드폰을 권장합니다. 1장 앞부분(<span class="num">00:30</span>–<span class="num">02:40</span>)만 담은 수직 슬라이스입니다.</p>
+        <p>죽음, 고독사, 무연고 사망을 다룹니다. 갑자기 놀라는 장면이 한 번 있습니다. 깜빡이는 조명과 화면 번쩍임이 있습니다(설정의 ‘깜빡임 줄이기’로 약하게 할 수 있습니다). 헤드폰을 권장합니다. 1장 「야간 근무」(<span class="num">00:30</span>–<span class="num">02:40</span>)와 2장 「회송」(<span class="num">03:15</span>–<span class="num">03:44</span>)을 담은 수직 슬라이스입니다. 1장을 마치면 시작 화면에서 2장을 이어 할 수 있습니다.</p>
       </section>
     </div>
 

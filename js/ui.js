@@ -1,12 +1,38 @@
 // ui.js — 인수인계 / Unclaimed: 게임 화면 위 HTML 오버레이 (UI 담당)
 // 모든 정보는 화면 안 물건처럼: 수칙지 클립보드, 근무일지, 손에 든 무전기, 포스트잇, CCTV 화면 표시.
 // API는 SPEC.md의 ui 계약(라운드 1·2·3 추가 포함) + 몇 가지 추가(아래 '추가' 표시). DOM은 init()이 #overlay 안에 만든다.
-// 장 데이터(CCTV 채널, 수칙지, '일곱 줄')는 import하지 않고 ui.useChapter(chapter.data)로 받는다(게임이 init 전에 부름)
-let CCTV = [], RULEBOOK = { lines: [] }, SEVEN_LINES = { quote: '', mark: '' };
+// 장 데이터(CCTV 채널, 수칙지, '일곱 줄', 빨간 펜 게임오버, 끝 카드 제목, 진행 저장 키)는 import하지 않고
+// ui.useChapter(chapter.data, { n })로 받는다(게임이 init 전에 부름)
+let CCTV = [], RULEBOOK = { lines: [] }, SEVEN_LINES = { quote: '', mark: '' }, REDPEN_OVER = null, ENDCARD_TITLE = null;
 import { KEYMAP, REBINDABLE, canBind, setBindings, bindingOf, defaultBindingOf, keyLabel } from './input.js';
 
 const SKEY = 'unclaimed.settings.v1';
-const DVR_DATE = '2026-11-30'; // CCTV 녹화기 날짜(첫 야간 근무 날 자정 넘어)
+const DVR_DATE = '2026-11-21'; // CCTV 녹화기 날짜: 첫 야간 근무(11. 20.) 자정 넘어 — STORY.md 연표, 2장 휴대폰 '11월 21일 토요일'과 같은 밤
+let PKEY = 'unclaimed.progress';   // 진행 저장 키(게임이 쓰고 UI는 읽기만). 장 데이터 PROGRESS_KEY가 있으면 그것
+
+// ── 장마다 다른 화면 문구(시작 화면·끝 카드·게임오버 근무일지). 장 번호는 useChapter(d, { n })로, 없으면 데이터 모양으로 짐작 ──
+const CH_NAMES = { 1: '야간 근무', 2: '회송', 3: '빈터', 4: '스무하루', 5: '인수' };   // 이어하기 단추 'n장 이름'(STORY.md)
+const COPY = {
+  1: {
+    kick: '솔고개역 · 첫 야간 근무', start: '근무 시작',
+    lead: '막차가 끊긴 지하철역에서 첫 야간 근무를 섭니다. 선임이 두고 간 수칙지 한 장을 지키며 버티세요.',
+    endTitle: '솔고개역 야간 근무일지', endNote: '수직 슬라이스 · 계속 만드는 중',
+    overBook: '근무일지', overHead: '야간 근무자',
+    restart: '처음부터', restartQ: '처음부터 다시 할까요? 지금까지의 근무는 남지 않습니다.',
+  },
+  2: {
+    kick: '2장 · 0호선 회송 열차', start: '승무 시작',
+    lead: '03:15, 시간표에 없는 회송 열차가 섭니다. 승강장에 떨어진 휴대폰을 돌려주러 탑니다. 승무원 수칙지 한 장을 지키며 맨 앞 칸까지 가세요.',
+    endTitle: '0호선 회송 승무 일지', endNote: '2장 회송 · 계속 만드는 중',
+    overBook: '승무 일지', overHead: '승무원',
+    // 멈춤 메뉴 '처음부터'는 이 장(2장)을 처음부터 다시 함(1장으로 가지 않음) — 이름도 그렇게
+    restart: '이 장 처음부터', restartQ: '이 장을 처음부터 다시 할까요? 이 장에서 지금까지 한 승무는 남지 않습니다.',
+  },
+};
+let CHN = 1;
+const copy = () => COPY[CHN] || COPY[1];
+// 끝 카드 서명 칸: 승무 일지면 '승무원', 근무일지면 '근무자'(2장 조기 엔딩은 근무일지 제목으로 옴)
+const signOf = title => (/승무/.test(String(title)) ? '승무원' : '근무자');
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const num = (v, d) => (Number.isFinite(+v) && v !== '' && v !== null ? +v : d);
 const prefersReduced = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } };
@@ -64,6 +90,11 @@ let promptText = '', toastText = '';   // 같은 문구가 E 안내와 토스트
 let waiting = false, pauseAt = -1e9;   // 멈춤 메뉴를 Esc로 닫고 클릭을 기다리는 중 / 멈춤 메뉴가 열린 시각
 const seenStruck = new Set();   // 수칙지가 열린 채로 '그어진 모습'을 이미 본 줄
 let seenExtra = 0;              // 이미 열린 채로 본 덧붙은 줄 번호(여덟째 줄)
+// 줄 갈아 끼우기(2장 가짜 5번): 플레이어가 본 줄 모양(n → '글꼴|글'). 처음엔 장 수칙지 원본 — 다르면 그 줄만 0.3초 번짐
+const seenLine = new Map(), swapAt = new Map();   // swapAt: 번지기 시작한 시각(그 사이 다시 그려도 이어서 번지게)
+const lineSig = l => `${l.font || 'typewriter'}|${l.text}`;
+function seedLines() { seenLine.clear(); swapAt.clear(); for (const l of RULEBOOK.lines || []) seenLine.set(l.n, lineSig(l)); }
+let progOver;                   // 이어하기: undefined = localStorage를 읽음, null = 없음, 객체 = 게임이 알려 준 진행
 
 // ── 멈출 수 있는 시계: 자막·시간 카드는 멈춤 동안 흐르지 않는다 ──
 let frozenAt = 0, frozenAcc = 0;
@@ -123,6 +154,10 @@ function withKeys(text) {
 }
 // 할 일·안내 글씨의 "(Q)", "(R 송신)" 같은 키 표시도 지금 키로 (기본값이면 그대로)
 const remapParen = t => String(t).replace(/\(([CFQER])(?=[\s)])/g, (m, k) => `(${remapKey(k)}`);
+// 할 일 포스트잇(손글씨): "[E]" 꼴도 받는다(2장 설계서 문구). 괄호 안이면 키 글자만("(연결문 E 꾹)"), 밖이면 "(E)"로
+const objText = t => remapParen(String(t)
+  .replace(/\(([^()]*?)\[([A-Z])\]([^()]*?)\)/g, (m, a, k, b) => `(${a}${remapKey(k)}${b})`)
+  .replace(/\[([A-Z])\]/g, '($1)'));
 function syncKeys() {
   if (!root) return;
   document.querySelectorAll('[data-k]').forEach(el => { const l = K(el.dataset.k); if (l && el.textContent !== l) el.textContent = l; });
@@ -200,6 +235,140 @@ const FLASH_PX = [
   [10, 3, 1, 5, '#44454c'], [11, 2, 2, 7, '#4a4b52'], [11, 2, 2, 1, '#64656d'], [11, 8, 2, 1, '#2a2b30'],   // 목, 머리
   [13, 2, 1, 7, '#2a2b30', 'lens'],
 ];
+// 휴대폰(2000년대 폴더폰, 열어서 오른손에 듦): 88×150. 윗판(액정) + 경첩 + 아랫판(자판, 아래는 화면 밖으로 잘림).
+// 한 칸 = 무전기와 같은 크기(게임 화면 가로 34% ÷ 88 ≈ 0.39cqw). 액정 자리(PHONE_LCD)는 HTML(.ph-lcd)이 덮음
+const PHONE_LCD = [15, 13, 58, 80];   // x, y, w, h
+const PHONE_PX = (() => {
+  const P = [], r = (x, y, w, h, f, c) => P.push([x, y, w, h, f, c]);
+  const B0 = '#2a2c33', B1 = '#3d4049', B2 = '#4c505a', B3 = '#1a1b20', B4 = '#121318', BZ = '#0b0c0f', KY = '#33363e', KH = '#454953', GL = '#6f8fb5';
+  // 윗판: 모서리 두 칸 깎기, 왼쪽은 액정 빛을 받고 오른쪽은 그늘
+  r(11, 0, 66, 1, B2); r(9, 1, 70, 1, B1); r(8, 2, 72, 100, B0);
+  r(8, 2, 2, 98, B1); r(10, 3, 1, 95, B2); r(78, 2, 2, 100, B3); r(9, 102, 70, 2, B3);
+  r(38, 5, 12, 2, BZ); r(39, 5, 10, 1, '#1d1f25');                 // 수화 구멍
+  r(13, 11, 62, 84, BZ); r(13, 11, 62, 1, '#16181d');              // 액정 테두리
+  r(...PHONE_LCD, '#0d1416');                                       // 액정(위에 .ph-lcd)
+  r(40, 98, 8, 1, '#5a5e68');                                       // 이름 없는 은색 표시
+  // 경첩
+  r(10, 104, 68, 9, '#202227'); r(10, 105, 68, 1, B2); r(10, 111, 68, 2, B4);
+  r(10, 104, 14, 9, '#272a30'); r(64, 104, 14, 9, '#272a30'); r(11, 106, 12, 1, '#5a5e68'); r(65, 106, 12, 1, '#5a5e68');
+  // 아랫판: 소프트 키, 방향 키, 통화·종료, 숫자 키(파란 자판 불빛)
+  r(8, 113, 72, 37, B0); r(8, 113, 2, 37, B1); r(78, 113, 2, 37, B3); r(8, 113, 72, 1, B2);
+  r(14, 118, 14, 5, KY); r(14, 118, 14, 1, KH); r(60, 118, 14, 5, KY); r(60, 118, 14, 1, KH);
+  r(19, 120, 4, 1, GL, 'gly'); r(65, 120, 4, 1, GL, 'gly');
+  r(35, 117, 18, 15, '#30333a'); r(37, 116, 14, 17, '#30333a'); r(37, 116, 14, 1, KH);
+  r(40, 121, 8, 7, '#4a4e58'); r(40, 121, 8, 1, '#5d626d');
+  r(43, 118, 2, 1, GL, 'gly'); r(43, 130, 2, 1, GL, 'gly'); r(37, 124, 1, 2, GL, 'gly'); r(50, 124, 1, 2, GL, 'gly');
+  r(14, 126, 14, 6, KY); r(14, 126, 14, 1, KH); r(18, 128, 6, 1, GL, 'gly');
+  r(60, 126, 14, 6, KY); r(60, 126, 14, 1, KH); r(64, 128, 6, 1, GL, 'gly');
+  for (let row = 0; row < 2; row++) for (let col = 0; col < 3; col++) {
+    const x = 14 + col * 23, y = 136 + row * 9;
+    r(x, y, 14, 7, KY); r(x, y, 14, 1, KH); r(x + 6, y + 2, 2, 3, GL, 'gly');
+  }
+  // 손: 손가락 넷이 왼쪽 옆면을 감싸 손끝이 앞면 가장자리에 걸치고(끝은 둥글게), 엄지는 오른쪽 아래에서 비스듬히 자판 위로.
+  // 액정 빛을 받는 위쪽 가장자리만 조금 밝음
+  const SL = '#4a382e', DY = -7;   // 액정 빛 받은 살, 손 높이(경첩 바로 아래를 쥠)
+  r(0, 116 + DY, 5, 41, SKIN0); r(0, 116 + DY, 2, 41, '#120e0c');
+  for (const [y0, h] of [[116, 8], [125, 8], [134, 8], [143, 8], [152, 8]]) {
+    const y = y0 + DY;
+    r(1, y, 12, h - 1, SKIN); r(13, y + 1, 1, h - 3, SKIN);           // 손가락 마디 + 둥근 끝
+    r(2, y, 10, 1, SKIN2); r(9, y + 1, 4, 1, SL);                      // 윗가장자리 빛
+    r(1, y + h - 2, 12, 1, SKIN0); r(12, y + h - 3, 1, 1, SKIN0);      // 아랫가장자리 그늘
+    r(10, y + 2, 2, 2, '#3a2b24');                                     // 손톱
+  }
+  // 엄지: 끝(손톱) → 마디 → 뿌리가 오른쪽 아래 화면 밖으로
+  const t = (x, y, w, h, f) => r(x, y + DY, w, h, f);
+  t(56, 128, 12, 7, SKIN); t(55, 129, 1, 5, SKIN); t(57, 127, 10, 1, SKIN2); t(58, 128, 6, 1, SL);
+  t(57, 129, 6, 4, '#4b3b31'); t(57, 129, 6, 1, '#5d4a3d');            // 손톱
+  t(61, 134, 14, 7, SKIN); t(66, 133, 9, 1, SKIN2);
+  t(66, 140, 16, 7, SKIN); t(74, 139, 8, 1, SKIN2);
+  t(71, 146, 17, 11, SKIN); t(80, 138, 8, 8, SKIN); t(84, 136, 4, 2, SKIN2);
+  t(55, 134, 6, 1, SKIN0); t(60, 140, 6, 1, SKIN0); t(65, 146, 6, 1, SKIN0); t(70, 152, 6, 1, SKIN0);   // 아랫가장자리 그늘
+  return P;
+})();
+const PHONE_SIZE = [88, 150];
+// 잠금 화면 배경 사진: 회전목마 앞 아이(역광 실루엣), 오른쪽 위 프레임 밖에서 내려온 어른 손이 아이 손을 잡음.
+// 72×96 픽셀, 바랜 2000년대 휴대폰 사진(빨강 없음). 늘 같은 모양(고정 씨앗)
+function drawPhoto(cv) {
+  const W = 72, H = 96, g = cv.getContext('2d');
+  if (!g) return;
+  cv.width = W; cv.height = H;
+  const img = g.createImageData(W, H), D = img.data;
+  const hex = c => [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)];
+  const buf = new Array(W * H).fill(null);
+  const set = (x, y, c) => { x = Math.round(x); y = Math.round(y); if (x >= 0 && y >= 0 && x < W && y < H) buf[y * W + x] = typeof c === 'string' ? hex(c) : c; };
+  const rect = (x, y, w, h, c) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) set(x + i, y + j, c); };
+  const ell = (cx, cy, rx, ry, c) => { for (let y = Math.floor(cy - ry); y <= cy + ry; y++) for (let x = Math.floor(cx - rx); x <= cx + rx; x++) if (((x - cx + .5) / rx) ** 2 + ((y - cy + .5) / ry) ** 2 <= 1) set(x, y, c); };
+  const line = (x0, y0, x1, y1, w, c) => { const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * 2; for (let i = 0; i <= n; i++) { const t = i / n; rect(x0 + (x1 - x0) * t - (w - 1) / 2, y0 + (y1 - y0) * t - (w - 1) / 2, w, w, c); } };
+  const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+  const rnd = rng(20190401);
+  const spr = (x, y, rows, c) => rows.forEach((row, j) => [...row].forEach((ch, i) => { if (ch === '#') set(x + i, y + j, c); }));
+  // 하늘: 해 질 녘, 먼 나무 줄
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) set(x, y, mix(hex('#1b232c'), hex('#4a4450'), Math.min(1, y / 34)));
+  for (let x = 0; x < W; x++) { const hh = 3 + Math.round(Math.sin(x * 0.7) * 1.2 + Math.sin(x * 0.23) * 2 + rnd()); rect(x, 30 - hh, 1, hh + 4, '#262a2c'); }
+  // 회전목마(뒤): 꼭대기 장식 → 원뿔 지붕(크림·바랜 청록 판) → 물결 차양 → 전구 → 안쪽 불빛·기둥·목마 → 바닥 판
+  const cx = 34, roofTop = 15, eave = 25, R = 40, inTop = eave + 4, inBot = 58;
+  const panel = x => Math.floor((x - cx + 60) / 5) % 2;
+  rect(cx, roofTop - 4, 1, 4, '#b89a5e'); set(cx, roofTop - 5, '#e6cf8e');
+  for (let y = roofTop; y < eave; y++) { const half = Math.round(4 + (y - roofTop) * 3.6); for (let x = cx - half; x <= cx + half; x++) set(x, y, panel(x) ? '#c9b98f' : '#557a76'); }
+  for (let x = cx - R; x <= cx + R; x++) { const k = (x - cx + 60) % 5; rect(x, eave, 1, 3 + (k === 2 ? 2 : k === 1 || k === 3 ? 1 : 0), panel(x) ? '#d6c69a' : '#5f857f'); }
+  for (let x = cx - R + 1; x <= cx + R; x += 3) set(x, eave + 1, '#fff0b0');
+  for (let y = roofTop + 2; y < eave; y += 3) { const half = Math.round(4 + (y - roofTop) * 3.6); set(cx - half, y, '#ffe9a0'); set(cx + half, y, '#ffe9a0'); }
+  for (let y = inTop; y < inBot; y++) for (let x = cx - R; x <= cx + R; x++) set(x, y, mix(hex('#dcab62'), hex('#4b3526'), Math.min(1, Math.abs(x - cx) / R * 0.85 + Math.abs(y - inTop - 10) / 22 * 0.5)));
+  rect(cx - 3, inTop, 7, inBot - inTop, '#8f6a3e'); rect(cx - 2, inTop + 2, 1, inBot - inTop - 4, '#f2d48c'); rect(cx + 2, inTop + 2, 1, inBot - inTop - 4, '#e0b96e');
+  for (const px of [cx - 31, cx - 19, cx + 15, cx + 28]) rect(px, inTop, 1, inBot - inTop, '#f0cf82');
+  const HORSE = ['..##........', '.####.......', '#####.......', '.#.###......', '...#########', '...#########', '...##.....##', '...#.#...#.#', '..#..#..#..#'];
+  spr(cx - 36, inTop + 3, HORSE, '#efe0b8');
+  spr(cx + 20, inTop + 8, HORSE.map(s => [...s].reverse().join('')), '#e9d7ab');
+  spr(cx - 22, inTop + 12, HORSE.map(s => s.slice(0, 10)), '#b98f5c');
+  rect(cx - R - 1, inBot, 2 * R + 3, 4, '#5c4634'); rect(cx - R - 1, inBot, 2 * R + 3, 1, '#8a6a48');
+  for (let x = cx - R + 1; x <= cx + R; x += 4) set(x, inBot + 2, '#ffe39a');
+  // 바닥: 불빛이 번진 보도
+  for (let y = inBot + 4; y < H; y++) for (let x = 0; x < W; x++) set(x, y, mix(hex('#211f22'), hex('#6e543a'), Math.max(0, 1 - Math.abs(x - cx) / 44) * Math.max(0, 1 - (y - inBot - 4) / 26) * 0.75));
+  for (let y = 70; y < H; y += 8) for (let x = (y / 8) % 2 ? 0 : 5; x < W; x += 10) rect(x, y, 7, 1, '#2b282a');
+  // 아이(앞, 역광 실루엣): 단발, 점퍼, 왼팔은 내리고 오른팔을 뻗음. 머리 위·어깨에 불빛 테
+  const K = '#151318', KR = '#7a5a3c';
+  ell(28.5, 47.5, 5.6, 6, K); rect(24, 50, 10, 4, K); rect(27, 53, 4, 3, K);
+  for (let y = 56; y < 75; y++) { const w = 12 + Math.round((y - 56) * 0.18); rect(29 - w / 2, y, w, 1, K); }
+  line(23.5, 58, 21.5, 72, 3, K); ell(21.5, 73, 1.6, 1.8, K);
+  line(33.5, 58.5, 45, 61.5, 3, K); line(45, 61.5, 54, 60.5, 2, K);
+  rect(25, 75, 4, 15, K); rect(30, 75, 4, 15, K); rect(24, 89, 6, 3, K); rect(30, 89, 6, 3, K);
+  const isK = (x, y) => { const c = buf[y * W + x]; return c && c.join() === hex(K).join(); };
+  for (let x = 24; x <= 33; x++) for (let y = 40; y < 60; y++) if (isK(x, y)) { set(x, y, KR); break; }
+  set(23, 57, KR); set(34, 57, KR); set(22, 58, KR);
+  // 어른 손: 소매 끝과 손만(나머지는 프레임 밖). 팔은 불빛 앞이라 실루엣, 손은 가장자리만 밝음
+  const COAT = '#1b191f', COATR = '#5b4535', SK = '#6c4f3d', SK2 = '#9c7758', SK0 = '#2c211c';
+  line(75, 37, 64, 53, 6, COAT);
+  for (let i = 0; i < 9; i++) set(71 - i * 0.62, 47 + i, COATR);
+  // 손등(위 가장자리만 불빛) → 마디 → 아래로 말아 쥔 손가락. 왼쪽 끝에 아이 손끝
+  const HAND = [
+    '........lllll.',
+    '......lhhhhhhh',
+    '....lhhhhhhhhh',
+    '...lhhhhhhhhhd',
+    '..lhhhdhhdhhd.',
+    '.khhdhhdhhd...',
+    'kk.hhdhhdh....',
+    '....ddddd.....',
+  ];
+  const HP = { l: SK2, h: SK, d: SK0, k: K };
+  HAND.forEach((row, j) => [...row].forEach((ch, i) => { if (HP[ch]) set(51 + i, 53 + j, HP[ch]); }));
+  // 사진 질감: 채도 빼기, 검정이 뜬 바랜 인화, 오른쪽 위 빛샘, 비네트, 잡음
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let c = buf[y * W + x] || [0, 0, 0];
+    const lum = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
+    c = mix(c, [lum, lum, lum], 0.2).map((v, i) => v * 0.86 + [32, 26, 22][i]);
+    c = mix(c, [210, 150, 90], Math.max(0, 1 - Math.hypot(x - W, y - 6) / 36) * 0.22);
+    const vig = Math.min(1, Math.hypot((x - W / 2) / (W / 2), (y - H / 2) / (H / 2)) * 0.75);
+    const n = (rnd() - 0.5) * 12, o = (y * W + x) * 4;
+    for (let i = 0; i < 3; i++) D[o + i] = Math.max(0, Math.min(255, c[i] * (1 - vig * vig * 0.45) + n));
+    D[o + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+}
+// 휴대폰 상태 표시줄 그림(글꼴에 기대지 않게): 안테나 한 칸(지하), 배터리 거의 빔
+const SIG_SVG = '<svg class="ph-sig" viewBox="0 0 11 7" aria-hidden="true"><path d="M0 0h5v1H0zM2 1h1v6H2zM5 5h1v2H5z"/><path class="off" d="M7 3h1v4H7zM9 1h1v6H9z"/></svg>';
+const BAT_SVG = '<svg class="ph-bat" viewBox="0 0 11 6" aria-hidden="true"><path d="M0 0h10v1H0zM0 5h10v1H0zM0 1h1v4H0zM9 1h1v4H9zM10 2h1v2h-1z"/><path class="lo" d="M2 2h1v2H2z"/></svg>';
+
 const ARROW = '<svg viewBox="0 0 26 14" aria-hidden="true"><path d="M25 8.2C18 6.4 11 8.8 3.2 7M8.4 2.4 2.6 7l6 4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 // 소리 자막 방향 표시(글꼴에 기대지 않게 SVG)
 const DIR = d => `<svg class="dir" viewBox="0 0 18 10" role="img" aria-label="${d < 0 ? '왼쪽에서' : '오른쪽에서'}"><path d="${d < 0 ? 'M17 5H2M6 1 2 5l4 4' : 'M1 5h15M12 1l4 4-4 4'}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -283,6 +452,27 @@ const OVERLAY_HTML = `
   <div class="j-book"><div class="j-page j-paper j-left"></div><div class="j-page j-paper j-right"></div></div>
 </div>
 <div class="u-peek" aria-hidden="true"><div class="c-paper pk-paper"></div></div>
+<div class="u-phone" role="dialog" aria-labelledby="u-phone-h" aria-describedby="u-phone-d" aria-hidden="true" tabindex="-1" inert>
+  <h2 id="u-phone-h" class="sr">휴대폰</h2>
+  <div class="ph-hint"><kbd data-k="use">E</kbd> 닫기</div>
+  <div class="ph-body">${pixSVG(PHONE_PX, ...PHONE_SIZE)}
+    <div class="ph-lcd" id="u-phone-d" style="left:${PHONE_LCD[0] / PHONE_SIZE[0] * 100}%;top:${PHONE_LCD[1] / PHONE_SIZE[1] * 100}%;width:${PHONE_LCD[2] / PHONE_SIZE[0] * 100}%;height:${PHONE_LCD[3] / PHONE_SIZE[1] * 100}%">
+      <div class="ph-scr ph-lock">
+        <canvas class="ph-photo" width="72" height="96" role="img" aria-label="배경 사진: 회전목마 앞에 선 아이. 사진 오른쪽 끝에서 어른 손 하나가 아이 손을 잡고 있다."></canvas>
+        <div class="ph-bar">${SIG_SVG}<span class="ph-bt">${BAT_SVG}<b></b></span></div>
+        <p class="ph-time"></p>
+        <p class="ph-date"></p>
+      </div>
+      <div class="ph-scr ph-thread">
+        <div class="ph-bar">${SIG_SVG}<span class="ph-clk"></span><span class="ph-bt">${BAT_SVG}<b></b></span></div>
+        <p class="ph-head"><span class="ph-to"></span><span class="ph-cnt"></span></p>
+        <ol class="ph-msgs"></ol>
+        <p class="ph-soft" aria-hidden="true"><span>옵션</span><span>쓰기</span></p>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="u-phclose" aria-hidden="true"><kbd data-k="use">E</kbd> 닫기</div>
 <div class="u-lower"><div class="u-prompt"></div><div class="u-hold"><i></i></div></div>
 <div class="u-black"></div>
 <div class="u-wait" aria-hidden="true"><p><span class="w-t">화면을 클릭하면 계속합니다</span><span class="w-k"><kbd>Esc</kbd> 메뉴</span></p></div>
@@ -290,7 +480,7 @@ const OVERLAY_HTML = `
   <div class="u-cap" role="status" aria-live="polite" aria-atomic="true"></div>
   <div class="u-sub" role="status" aria-live="polite" aria-atomic="true"></div>
 </div>
-<div class="u-card" aria-live="polite"><p></p></div>
+<div class="u-card" aria-live="polite"><p></p><div class="u-chap"><p class="ch-n"></p><p class="ch-t"></p><p class="ch-s"></p></div></div>
 <div class="u-skip" aria-hidden="true"><span><kbd data-k="use">E</kbd> 길게 눌러 건너뛰기</span><i><b></b></i></div>
 <p class="u-say sr" role="status" aria-live="assertive"></p>
 
@@ -310,6 +500,7 @@ const OVERLAY_HTML = `
     </ul>
     <p class="u-touch">키보드와 마우스가 있는 컴퓨터에서 해 주세요.</p>
     <div class="t-btns">
+      <button type="button" class="u-btn" data-act="continue" hidden></button>
       <button type="button" class="u-btn main" data-act="start">근무 시작</button>
       <button type="button" class="u-btn" data-act="settings">설정</button>
     </div>
@@ -357,10 +548,10 @@ const OVERLAY_HTML = `
       <p class="e-head" id="u-end-hd">솔고개역 야간 근무일지</p>
       <div class="e-rows"></div>
       <h2 id="u-end-h" class="e-row"><span class="num e-time"></span><span class="e-txt"></span></h2>
-      <p class="e-row e-hook" hidden><span class="e-time tw" aria-hidden="true"></span><span class="e-txt tw" aria-hidden="true"></span><span class="e-pen" aria-hidden="true">${ARROW}<span class="e-pw"></span></span><span class="sr e-hsr"></span></p>
+      <p class="e-row e-hook" hidden><span class="e-time tw" aria-hidden="true"></span><span class="e-hc"><span class="e-txt tw" aria-hidden="true"></span><span class="e-pen" aria-hidden="true">${ARROW}<span class="e-pw"></span></span></span><span class="sr e-hsr"></span></p>
       <p class="e-sign"><span class="e-lbl">근무자</span><span class="e-name"></span></p>
     </div>
-    <div class="e-act"><button type="button" class="u-btn main" data-act="again">다시 하기</button><span><kbd data-k="radio">R</kbd></span></div>
+    <div class="e-act"><button type="button" class="u-btn main" data-act="next" hidden>2장으로</button><button type="button" class="u-btn main" data-act="again">다시 하기</button><span><kbd data-k="radio">R</kbd></span></div>
   </div>
   <p class="e-s"></p>
 </section>`;
@@ -391,17 +582,22 @@ const isOn = name => !!E.panels?.[name]?.classList.contains('on');
 
 // ── 모달: 멈춤·설정·게임오버·끝 카드가 열려 있는 동안 페이지의 나머지는 inert, Tab은 패널 안에서 돈다 ──
 // 시작 화면은 모달이 아니다(페이지 아래 설정·소개를 같이 읽을 수 있게)
+// 휴대폰(ui.phone.show)도 같은 규칙. 다만 휴대폰을 보는 동안 게임은 계속되므로 자막·알림 줄(aria-live)과 HUD는 inert로 하지 않는다
 const MODAL = ['pause', 'set', 'over', 'end'];
+const LIVE_KEEP = '.u-subs, .u-say, .u-hud';
 let inerted = [];
-const activeModal = () => { for (const k of MODAL) if (isOn(k)) return E.panels[k]; return null; };
+let phoneModal = false;
+const activeModal = () => { for (const k of MODAL) if (isOn(k)) return E.panels[k]; return phoneModal ? E.phone : null; };
 function updateModal() {
   for (const el of inerted) el.inert = false;
   inerted = [];
   const p = activeModal();
   if (!p) return;
+  const keepLive = p === E.phone;
   for (let node = p; node && node.parentElement && node !== document.body; node = node.parentElement) {
     for (const sib of node.parentElement.children) {
       if (sib === node || sib.inert || /^(SCRIPT|STYLE|LINK|META|NOSCRIPT)$/.test(sib.tagName)) continue;
+      if (keepLive && sib.matches(LIVE_KEEP)) continue;
       sib.inert = true; inerted.push(sib);
     }
   }
@@ -419,7 +615,11 @@ function trapTab(e) {
   const p = activeModal();
   if (!p) return false;
   const list = tabbables(p), a = document.activeElement;
-  if (!list.length) { e.preventDefault(); return true; }
+  if (!list.length) {   // 단추 없는 대화상자(휴대폰): 포커스는 대화상자 자신에 머묾
+    e.preventDefault();
+    if (!p.contains(a) && p.tabIndex >= -1 && p.hasAttribute('tabindex')) try { p.focus({ preventScroll: true }); } catch (x) { /* */ }
+    return true;
+  }
   const i = list.indexOf(a), inside = p.contains(a) && a !== p;
   let to = null;
   if (!inside) to = e.shiftKey ? list[list.length - 1] : list[0];
@@ -585,6 +785,8 @@ function confirmRestart(on, quiet) {
 function act(name, el) {
   switch (name) {
     case 'start': mountSettings('pause'); panel('title', false); H.start?.(); break;
+    case 'continue': { const fn = H.cont; if (!fn || !continueOK()) break; mountSettings('pause'); panel('title', false); fn(readProgress()); break; }   // 사용자 제스처 안에서 부름
+    case 'next': { const fn = H.next; if (!fn) break; panel('end', false); fn(); break; }
     case 'settings': setFrom = 'title'; mountSettings('set'); panel('set', true); break;
     case 'setBack': {
       mountSettings('pause');
@@ -609,11 +811,14 @@ function act(name, el) {
 }
 
 // ── 수칙지 ──
-function ruleLine(l, red, fresh) {
+// swap = 이 줄이 갈아 끼워진 걸 지금 처음 봄 → 0.3초 번짐. 숫자면 이미 그만큼(ms) 번지는 중(다시 그려도 이어서)
+const SWAP_MS = 300;
+function ruleLine(l, red, fresh, swap) {
   const font = l.font || 'typewriter';
   const kind = font === 'laser' ? 'laser' : font === 'redpen' ? 'pen' : 'tw';
   const seed = hash(l.n + l.text);
-  const li = h('li', { class: `c-line ${kind}${l.struck ? ' struck' : ''}${fresh ? ' fresh' : ''}`, 'data-n': l.n });
+  const li = h('li', { class: `c-line ${kind}${l.struck ? ' struck' : ''}${fresh ? ' fresh' : ''}${swap != null && swap !== false ? ' swap' : ''}`, 'data-n': l.n });
+  if (typeof swap === 'number' && swap > 0) li.style.setProperty('--swap-ago', `-${Math.round(swap)}ms`);
   const n = h('span', { class: 'c-n', 'aria-hidden': 'true' }, kind === 'tw' ? typed(l.n + '.', seed ^ 7) : l.n + '.');
   const ink = h('span', { class: 'ink', 'aria-hidden': 'true' }, kind === 'tw' ? typed(l.text, seed) : l.text);
   li.style.marginLeft = kind === 'tw' ? (((seed % 9) - 4) * 0.018).toFixed(3) + 'em' : '';
@@ -621,12 +826,25 @@ function ruleLine(l, red, fresh) {
   if (red && red.line === l.n && red.text) {
     const note = h('span', { class: 'c-red', role: 'note' });
     note.innerHTML = ARROW;
-    note.append(red.text);
+    // 긴 메모(2장 '돌아보지마. 그거 나 아니다')는 넓힌 오른쪽 여백에 문장마다 한 줄씩(타자 글과 겹치지 않게)
+    if (longNote(red)) note.append(h('span', { class: 'c-rt' }, ...String(red.text).split(/(?<=[.?!])\s+/).map(s => h('span', null, s))));
+    else note.append(red.text);
     li.append(note);
   }
   return li;
 }
-// 닫힌 채 갱신된 것(새로 그어진 줄, 새로 생긴 여덟째 줄)은 다음에 열 때 보이게 움직인다
+const longNote = red => !!(red && red.text && [...String(red.text)].length > 12);
+// 직인 글자: '솔고개역장' → 솔고개 / 역장인(1장 그대로). 그 밖은 '…인'을 붙여 두세 줄로(가운데 줄이 가장 김):
+// '솔고개 승무사업소장' → 솔고개 / 승무사업 / 소장인
+function sealLines(who) {
+  if (!who) return ['인'];
+  if (who.endsWith('역장')) return [who.slice(0, -2) || who, '역장인'];
+  const s = [...(who.replace(/\s+/g, '') + '인')];
+  if (s.length <= 6) { const a = Math.ceil(s.length / 2); return [s.slice(0, a).join(''), s.slice(a).join('')]; }
+  const a = Math.floor(s.length / 3), b = s.length - 2 * a;
+  return [s.slice(0, a).join(''), s.slice(a, a + b).join(''), s.slice(a + b).join('')];
+}
+// 닫힌 채 갱신된 것(새로 그어진 줄, 새로 생긴 여덟째 줄, 갈아 끼운 줄)은 다음에 열 때 보이게 움직인다
 function renderClip(state) {
   const st = { ...RULEBOOK, ...(state || {}) };
   const struckSet = st.struck instanceof Set ? st.struck : new Set(Array.isArray(st.struck) ? st.struck : []);
@@ -637,22 +855,41 @@ function renderClip(state) {
   for (const n of [...seenStruck]) if (!all.some(l => l.n === n && l.struck)) seenStruck.delete(n);
   if (!extra) seenExtra = 0;
 
+  // 갈아 끼운 줄: 본 모양과 다르면 번짐(열려 있으면 지금, 닫혀 있으면 다음에 열 때). 번지는 중에 다시 그려도 이어서
+  const now = performance.now();
+  // 열려 있으면 본 모양이 그릴 때마다 갱신되므로 '다름' = 방금 바뀜 → 지금부터 번짐. 닫혀 있으면 -1(다음에 열 때)
+  for (const l of lines) {
+    const seen = seenLine.get(l.n), differs = seen !== undefined && seen !== lineSig(l);
+    if (differs) { if (clipOpen) swapAt.set(l.n, now); else if (!(swapAt.get(l.n) < 0)) swapAt.set(l.n, -1); }
+    else if (swapAt.get(l.n) === -1) swapAt.delete(l.n);   // 닫힌 사이 바뀌었다가 도로 돌아옴
+  }
+  shownLines = lines;
+  const swapOf = n => {
+    if (!swapAt.has(n)) return null;
+    const t = swapAt.get(n);
+    if (t < 0) return null;
+    const ago = now - t;
+    if (ago > SWAP_MS + 700) { swapAt.delete(n); return null; }   // 다 번졌음(여는 중 0.6초 기다림 포함)
+    return ago;
+  };
+
   const p = E.paper;
   p.replaceChildren();
+  p.classList.toggle('note-wide', longNote(st.redNote));
   if (st.title) p.append(h('h3', { class: 'c-title tw' }, sr(st.title), h('span', { 'aria-hidden': 'true' }, typed(st.title, hash(st.title)))));
   if (st.preface) p.append(h('p', { class: 'c-pre tw' }, sr(st.preface), h('span', { 'aria-hidden': 'true' }, typed(st.preface, hash(st.preface)))));
   const ol = h('ol', { class: 'c-rules' });
-  for (const l of lines) ol.append(ruleLine(l, st.redNote, l.struck && !seenStruck.has(l.n)));
+  for (const l of lines) ol.append(ruleLine(l, st.redNote, l.struck && !seenStruck.has(l.n), swapOf(l.n)));
   p.append(ol);
   if (st.stamp) {
     const m = /^([\d.\s]*)(.*)$/.exec(String(st.stamp).trim());
     const date = (m[1] || '').trim(), who = (m[2] || '').trim();
-    const sealTop = who.endsWith('역장') ? who.slice(0, -2) || who : who;
+    const seal = sealLines(who);
     p.append(h('div', { class: 'c-stamp tw' },
       sr(st.stamp + ' (직인)'),
       date && h('span', { 'aria-hidden': 'true' }, typed(date, hash(date))),
       who && h('span', { 'aria-hidden': 'true' }, typed(who, hash(who))),
-      h('span', { class: 'seal', 'aria-hidden': 'true' }, h('b', null, sealTop), h('b', null, who.endsWith('역장') ? '역장인' : '인'))));
+      h('span', { class: `seal${seal.length > 2 ? ' s3' : ''}`, 'aria-hidden': 'true' }, ...seal.map(s => h('b', null, s)))));
   }
   if (extra) {
     const isNew = seenExtra !== extra.n;
@@ -663,7 +900,9 @@ function renderClip(state) {
   if (clipOpen) markClipSeen();
 }
 // 열린 수칙지에서 본 것으로 표시(다음 갱신 땐 다시 움직이지 않음)
+let shownLines = [];
 function markClipSeen() {
+  for (const l of shownLines) seenLine.set(l.n, lineSig(l));
   E.paper.querySelectorAll('.c-line.struck').forEach(li => seenStruck.add(+li.dataset.n));
   const ex = E.paper.querySelector('.c-extra .c-line');
   if (ex) seenExtra = +ex.dataset.n;
@@ -697,10 +936,25 @@ function sevenSlip() {
     sr(`${quote} ('${mark}'에 빨간 펜 밑줄)`), ink);
 }
 
+// ── 게임오버 '빨간 펜'(2장, 가짜 5번을 따라 돌아봄): 수칙지 여백의 빨간 손글씨 메모를 오려 낸 조각.
+//    처음엔 메모만, 한참 뒤(1.4초) 같은 펜으로 '나 아니다'에 밑줄이 그어짐. 설명하지 않음 ──
+const REDPEN_UL = { at: 1400, dur: 700 };
+function redpenSlip(rp) {
+  const text = String(rp.text || ''), mark = String(rp.mark || '');
+  const at = text.indexOf(mark);
+  const ink = h('span', { class: 'o-pw', 'aria-hidden': 'true' });
+  ink.innerHTML = ARROW;
+  if (mark && at >= 0) ink.append(text.slice(0, at), h('span', { class: 'o-mark o-pmark' }, mark), text.slice(at + mark.length));
+  else ink.append(text);
+  return h('span', { class: 'o-redpen', style: `--ul-at:${REDPEN_UL.at}ms;--ul-dur:${REDPEN_UL.dur}ms` },
+    sr(`수칙지 ${rp.line ? rp.line + '번 ' : ''}옆 빨간 펜 메모: ${text}${mark && at >= 0 ? ` ('${mark}'에 빨간 펜 밑줄)` : ''}`), ink);
+}
+
 // ── 자막 ──
-// 대사 줄(.u-sub) 하나 + 소리 줄(.u-cap) 하나. 대사끼리는 우선순위: 전화·무전 > 목소리.
+// 대사 줄(.u-sub) 하나 + 소리 줄(.u-cap) 하나. 대사끼리는 우선순위: 전화·무전·방송 > 목소리.
 // 낮은 줄은 높은 줄을 덮지 않고 기다렸다가, 높은 줄이 끝났을 때 자기 시간이 남아 있으면 남은 만큼만 나온다.
-const PRI = { phone: 2, radio: 2, voice: 1 };
+const PRI = { phone: 2, radio: 2, pa: 2, voice: 1 };
+const SRC_TAG = { phone: '[전화]', radio: '[무전]', pa: '[방송]' };
 let cur = null;           // 지금 보이는 대사 { pri, end, timer, resolve, … }
 const pend = [];          // 기다리는 낮은 대사
 let cap = null;           // 지금 보이는 소리 자막 { timer, resolve }
@@ -721,7 +975,7 @@ function typeSteps(text, kind) {
 function fillSub(L) {
   const el = h('span', { class: 'ln' });   // 줄마다 배경판이 글에 맞게(box-decoration-break)
   E.sub.replaceChildren(el);
-  const tag = L.src === 'phone' ? '[전화]' : L.src === 'radio' ? '[무전]' : '';
+  const tag = SRC_TAG[L.src] || '';
   if (tag) el.append(h('span', { class: 'src' }, tag));
   if (L.where) el.append(h('span', { class: 'where' }, `(${L.where})`), ' ');
   const kind = L.speaker === 'guest' ? 'guest' : L.src === 'radio' ? 'radio' : null;
@@ -790,13 +1044,136 @@ function fitCapture() {
   scr.dataset.capture = `${480 * k}x${270 * k}`;
 }
 
+// 장 제목 카드를 끝냄(남은 타이머 취소, 기다리던 Promise는 resolve). 검은 판(.u-card.on)은 그대로 — 부른 쪽이 정함
+function endChapterCard() {
+  cancel(T.card3);
+  if (E.chap) E.chap.classList.remove('in', 'sub');
+  if (E.card) E.card.classList.remove('chap');
+  if (T.chapRes) { const r = T.chapRes; T.chapRes = null; r(); }
+}
+
+// ── 장 문구: 시작 화면 머리말·소개·시작 단추, 게임오버 근무일지 머리 ──
+// 페이지(index.html)의 장마다 다른 글은 data-ch="1"·"2"로 나란히 두고, 지금 장의 것만 보이게(머리 소개·노선 표시·CCTV 키·소개 카드).
+// 자바스크립트 전에는 1장 것이 보임. 2장에 없는 것(CCTV 키)은 data-ch="1"만 달아 2장에서 숨김. <html data-chapter>도 둠
+function applyPage() {
+  if (typeof document === 'undefined') return;
+  document.querySelectorAll('[data-ch]').forEach(el => {
+    if (root && root.contains(el)) return;
+    const show = String(el.dataset.ch).split(/[\s,]+/).includes(String(CHN));
+    if (el.hidden === show) el.hidden = !show;
+  });
+  document.documentElement.dataset.chapter = String(CHN);
+}
+function applyCopy() {
+  applyPage();
+  if (!root) return;
+  const c = copy();
+  E.tKick.textContent = c.kick; E.tLead.replaceChildren(withNums(c.lead)); E.start.textContent = c.start;
+  E.oHead.textContent = c.overHead; E.oH2.textContent = `${c.overBook} — ${c.overHead}`;
+  E.pRestart.textContent = c.restart; E.pRestartYes.textContent = c.restart; E.pRestartQ.textContent = c.restartQ;
+}
+
+// ── 이어하기: 진행 저장은 게임이 하고, UI는 localStorage[PKEY]를 읽기만 한다(ui.setProgress로 덮어쓸 수 있음).
+//    { chapter: 2 이상 } 이고 ui.onContinue(fn)이 등록돼 있을 때만 시작 화면에 "이어하기 — 2장 회송" ──
+function readProgress() {
+  if (progOver !== undefined) return progOver;
+  try { const j = JSON.parse(localStorage.getItem(PKEY) || 'null'); return j && typeof j === 'object' ? j : null; } catch (e) { return null; }
+}
+const progChapter = p => (p && Number.isInteger(+p.chapter) ? +p.chapter : 0);
+const continueOK = () => { const n = progChapter(readProgress()); return !!H.cont && n >= 2 && !!CH_NAMES[n]; };
+function syncContinue() {
+  if (!root) return;
+  const p = readProgress(), ok = continueOK();
+  E.cont.hidden = !ok;
+  if (ok) { const n = progChapter(p); E.cont.textContent = `이어하기 — ${n}장 ${typeof p.title === 'string' && p.title ? p.title : CH_NAMES[n]}`; }
+  E.cont.classList.toggle('main', ok);    // 저장이 있으면 이어하기가 첫 단추, 시작 단추는 '처음부터'로 둘째
+  E.start.classList.toggle('main', !ok);
+  E.start.textContent = ok ? '처음부터' : copy().start;
+}
+
+// ── 휴대폰(2장): 손에 든 폴더폰. show = 잠금 화면 → 2.8초 뒤 문자 화면(조작 없음, E로 닫음은 게임이 hide).
+//    read = 문자 화면에서 마지막 줄의 '1'이 ms의 40%에 툭 꺼짐 → 1초 뒤 화면 아래 'E 닫기' → hide()로 닫을 때까지 남음 ──
+// open = 들고 있음(E로 닫을 수 있음: show든 read든), reading = read()가 닫히기를 기다리는 중, gone = 이번 read에서 '1'이 꺼졌음
+const PH = { data: null, open: false, reading: false, gone: false, closeQ: false, isRead: false, time: undefined, prevFocus: null, res: null, t: {} };
+const PH_AUTO = 2800;
+const PH_READ = { ms: 4500, off: 0.4, hint: 1000, early: 700 };   // '1'이 꺼지는 때(ms의 비율), 그 뒤 닫기 안내, 일찍 누른 E를 미루는 틈
+function phoneTimers() {
+  for (const k of Object.keys(PH.t)) { cancel(PH.t[k]); delete PH.t[k]; }
+  PH.closeQ = false;
+  if (E.phClose) E.phClose.classList.remove('on');
+  if (PH.res) { const r = PH.res; PH.res = null; r(); }
+}
+// read 중 '1'이 툭 꺼짐(전환 없음). 그 전에 hide()가 왔으면 꺼지는 걸 보여 주고 조금 뒤 닫음
+function phoneGone() {
+  PH.isRead = true; PH.gone = true;
+  E.phone.classList.add('read');
+  E.phone.querySelectorAll('.ph-m.unread .sr').forEach(s => { s.textContent = ''; });
+  E.say.textContent = ''; E.say.textContent = '마지막 문자 옆의 1이 사라졌습니다.';
+  if (PH.closeQ) { PH.t.close = later(() => ui.phone.hide(true), PH_READ.early); return; }
+  PH.t.hint = later(() => { if (PH.reading) E.phClose.classList.add('on'); }, PH_READ.hint);
+}
+function phoneFill(time) {
+  const d = PH.data || {}, lock = d.lock || {}, th = d.thread || {};
+  const t = time || lock.time || '';
+  E.phTime.textContent = t; E.phClk.textContent = t; E.phDate.textContent = lock.date || '';
+  E.phone.querySelectorAll('.ph-bt b').forEach(b => { b.textContent = lock.battery || ''; });
+  E.phone.querySelectorAll('.ph-bt').forEach(b => b.setAttribute('aria-label', `배터리 ${lock.battery || ''}`));
+  E.phTo.textContent = th.to || '';
+  E.phCnt.textContent = th.count != null ? String(th.count) : '';
+  E.phHead.setAttribute('aria-label', `${th.to || ''}에게 보낸 메시지${th.count != null ? ` ${th.count}개` : ''}`);
+  const rows = Array.isArray(th.rows) ? th.rows : [];
+  const shown = rows.filter(r => !r.gap).length;
+  E.phMsgs.replaceChildren(...rows.flatMap(r => (r.gap
+    ? [h('li', { class: 'ph-gap' }, h('span', { 'aria-hidden': 'true' }, '…'), th.count > shown ? sr(`(같은 줄 ${th.count - shown}개 생략)`) : null)]
+    : [h('li', { class: 'ph-d' }, r.date || ''),
+       h('li', { class: `ph-m${r.unread && !PH.isRead ? ' unread' : ''}` },
+         r.unread && !PH.isRead ? h('span', { class: 'ph-1', 'aria-hidden': 'true' }, '1') : null,
+         h('span', { class: 'ph-b' }, r.text || ''),
+         r.unread && !PH.isRead ? sr(' (읽지 않음)') : null)])));
+  E.phone.classList.remove('read');
+}
+function phoneScreen(which, redraw) {
+  if (redraw && E.phone.dataset.screen !== which) { E.phLcd.classList.remove('redraw'); void E.phLcd.offsetWidth; E.phLcd.classList.add('redraw'); }
+  E.phone.dataset.screen = which;
+}
+function phoneOn(on, modal) {
+  inerted = inerted.filter(x => x !== E.phone);
+  E.phone.inert = !on;
+  E.phone.classList.toggle('on', !!on);
+  E.phone.setAttribute('aria-hidden', on ? 'false' : 'true');
+  if (on && modal) E.phone.setAttribute('aria-modal', 'true'); else E.phone.removeAttribute('aria-modal');
+  root.classList.toggle('has-phone', !!on);
+  phoneModal = !!(on && modal);
+  updateModal();
+}
+// 휴대폰을 듦: 대화상자(나머지 inert, 포커스를 안으로). reading = read() 중(옆 'E 닫기'는 숨기고 '1'이 꺼진 뒤 화면 아래에)
+function phoneUp(reading) {
+  if (!PH.open) PH.prevFocus = document.activeElement;
+  PH.open = true; PH.reading = !!reading;
+  if (!reading) { PH.gone = false; E.phone.classList.remove('reading'); }
+  phoneOn(true, true);
+  requestAnimationFrame(() => { if (PH.open && !E.phone.contains(document.activeElement)) try { E.phone.focus({ preventScroll: true }); } catch (e) { /* */ } });
+}
+
 // ── 공개 API ──
 export const ui = {
-  /** 추가(장 나누기): 장 데이터 { CCTV, RULEBOOK, SEVEN_LINES } — 채널 안내·수칙지 기본값·게임오버 '일곱 줄'이 이걸 씀. 빠진 이름은 그대로 둠 */
-  useChapter(d = {}) {
+  /** 추가(장 나누기): 장 데이터 { CCTV, RULEBOOK, SEVEN_LINES, REDPEN_OVER, ENDCARD, PROGRESS_KEY } — 채널 안내·수칙지 기본값·
+   *  게임오버 '일곱 줄'·'빨간 펜'·끝 카드 제목·이어하기 저장 키가 이걸 씀. 빠진 이름은 그대로 둠.
+   *  meta = { n } 장 번호 → 시작 화면 머리말·소개·시작 단추, 끝 카드 맨 아래 줄, 게임오버 근무일지 머리, "n+1장으로",
+   *  멈춤 메뉴 '처음부터'(2장: '이 장 처음부터'와 그 확인 문구), 페이지의 data-ch 글(머리 소개·노선 표시·CCTV 키·소개 카드).
+   *  n이 없으면 데이터 모양으로 짐작(PHONE·TRAIN이 있으면 2장, 그 밖에 수칙지·끝 카드가 있으면 1장) */
+  useChapter(d = {}, meta = {}) {
+    d = d || {}; meta = meta || {};
     if (d.CCTV) CCTV = d.CCTV;
-    if (d.RULEBOOK) RULEBOOK = d.RULEBOOK;
+    if (d.RULEBOOK) { RULEBOOK = d.RULEBOOK; seedLines(); }
     if (d.SEVEN_LINES) SEVEN_LINES = d.SEVEN_LINES;
+    if (d.REDPEN_OVER) REDPEN_OVER = d.REDPEN_OVER;
+    if (d.ENDCARD) ENDCARD_TITLE = d.ENDCARD.title || null;
+    if (typeof d.PROGRESS_KEY === 'string' && d.PROGRESS_KEY) PKEY = d.PROGRESS_KEY;
+    const guess = d.PHONE && d.TRAIN ? 2 : d.RULEBOOK || d.ENDCARD ? 1 : CHN;
+    const n = +(meta.n ?? meta.id ?? d.CHAPTER ?? guess);
+    if (COPY[n]) CHN = n;
+    applyCopy(); syncContinue();
     return ui;
   },
   /** index.html의 #overlay(없으면 #screen 안에 만듦)에 오버레이를 만들고 페이지 설정 입력을 연결 */
@@ -822,7 +1199,19 @@ export const ui = {
       endRows: q('.u-end .e-rows'), hook: q('.u-end .e-hook'), hookTime: q('.e-hook .e-time'), hookTxt: q('.e-hook .e-txt'), hookPen: q('.e-hook .e-pw'), hookSr: q('.e-hook .e-hsr'),
       load: q('.u-load'), loadP: q('.u-load p'),
       pset: q('.p-set'), pauseHost: q('.p-sethost'), setHost: q('.u-set .s-host'), confirm: q('.p-confirm'), pauseMain: q('.p-main'),
+      // 장마다 바뀌는 글
+      tKick: q('.t-kick'), tLead: q('.t-lead'), start: q('.u-title [data-act=start]'), cont: q('.u-title [data-act=continue]'),
+      oHead: q('.o-head'), oH2: q('#u-over-h'), endHead: q('#u-end-hd'), endLbl: q('.u-end .e-lbl'),
+      pRestart: q('.u-pause [data-act=restart]'), pRestartYes: q('.u-pause [data-act=restartYes]'), pRestartQ: q('#p-cq'),
+      next: q('.u-end [data-act=next]'), again: q('.u-end [data-act=again]'), endPen: q('.e-hook .e-pen'),
+      chap: q('.u-chap'), chN: q('.u-chap .ch-n'), chT: q('.u-chap .ch-t'), chS: q('.u-chap .ch-s'),
+      // 휴대폰
+      phone: q('.u-phone'), phLcd: q('.ph-lcd'), phPhoto: q('.ph-photo'), phTime: q('.ph-time'), phDate: q('.ph-date'), phClk: q('.ph-clk'),
+      phHead: q('.ph-head'), phTo: q('.ph-to'), phCnt: q('.ph-cnt'), phMsgs: q('.ph-msgs'), phClose: q('.u-phclose'),
     };
+    try { drawPhoto(E.phPhoto); } catch (e) { /* 캔버스를 못 쓰면 사진 없이 */ }
+    E.phone.dataset.screen = 'lock';
+    if (!seenLine.size) seedLines();
     E.panels = { title: q('.u-title'), set: q('.u-set'), pause: q('.u-pause'), over: E.over, end: E.end };
     root.addEventListener('click', e => {
       const b = e.target.closest('[data-act], [data-bind]');
@@ -838,6 +1227,7 @@ export const ui = {
     bindSettings(document);
     syncSettings();
     syncKeys();
+    applyCopy(); syncContinue();
     // 캡처 모드
     capturing = /(?:^|[?&])capture(?:[=&]|$)/.test(location.search);
     if (capturing) {
@@ -855,11 +1245,27 @@ export const ui = {
     if (onStart === false || onStart === null) { panel('title', false); if (isOn('set')) { mountSettings('pause'); panel('set', false); } return; }
     H.start = onStart;
     E.load.classList.remove('on'); root.classList.remove('loading');
+    syncContinue();
     panel('title', true);
   },
+  /** 추가(2장): 시작 화면 "이어하기 — 2장 회송". fn(progress)은 그 단추 클릭(사용자 제스처) 안에서 불림.
+   *  단추는 진행 저장(localStorage[PROGRESS_KEY], 또는 setProgress로 알려 준 것)이 { chapter: 2 이상 }이고 fn이 있을 때만 보임. null = 해제 */
+  onContinue(fn) {
+    ensure();
+    H.cont = typeof fn === 'function' ? fn : null;
+    syncContinue();
+    return ui;
+  },
+  /** 추가(2장): 이어하기 진행을 게임이 직접 알려 줌. 객체 = 그 진행, null = 없음(단추 숨김), undefined = 다시 localStorage를 읽음 */
+  setProgress(p) {
+    ensure();
+    progOver = p === undefined ? undefined : p && typeof p === 'object' ? { ...p } : null;
+    syncContinue();
+    return ui;
+  },
 
-  /** 자막. text, { speaker, src:'voice'|'radio'|'phone'|'sound', ms, where, dir }. ms 생략 시 글자 수로. 끝나면(또는 밀려서 버려지면) resolve.
-   *  우선순위 radio·phone > voice. sound는 다른 줄(.u-cap), 설정 subs가 꺼져 있으면 안 보임.
+  /** 자막. text, { speaker, src:'voice'|'radio'|'phone'|'pa'|'sound', ms, where, dir }. ms 생략 시 글자 수로. 끝나면(또는 밀려서 버려지면) resolve.
+   *  우선순위 radio·phone·pa > voice. 머리 [전화]·[무전]·[방송](pa = 2장 열차 안내방송). sound는 다른 줄(.u-cap), 설정 subs가 꺼져 있으면 안 보임.
    *  speaker 'guest' = 한 자에 150ms, 자간 넓은 레이저 글씨, 페이드 없이 사라짐. src 'radio' = 한 자에 60~90ms.
    *  text가 없으면 대사·소리 자막을 모두 치움 */
   subtitle(text, o = {}) {
@@ -917,10 +1323,10 @@ export const ui = {
     if (!text) { lastObjective = ''; E.obj.classList.remove('on', 'new'); return; }
     if (text === lastObjective && E.obj.classList.contains('on')) return;
     lastObjective = text;
-    E.objT.textContent = remapParen(text);
+    E.objT.textContent = objText(text);
     E.obj.classList.remove('new'); void E.obj.offsetWidth;
     E.obj.classList.add('on', 'new');
-    if (text !== lastObjShown && root.classList.contains('is-cctv')) ui.toast('할 일 · ' + remapParen(text), 2400);
+    if (text !== lastObjShown && root.classList.contains('is-cctv')) ui.toast('할 일 · ' + objText(text), 2400);
     lastObjShown = text;
   },
 
@@ -976,6 +1382,71 @@ export const ui = {
       E.journal.classList.remove('on'); E.journal.setAttribute('aria-hidden', 'true');
       root.classList.toggle('has-sheet', clipOpen);
     },
+  },
+
+  /** 추가(2장): 휴대폰. 화면 아래에서 손에 든 폴더폰이 올라옴(화면 안 물건). 보는 동안 게임은 계속됨(수칙지와 같음).
+   *  data = 장 데이터 PHONE { lock: { time, date, battery }, thread: { to, count, rows: [{ date, text, unread } | { gap }] } } */
+  phone: {
+    /** 휴대폰을 듦: 잠금 화면(시각·날짜·배터리, 회전목마 사진) → 2.8초 뒤 문자 화면. role=dialog, 포커스를 안에 가두고 나머지는 inert.
+     *  E로 닫는 건 게임이 키를 받아 hide(). opts = { screen: 'lock'|'thread'(그 화면에 머묾), time: 'HH:MM'(상태 줄 시각) } */
+    show(data, opts = {}) {
+      ensure();
+      opts = opts || {};
+      if (data && typeof data === 'object') PH.data = data;
+      if (!PH.data) return;
+      phoneTimers();
+      if ('time' in opts) PH.time = opts.time;
+      phoneFill(PH.time);
+      const auto = !opts.screen || opts.screen === 'auto';
+      phoneScreen(auto ? 'lock' : opts.screen === 'thread' ? 'thread' : 'lock', PH.open);
+      if (auto) PH.t.auto = later(() => { if (PH.open) phoneScreen('thread', true); }, PH_AUTO);
+      phoneUp(false);
+    },
+    /** 내려놓음(아래로 사라짐). 포커스는 열기 전 자리로. read()가 기다리던 Promise는 이때 resolve.
+     *  read 중 '1'이 아직 안 꺼졌으면(급히 누른 E) 꺼지는 걸 보여 주고 0.7초 뒤 닫음. hide(true) = 미루지 않고 바로(reset 등) */
+    hide(now) {
+      ensure();
+      if (PH.reading && !PH.gone && now !== true) { PH.closeQ = true; return; }
+      phoneTimers();
+      if (!PH.open && !PH.reading) return;
+      const had = E.phone.contains(document.activeElement);
+      PH.open = false; PH.reading = false; PH.gone = false;
+      E.phone.classList.remove('reading');
+      phoneOn(false);
+      if (had) {
+        const pf = PH.prevFocus;
+        if (pf && pf.isConnected && pf !== document.body && !pf.closest('[inert]')) try { pf.focus({ preventScroll: true }); } catch (e) { /* */ }
+        else if (E.phone.contains(document.activeElement)) document.activeElement.blur();
+      }
+      PH.prevFocus = null;
+    },
+    /** '1'이 꺼지는 순간(b0336, 휴대폰을 둘 때). read(PHONE?, { time, ms = 4500 }).
+     *  문자 화면으로 들고(안 들고 있었으면 아래에서 올라옴, show처럼 대화상자) → ms의 40%에 마지막 줄의 '1'(2배 크기, 진한 호박색)이
+     *  전환 없이 툭 꺼짐 → 1초 뒤 화면 아래에 작게 'E 닫기' → 스스로 닫지 않음. hide()(E)로 닫히면 resolve.
+     *  이미 읽었으면 '1'은 없음(체크포인트 reset이면 다시 생김) */
+    read(a, b) {
+      ensure();
+      const isData = a && typeof a === 'object' && (a.thread || a.lock);
+      const o = (isData ? b : a) || {};
+      if (isData) PH.data = a; else if (o.data) PH.data = o.data;
+      if (!PH.data) return Promise.resolve();
+      const ms = Math.max(1000, Number.isFinite(+o.ms) && +o.ms > 0 ? +o.ms : PH_READ.ms);
+      phoneTimers();
+      if ('time' in o) PH.time = o.time;
+      PH.isRead = false; PH.gone = false;
+      phoneFill(PH.time);
+      phoneScreen('thread', PH.open);
+      E.phone.classList.add('reading');
+      phoneUp(true);
+      return new Promise(res => {
+        PH.res = res;
+        PH.t.gone = later(phoneGone, Math.round(ms * PH_READ.off));
+      });
+    },
+    /** 들고 있음(show든 read든 — E로 hide()하면 닫힘) */
+    isOpen: () => PH.open,
+    /** read()가 닫히기를 기다리는 중('1'이 꺼지기 전후 모두) */
+    isReading: () => PH.reading,
   },
 
   /** 추가(약속): 수칙 n을 어긴 순간 1.6초 '수칙지 엿보기'(입력은 그대로). 수칙지가 열려 있으면 그 줄만 그어지는 애니메이션 */
@@ -1038,6 +1509,7 @@ export const ui = {
   timeCard(text, ms = 3200) {
     ensure();
     cancel(T.card0); cancel(T.card1); cancel(T.card2);
+    endChapterCard();   // 장 카드 바로 뒤에 불려도 검은 화면이 끊기지 않게 같은 판을 이어 씀
     const fd = Math.round(clamp(ms * 0.28, 200, 1000));
     E.cardP.style.setProperty('--fd', fd + 'ms');
     E.cardP.replaceChildren(withNums(text));
@@ -1047,6 +1519,28 @@ export const ui = {
     return new Promise(res => {
       T.card1 = later(() => E.cardP.classList.remove('on'), Math.max(fd, ms - fd));
       T.card2 = later(() => { E.card.classList.remove('on'); res(); }, ms);
+    });
+  },
+
+  /** 추가(2장): 장 제목 카드. 검은 화면에 작은 'n장', 큰 제목(Song Myung), 조금 늦게 작은 부제. 담담하게 나타났다 사라짐.
+   *  끝나면 resolve(멈춤 동안 멈춤). 바로 이어 timeCard를 부르면 검은 화면이 끊기지 않음 */
+  chapterCard({ n, title, sub } = {}, ms = 4800) {
+    ensure();
+    cancel(T.card0); cancel(T.card1); cancel(T.card2);
+    endChapterCard();
+    const fin = Math.round(clamp(ms * 0.24, 300, 1300)), fout = Math.round(clamp(ms * 0.19, 250, 900)), subAt = Math.round(clamp(ms * 0.17, 150, 900));
+    E.cardP.classList.remove('on'); E.cardP.replaceChildren();
+    E.chN.textContent = n != null && n !== '' ? `${n}장` : '';
+    E.chT.textContent = title || ''; E.chS.textContent = sub || '';
+    E.chap.style.setProperty('--fin', fin + 'ms'); E.chap.style.setProperty('--fout', fout + 'ms');
+    E.chap.classList.remove('in', 'sub');
+    E.card.classList.add('on', 'chap');   // .u-card가 aria-live라 글이 바뀌면 화면 읽기가 읽음
+    T.card0 = later(() => E.chap.classList.add('in'), 80);
+    T.card3 = later(() => E.chap.classList.add('sub'), 80 + subAt);
+    return new Promise(res => {
+      T.chapRes = res;
+      T.card1 = later(() => E.chap.classList.remove('in', 'sub'), Math.max(fin + subAt, ms - fout));
+      T.card2 = later(() => { E.card.classList.remove('on', 'chap'); T.chapRes = null; res(); }, ms);
     });
   },
 
@@ -1061,13 +1555,18 @@ export const ui = {
   /** 게임오버: 검은 배경에 근무일지 한 장, 앞사람 이름(날짜와 함께) 아래 '김지우'가 빨갛게 써짐 → 다시 하기(무전 키 R).
    *  info = { names, self?, rule?, quick?, seven? }. rule이 있으면 "수칙 n — 수칙지 문구" 이유 줄. quick이면 짧게(1.5초 안에 다시 하기).
    *  seven이면 이유 줄 대신 수칙지 머리말 한 줄(SEVEN_LINES.quote)을 타자 글씨 종이 조각으로, 0.8초 뒤 '일곱 줄'에 빨간 펜 밑줄
-   *  (02:40 문을 열어 버림: 여덟째 줄은 가짜였다 — 설명하지 않음). info === null = 닫기 */
+   *  (02:40 문을 열어 버림: 여덟째 줄은 가짜였다 — 설명하지 않음).
+   *  redpen = { line, text, mark }(또는 true = 장 데이터 REDPEN_OVER)이면 이유 줄 대신 수칙지 여백의 빨간 펜 메모를 손글씨 그대로,
+   *  1.4초 뒤 같은 펜으로 mark('나 아니다')에 밑줄(2장: 가짜 5번을 따라 돌아봄). info === null = 닫기 */
   gameOver(info, onRetry) {
     ensure();
     clearTimeout(T.over); clearTimeout(T.why);
     E.over.classList.remove('ready', 'why');
     if (info === null) { panel('over', false); return; }
-    const { names = [], self = '김지우', rule, quick, seven } = info || {};
+    const { names = [], self = '김지우', rule, quick } = info || {};
+    // redpen(2장: 가짜 5번을 따라 돌아봄) = { line, text, mark } 또는 true(장 데이터 REDPEN_OVER). seven보다 먼저
+    const rp = info && info.redpen ? { ...(REDPEN_OVER || {}), ...(typeof info.redpen === 'object' ? info.redpen : {}) } : null;
+    const redpen = rp && rp.text ? rp : null, seven = !redpen && !!(info && info.seven);
     H.retry = onRetry;
     const tm = quick ? { page: 300, wd: 350, ws: 200, wl: 200, why: 100, ready: 250 } : { page: 1000, wd: 1100, ws: 420, wl: 380, why: 200, ready: 600 };
     const chars = [...String(self)];
@@ -1078,16 +1577,18 @@ export const ui = {
       h('span', { class: 'w', 'aria-hidden': 'true', style: `--i:${i};rotate:${(((hash(c + i) % 7) - 3) * 1.1).toFixed(1)}deg;translate:0 ${(((hash(i + c) % 5) - 2) * 0.03).toFixed(2)}em` }, c))),
       h('span', { class: 'd', 'aria-hidden': 'true' }, penDate(DVR_DATE)));
     E.oNames.replaceChildren(...names.map(nameItem), me);
-    const ln = !seven && rule != null ? ruleLineOf(rule) : null;
-    E.oWhy.replaceChildren(...(seven ? [sevenSlip()] : ln ? [h('span', { class: 'o-n' }, `수칙 ${ln.n}`), ' — ', ruleShort(ln)] : []));
-    E.over.classList.toggle('seven', !!seven);
+    const ln = !seven && !redpen && rule != null ? ruleLineOf(rule) : null;
+    E.oWhy.replaceChildren(...(redpen ? [redpenSlip(redpen)] : seven ? [sevenSlip()] : ln ? [h('span', { class: 'o-n' }, `수칙 ${ln.n}`), ' — ', ruleShort(ln)] : []));
+    E.over.classList.toggle('seven', seven);
+    E.over.classList.toggle('redpen', !!redpen);
     // 다시 그리면 애니메이션이 처음부터
     E.over.querySelectorAll('.o-page, .w, .d').forEach(w => { w.style.animation = 'none'; void w.offsetWidth; w.style.animation = ''; });
     panel('over', true);
     const whyAt = done + tm.why;
-    if (ln || seven) T.why = setTimeout(() => E.over.classList.add('why'), whyAt);
-    // 일곱 줄: 밑줄이 다 그어진 뒤에 다시 하기
-    const readyAt = seven ? Math.max(done + tm.ready, whyAt + SEVEN_UL.at + SEVEN_UL.dur + 300) : done + tm.ready;
+    if (ln || seven || redpen) T.why = setTimeout(() => E.over.classList.add('why'), whyAt);
+    // 일곱 줄·빨간 펜: 밑줄이 다 그어진 뒤에 다시 하기
+    const UL = redpen ? REDPEN_UL : seven ? SEVEN_UL : null;
+    const readyAt = UL ? Math.max(done + tm.ready, whyAt + UL.at + UL.dur + 300) : done + tm.ready;
     T.over = setTimeout(() => {
       E.over.classList.add('ready');
       const b = E.over.querySelector('.u-btn');
@@ -1099,10 +1600,20 @@ export const ui = {
    *  hook이 있으면 그 아래 아직 오지 않은 시각이 흐린 타자 글씨로 떠오르고("03:15 회송"), 1.2초 뒤 빨간 펜 "← 타지 마"가 써짐(2장 훅).
    *  그다음 다시 하기. 결과(손님 자리·위반 수)는 보이지 않는다(방금 문 앞 장면과 어긋나고 훅을 점수판으로 만듦).
    *  만드는 중이라는 말과 플레이 시간은 맨 아래 작은 줄로.
-   *  info = { rows, hook?, time?(마지막 줄 시각), playTime?, self? } — rows·hook은 game이 const.js ENDCARD를 넘김(UI는 const를 다시 읽지 않음) */
-  endCard({ rows, hook, time, playTime, self = '김지우' } = {}, onRestart) {
+   *  info = { rows, hook?, time?(마지막 줄 시각), playTime?, self?, title?, sign? } — rows·hook은 game이 장 데이터 ENDCARD를 넘김.
+   *  title이 없으면 장 데이터 ENDCARD.title, 그것도 없으면 '솔고개역 야간 근무일지'. hook.pen이 null이면 빨간 펜 없음.
+   *  opts = { onNext, nextLabel } — onNext가 있으면 "2장으로"(다음 장) 단추가 첫 단추, 클릭 안에서 onNext() */
+  endCard(info, onRestart, opts) {
     ensure();
+    let { rows, hook, time, playTime, self = '김지우', title, sign } = info || {};
     H.again = onRestart;
+    H.next = opts && typeof opts.onNext === 'function' ? opts.onNext : null;
+    const head = title || ENDCARD_TITLE || copy().endTitle;
+    E.endHead.textContent = head;
+    E.endLbl.textContent = sign || signOf(head);
+    E.next.hidden = !H.next;
+    E.next.textContent = (opts && opts.nextLabel) || `${CHN + 1}장으로`;
+    E.again.classList.toggle('main', !H.next);
     rows = (Array.isArray(rows) && rows.length ? rows : [{ text: '' }]).map(r => ({ ...r }));
     if (time) rows[rows.length - 1].time = time;
     const hk = hook || null;
@@ -1127,25 +1638,28 @@ export const ui = {
     let doneAt = writeEnd + TM.after;
     E.hook.hidden = !hk;
     if (hk) {
+      const penText = hk.pen == null ? '' : String(hk.pen);
       const hookAt = writeEnd + TM.hookGap, penAt = hookAt + TM.pen;
       E.hookTime.replaceChildren(typed(hk.time ?? '', hash('t' + hk.time)));
       E.hookTxt.replaceChildren(typed(hk.text ?? '', hash(hk.text)));
-      E.hookPen.textContent = hk.pen ?? '';
-      E.hookSr.textContent = `${hk.time ?? ''} ${hk.text ?? ''} (흐린 타자 글씨)${hk.pen ? ` — 빨간 펜으로: ${hk.pen}` : ''}`;
+      E.hookPen.textContent = penText;
+      E.endPen.hidden = !penText;                                   // pen: null → 빨간 펜 없음(담담하게 다음 근무만)
+      E.hook.classList.toggle('long', [...penText].length > 6);     // 긴 메모는 조금 작은 글씨로 한 줄에
+      E.hookSr.textContent = `${hk.time ?? ''} ${hk.text ?? ''} (흐린 타자 글씨)${penText ? ` — 빨간 펜으로: ${penText}` : ''}`;
       E.hook.style.setProperty('--hook-at', hookAt + 'ms');
       E.hook.style.setProperty('--pen-at', penAt + 'ms');
       E.hook.style.setProperty('--pen-w', TM.penW + 'ms');
-      E.hook.dataset.hookAt = hookAt; E.hook.dataset.penAt = penAt;
-      doneAt = Math.max(doneAt, penAt + TM.penW + TM.after);
+      E.hook.dataset.hookAt = hookAt; E.hook.dataset.penAt = penText ? penAt : '';
+      doneAt = Math.max(doneAt, penText ? penAt + TM.penW + TM.after : hookAt + 1000 + TM.after);
     }
-    E.endS.textContent = '수직 슬라이스 · 계속 만드는 중' + (playTime ? ` · 플레이 ${playTime}` : '');
+    E.endS.textContent = copy().endNote + (playTime ? ` · 플레이 ${playTime}` : '');
     E.end.querySelectorAll('.w, .e-page, .e-act, .e-hook .tw, .e-pen').forEach(w => { w.style.animation = 'none'; void w.offsetWidth; w.style.animation = ''; });
     clearTimeout(T.end); E.end.classList.remove('ready');
     panel('end', true);
-    // 다 써진 뒤에 '다시 하기'(그 전엔 R도 안 먹음 — 끝나는 순간 무전 키를 누르고 있다가 넘겨 버리지 않게)
+    // 다 써진 뒤에 '다시 하기'(그 전엔 R도 안 먹음 — 끝나는 순간 무전 키를 누르고 있다가 넘겨 버리지 않게). 포커스는 첫 단추(다음 장이 있으면 그것)
     T.end = setTimeout(() => {
       E.end.classList.add('ready');
-      try { E.end.querySelector('.u-btn').focus({ preventScroll: true }); } catch (e) { /* */ }
+      try { E.end.querySelector('.e-act .u-btn:not([hidden])').focus({ preventScroll: true }); } catch (e) { /* */ }
     }, doneAt + TM.ready);
   },
 
@@ -1221,7 +1735,9 @@ export const ui = {
     ui.subtitle(null); ui.prompt(null); ui.objective(null); ui.toast(null); ui.skipHint(null);
     lastObjShown = '';
     ui.clipboard.close(); ui.journal.hide(); ui.cctv(null); ui.radio('hidden'); setWait(false);   // 손전등 표시는 그대로(game이 상태를 바꿀 때 부름)
-    cancel(T.card0); cancel(T.card1); cancel(T.card2); clearTimeout(T.over); clearTimeout(T.why); clearTimeout(T.peek); clearTimeout(T.end);
+    ui.phone.hide(true); PH.isRead = false; PH.time = undefined; E.phone.classList.remove('read', 'reading');
+    seedLines();   // 체크포인트에서 다시: 수칙지는 원본을 본 것으로(그 뒤 갈아 끼우면 다시 번짐)
+    cancel(T.card0); cancel(T.card1); cancel(T.card2); endChapterCard(); clearTimeout(T.over); clearTimeout(T.why); clearTimeout(T.peek); clearTimeout(T.end);
     E.end.classList.remove('ready');
     E.peek.classList.remove('on');
     E.card.classList.remove('on'); E.cardP.classList.remove('on');

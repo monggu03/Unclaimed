@@ -4,7 +4,7 @@
   python3 tests/run_all.py            # 서버가 없으면 8100에 띄우고 끝나면 내림
   python3 tests/run_all.py --quick    # playthrough(가장 오래 걸림) 빼고
 
-순서: UI 페이지 검사 → 소리 페이지 검사 → 게임 로직(실제 render·world·props) → 실제 모듈 전부 스모크 → 실제 페이지 처음부터 끝까지.
+순서: UI 페이지 검사 → 소리 페이지 검사 → 1장 게임 로직(실제 render·world·props) → 1장 스모크 → 2장 로직 → 2장 스모크 → 실제 페이지 처음부터 끝까지(1장).
 하나라도 실패하면 exit 1.
 """
 import asyncio, os, socket, subprocess, sys, time, urllib.request
@@ -69,11 +69,15 @@ def main():
     results = []
     try:
         results.append(('UI 페이지', *asyncio.run(page_check('/tests/ui.html', 'window.T.checks()', judge_ui, 120000))))
-        results.append(('소리 페이지', *asyncio.run(page_check('/tests/audio.html', 'window.T.check()', judge_audio, 240000))))
+        results.append(('소리 페이지', *asyncio.run(page_check('/tests/audio.html', 'window.T.check()', judge_audio, 420000))))
         ok, msg, _ = run([sys.executable, 'tests/game_run.py', f'{BASE}/tests/game.html?real=render,world,props'])
         results.append(('게임 로직', ok, msg))
         ok, msg, _ = run([sys.executable, 'tests/game_run.py', f'{BASE}/tests/game.html', '--real', 'render,ui,audio,world,props'])
         results.append(('스모크(실제 모듈 전부)', ok, msg))
+        ok, msg, _ = run([sys.executable, 'tests/game_run_ch2.py', f'{BASE}/tests/game.html', '--mods', 'world,props,render'])
+        results.append(('2장 로직(실제 world·props·render)', ok, msg))
+        ok, msg, _ = run([sys.executable, 'tests/game_run_ch2.py', f'{BASE}/tests/game.html', '--real', 'render,ui,audio,world,props'])
+        results.append(('2장 스모크(실제 모듈 전부)', ok, msg))
         if '--quick' not in sys.argv:
             ok, msg, _ = run([sys.executable, 'tests/playthrough.py', f'{BASE}/'])
             results.append(('처음부터 끝까지', ok, msg))

@@ -20,10 +20,14 @@ import { buildWorld } from '../js/ch1/station.js';
 import { makeFigure, FIGURE_KINDS, triCount, loadFigureAssets } from '../js/props.js';
 await loadFigureAssets(); // 인물 모델(figures.glb). 실패하면 절차적 모델
 import { tex, texNames, texDef, fontsReady } from '../js/textures.js';
-import { ANCHORS, CCTV } from '../js/ch1/data.js';
+import { ANCHORS as ANCHORS1, CCTV as CCTV1 } from '../js/ch1/data.js';
 
 const params = new URLSearchParams(location.search);
 const USE_R = params.has('render');
+// ?ch=2 → 2장 열차 world(js/ch2/train.js). 조작은 window.T + T.ch2(아래)
+const CH2 = params.get('ch') === '2';
+const W2 = CH2 ? await import('../js/ch2/train.js') : null, D2 = CH2 ? await import('../js/ch2/data.js') : null;
+const ANCHORS = CH2 ? D2.ANCHORS : ANCHORS1, CCTV = CH2 ? D2.CCTV : CCTV1;
 const canvas = document.getElementById('c');
 const scene = new THREE.Scene();
 let R = null, renderer, cam, spot;
@@ -45,9 +49,9 @@ if (USE_R) {
   cam.add(spot, spot.target);
 }
 const t0 = performance.now();
-const world = buildWorld(scene);
+const world = (CH2 ? W2.buildWorld : buildWorld)(scene);
 const tBuild = performance.now() - t0;
-if (R) { R.setOccluders(world.occluders); R.setupCCTV(CCTV, world.monitorMesh); R.flashlight.on = true; }
+if (R) { R.setOccluders(world.occluders); if (world.monitorMesh) R.setupCCTV(CCTV, world.monitorMesh); R.flashlight.on = true; }
 
 const D = Math.PI / 180;
 const figs = [];
@@ -56,7 +60,7 @@ const lowRT = new THREE.WebGLRenderTarget(160, 90, { minFilter: THREE.NearestFil
 const info = document.getElementById('info');
 function loop(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
-  world.update(dt, now / 1000);
+  if (!(CH2 && T.ch2 && T.ch2.frozen)) world.update(dt, now / 1000);   // 2장 스크린샷: view()가 맞춘 순간 그대로(풍경·점멸을 멈춤)
   if (R) { R.render(dt, now / 1000); }
   else {
     spot.intensity = flashOn ? 33 : 0;
@@ -102,6 +106,93 @@ window.T = {
     const list = [['senior'], ['drunk'], ['faceless'], ['passenger'], ['guest', 'back'], ['guest', 'facing'], ['guest', 'glass'], ['seated'], ['shadow'], ['blob'], ['extinguisher']];
     list.forEach(([k, p], i) => place(k, x0 + i * 0.9, z, 180, p));
     return list.length;
+  },
+  // 2장 인물 라인업: 1장 승강장(y -6)에 북쪽(+z)을 보고 앉고 선 줄 + 가짜 좌석(0.42m). 반사 전용 인물도 여기선 레이어 0으로 보여 줌.
+  //   view: 'front'(전체) · 'stoop'(반사 구도: 지우 앞 2.4m 눈높이) · 'stoopSide'(옆) · 'seats' · 'crowd'(통로에서 30명) · 'props' · 'none'
+  //   o: { rebuild, lamp(손전등 발광점, 기본 true) }. 돌려주는 값 = 검사 요약(JSON)
+  lineupCh2(view = 'front', o = {}) {
+    const Y = -6, Z = 28.6, P = T._ch2P || (T._ch2P = {});
+    if (!T._ch2 || o.rebuild || !figs.includes(T._ch2.crew)) {
+      T.clear();
+      const add = obj => { scene.add(obj); figs.push(obj); return obj; };
+      const seatM = new THREE.MeshPhongMaterial({ color: 0x55604a, shininess: 0 });
+      const bench = (x0, x1, zc, faceN) => {   // 좌판 윗면 0.42, 깊이 0.5, 등받이 윗면 0.95 (TRAIN.seat)
+        const zb = faceN ? zc - 0.25 : zc + 0.25;
+        const s = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 0.08, 0.5), seatM); s.position.set((x0 + x1) / 2, Y + 0.38, zc);
+        const b = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 0.53, 0.06), seatM); b.position.set((x0 + x1) / 2, Y + 0.685, zb + (faceN ? -0.03 : 0.03));
+        for (const m of [s, b]) { m.castShadow = m.receiveShadow = true; add(m); }
+      };
+      const f = {};
+      // 어깨 너머: 지우(crew)와 그 0.5m 뒤에 같은 쪽을 보고 숙인 손님(2장 climaxStand → behind3과 같은 어긋남 +0.12m)
+      f.crew2 = place('crew', 7.5, Z, 180); f.stoop = place('guest', 7.62, Z - 0.5, 180, 'stoop');
+      f.crew = place('crew', 9.4, Z, 180);
+      f.cap = place('seated', 11.0, Z, 180, null, { faceless: true, cap: '1985' });
+      f.faceless = place('seated', 11.7, Z, 180, null, { faceless: true });
+      f.senior = place('senior', 12.4, Z, 180, 'seated');
+      f.plain = place('seated', 13.1, Z, 180, null, { seat: 'train' });
+      bench(10.7, 13.4, Z, true);
+      f.umb = place('lostItem', 14.6, Z + 0.3, 160, null, { type: 'umbrella' });
+      f.phone = place('phone', 15.3, Z + 0.3, 200);
+      f.floor = place('seated', 16.3, Z + 0.1, 180, 'floor');   // 통로 덩어리가 위반 1일 때(바닥에 주저앉음)
+      const pos = []; for (let i = 0; i < 30; i++) { const row = i % 2, k = Math.floor(i / 2); pos.push([18 + k * 0.45, Y, row ? 30.0 : 27.7, row ? 0 : Math.PI]); }
+      f.crowd = add(makeFigure('crowdSeated', { positions: pos, capIndex: 11 }));
+      bench(17.775, 24.975, 27.7, true); bench(17.775, 24.975, 30.0, false);
+      // 객실 형광등 흉내(반사 속 인물은 불 켜진 칸에서 보임): 줄 위에 점광 둘
+      for (const [x, z] of [[9.5, Z + 1.1], [21.4, 28.85]]) { const l = new THREE.PointLight(0xe4ecff, 7, 9, 2); l.position.set(x, Y + 2.25, z); l.name = 'ch2LineupLight'; add(l); f['light' + x] = l; }
+      T._ch2 = f;
+    }
+    for (const k in T._ch2) if (k.startsWith('light')) T._ch2[k].visible = o.car !== false;
+    const f = T._ch2, lamp = o.lamp !== false;
+    for (const k of ['crew', 'crew2']) { f[k].userData.place(f[k].position.x, f[k].position.y, f[k].position.z, Math.PI); f[k].userData.setLamp(lamp); }
+    const views = {
+      front: [12.2, Y + 1.55, 32.6, 0, -6], stoop: [7.5, Y + 1.6, Z + 2.4, 0, 0], stoopSide: [5.2, Y + 1.35, Z - 0.1, -90, 0],
+      seats: [11.9, Y + 1.25, Z + 1.9, 0, -14], crowd: [16.6, Y + 1.6, 28.85, -90, -6], props: [14.95, Y + 0.75, Z + 1.15, 0, -38],
+    };
+    if (views[view]) T.look(...views[view]);
+    // ── 검사 ──
+    const rep = { kinds: FIGURE_KINDS.length, miss: [] }, miss = rep.miss;
+    for (const k of FIGURE_KINDS) { try { const x = makeFigure(k); if (x.userData.kind !== k || typeof x.userData.dispose !== 'function' || typeof x.userData.setLayer !== 'function') miss.push('kind ' + k); x.userData.dispose(); } catch (e) { miss.push(k + ' ' + e.message); } }
+    rep.stoop = { headY: +f.stoop.userData.headY.toFixed(3), headFwd: +(f.stoop.userData.headFwd || 0).toFixed(3), headSide: +(f.stoop.userData.headSide || 0).toFixed(3) };
+    if (Math.abs(f.stoop.userData.headY - 1.58) > 0.02) miss.push('stoop 머리 ' + rep.stoop.headY);   // 2장 클라이맥스: 반사 속 창 가로대(어깨선) 위로 머리가 나오게 1.58
+    rep.crew = { headY: +f.crew.userData.headY.toFixed(3), height: +f.crew.userData.height.toFixed(3) };
+    for (const fn of ['place', 'setLamp', 'setLayer', 'dispose']) if (typeof f.crew.userData[fn] !== 'function') miss.push('crew.' + fn);
+    rep.senior = { pose: f.senior.userData.pose, headY: +f.senior.userData.headY.toFixed(3) };
+    const box = new THREE.Box3();
+    for (const k of ['cap', 'faceless', 'senior', 'plain', 'floor']) { box.setFromObject(f[k], true); const lo = box.min.y - Y; if (Math.abs(lo) > 0.015) miss.push(k + ' 발이 바닥에서 ' + lo.toFixed(3)); }
+    // 군중 draw call: 군중만 따로 그려 셈
+    { const sc = new THREE.Scene(), c = makeFigure('crowdSeated', { positions: f.crowd.userData.seats, capIndex: 11 }); sc.add(new THREE.AmbientLight(0xffffff, 1), c);
+      const cm = new THREE.PerspectiveCamera(70, 16 / 9, 0.05, 80); cm.position.set(15, Y + 1.6, 28.85); cm.lookAt(21.4, Y + 0.8, 28.85);
+      const auto = renderer.info.autoReset; renderer.info.autoReset = false; renderer.info.reset(); renderer.setRenderTarget(null); renderer.render(sc, cm);
+      rep.crowd = { count: c.userData.count, capIndex: c.userData.capIndex, calls: renderer.info.render.calls, tris: Math.round(renderer.info.render.triangles) };
+      renderer.info.autoReset = auto; c.userData.dispose();
+      if (rep.crowd.calls > 9) miss.push('군중 draw call ' + rep.crowd.calls);
+      const h = f.crowd.userData.headAt(0); if (!h || Math.abs(h.y - (Y + f.crowd.userData.headY)) > 0.05) miss.push('crowd.headAt');
+      // positions 없이 부르면 1명(좌석마다 따로 놓는 쓰임), 제모는 cap:'1985'이나 capIndex를 줄 때만
+      const one = makeFigure('crowdSeated'), oneCap = makeFigure('crowdSeated', { cap: '1985' });
+      if (one.userData.count !== 1 || one.userData.capIndex !== -1 || oneCap.userData.capIndex !== 0) miss.push('crowd 기본값 ' + one.userData.count + '/' + one.userData.capIndex + '/' + oneCap.userData.capIndex);
+      one.userData.dispose(); oneCap.userData.dispose(); }
+    // 레이어 3(반사 전용): 모든 Object3D가 레이어 3 하나, 그림자 없음, 메인 카메라(0|2)에 안 보임 — 스킨 메시 포함. 되돌리면 원래대로
+    for (const k of ['crew', 'stoop', 'senior', 'cap', 'crowd']) {
+      const x = f[k]; x.userData.setLayer(3);
+      x.traverse(c => { if (c.layers.mask !== 8) miss.push(k + ' 레이어 ' + c.name + ' ' + c.layers.mask); if ((c.isMesh || c.isPoints) && c.castShadow) miss.push(k + ' 그림자 ' + c.name); if (c.isMesh && c.layers.test(cam.layers)) miss.push(k + ' 메인 카메라에 보임'); });
+      if (k === 'stoop') { x.userData.setPose('back'); x.userData.setPose('stoop'); x.traverse(c => { if (c.layers.mask !== 8) miss.push('stoop 다시 만든 몸 레이어'); }); }
+      x.userData.setLayer(0);
+      x.traverse(c => { if (c.layers.mask !== 1) miss.push(k + ' 레이어 되돌림'); });
+    }
+    rep.skinned = []; f.crew.traverse(c => { if (c.isSkinnedMesh) rep.skinned.push('crew'); }); f.stoop.traverse(c => { if (c.isSkinnedMesh) rep.skinned.push('guest'); });
+    // dispose: 공용 GLB 지오메트리·공용 재질은 지우지 않음
+    { let hit = 0; const shared = makeFigure('senior').userData.rig, g0 = shared && shared.mesh.geometry, gg = makeFigure('guest').userData.rig;
+      const geos = [g0, gg && gg.mesh.geometry].filter(Boolean); for (const g of geos) g.addEventListener('dispose', () => hit++);
+      for (const [k, p, op] of [['crew'], ['seated', null, { faceless: true, cap: '1985' }], ['seated', null, { faceless: true }], ['senior', 'seated'], ['guest', 'stoop'], ['seated', 'floor'], ['crowdSeated'], ['lostItem'], ['phone']]) {
+        const x = makeFigure(k, op); if (p) x.userData.setPose(p); x.userData.dispose(); x.userData.dispose();
+      }
+      if (hit) miss.push('공용 지오메트리를 지움 ' + hit); rep.sharedSafe = !hit; }
+    // 휴대폰·손전등 켜고 끄기
+    f.phone.userData.setLit(false); if (f.phone.userData.lit !== false) miss.push('phone.setLit'); f.phone.userData.setLit(true);
+    rep.ch1 = T.check();
+    if (rep.ch1 !== 'API OK') miss.push('1장 ' + rep.ch1);
+    rep.ok = !miss.length;
+    return JSON.stringify(rep);
   },
   door(open) { open ? world.officeDoor.open() : world.officeDoor.close(); for (let i = 0; i < 120; i++) world.update(1 / 60); return world.officeDoor.isOpen(); },
   shake(s = 1) { return world.chain.shake(s); },   // 계단참 체인 흔들기(1.5초에 걸쳐 멈춤)
@@ -157,6 +248,8 @@ window.T = {
     }
     return miss.length ? 'MISSING ' + miss.join(', ') : 'API OK';
   },
+  // 텍스처 하나를 크게(점검용): T.texShow('carAtlas', 2)
+  texShow(name, k = 2) { const gc = document.getElementById('gal'), x = gc.getContext('2d'), c = tex(name).userData.canvas; gc.style.display = 'block'; x.imageSmoothingEnabled = false; x.fillStyle = '#2a2a2e'; x.fillRect(0, 0, gc.width, gc.height); x.drawImage(c, 0, 0, c.width * k, c.height * k); return c.width + 'x' + c.height; },
   gallery(page = 0) {
     const gc = document.getElementById('gal'), x = gc.getContext('2d'); gc.style.display = 'block'; x.imageSmoothingEnabled = false;
     x.fillStyle = '#2a2a2e'; x.fillRect(0, 0, gc.width, gc.height);
@@ -173,6 +266,164 @@ window.T = {
   },
   text() { const p = cam.position; return `fps ${fps.toFixed(1)}  cam ${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)}  ${USE_R ? 'Renderer' : 'raw'}${low ? ' low' : ''}  calls ${renderer.info.render.calls}`; },
 };
+// ── 2장(?ch=2): 열차·풍경 점검 도구 ──
+if (CH2) {
+  const W = world, SC = W.scenery, TR = D2.TRAIN;
+  const tick = (sec, dt = 1 / 30) => { for (let t = 0; t < sec - 1e-6; t += dt) { SC.step(dt); W.update(dt); } };
+  const settle = () => { for (let i = 0; i < 70; i++) W.update(1 / 60); };
+  const allOn = () => { for (const z of ['c3', 'c2', 'c1', 'outside']) W.zones[z].setOn(true); W.zones.platform.setLevel(0.25); };
+  T.ch2 = {
+    W, SC,
+    run(sec, dt) { tick(sec, dt); return SC.snapshot(); },
+    depart(sec = 0) { SC.depart(); tick(sec); return SC.snapshot(); },
+    arrive(key, max = 80) { SC.arrive(key); let t = 0; while (SC.moving() && t < max) { tick(0.5); t += 0.5; } return { t, s: +SC.s.toFixed(3), stop: SC.stopAt, x: W.stops[key].position.x }; },
+    at(key) { SC.at(key); W.update(0); return key; },
+    doors(side, which) { W.doors.open(side, which); settle(); return W.doors.list().filter(d => d.target).map(d => d.n + d.side).join(','); },
+    close() { W.doors.close(); settle(); return W.doors.isOpen(); },
+    car(id) { W.setCar(id); return id; },
+    // 스크린샷 구도: platform · c3 · c3n(북쪽 창) · c2dark · cab · saeteo · angol · binteo · bridge · ext(바깥에서 본 열차)
+    frozen: false,
+    view(name) {
+      allOn(); T.light(false); SC.focus(null); T.ch2.frozen = true;
+      const L = (x, y, z, yaw, pitch) => T.look(x, y, z, yaw, pitch);
+      switch (name) {
+        case 'platform': SC.at('solgogae'); W.walk('platform'); W.doors.close(); W.doors.open('S', 'board'); settle(); W.setCar('c3'); W.zones.c2.setOn(false); W.update(0); return L(11.2, -4.45, 29.4, 222, 2);
+        case 'ext': SC.at('solgogae'); W.doors.close(); W.doors.open('S', 'board'); settle(); W.update(0); return L(24.5, -4.3, 27.2, 200, 4);
+        case 'c3': SC.at('solgogae'); SC.depart(); tick(30); W.setCar('c3'); W.doors.close(); settle(); return L(8.2, -4.4, 33.65, -90, -2);
+        case 'c3n': SC.at('solgogae'); SC.depart(); tick(30); W.setCar('c3'); W.doors.close(); settle(); return L(14.4, -4.4, 33.4, 160, -4);
+        case 'c2dark': SC.at('solgogae'); SC.depart(); tick(40); W.setCar('c2'); W.doors.close(); settle(); W.zones.c2.setOn(false); W.update(0); T.light(true); return L(24.0, -4.4, 33.65, -90, -3);
+        case 'cab': SC.at('solgogae'); SC.depart(); tick(30); W.setCar('c3'); W.cabDoors.c3.lock(false); W.cabDoors.c3.open(); settle(); T.light(true); return L(6.4, -4.4, 33.75, 75, -14);
+        case 'cab1': SC.at('solgogae'); SC.depart(); tick(30); W.setCar('c1'); W.cabDoors.c1.lock(false); W.cabDoors.c1.open(); settle(); T.light(true); return L(56.6, -4.4, 33.5, -100, -14);
+        case 'saeteo': case 'angol': case 'binteo': {   // 객실에서 열린 문 너머 승강장
+          SC.at(name); const st = D2.STOPS[name]; W.setCar(name === 'binteo' ? 'c1' : name === 'angol' ? 'c2' : 'c3'); W.doors.open(st.side); settle();
+          const x = { saeteo: 15, angol: 33.6, binteo: 52.2 }[name];
+          return st.side === 'S' ? L(x + 1.5, -4.4, 34.6, 31, -4) : L(x - 1.5, -4.4, 32.7, 211, -4);
+        }
+        case 'saeteoP': case 'angolP': case 'binteoP': {   // 승강장에서 본 역(서 있는 열차와 함께)
+          const k = name.slice(0, -1); SC.at(k); const st = D2.STOPS[k]; W.doors.open(st.side); settle();
+          return st.side === 'S' ? (k === 'binteo' ? L(48.6, -4.4, 31.2, -8, 8) : L(2.0, -4.4, 29.6, -116, 3)) : L(2.0, -4.4, 37.6, -64, 3);
+        }
+        case 'c3back': SC.at('solgogae'); SC.depart(); tick(30); W.setCar('c3'); W.doors.close(); settle(); return L(8.6, -4.4, 33.65, 90, -4);   // 뒤 운전실 문(작은 유리 너머 운전실)
+        case 'gang': SC.at('solgogae'); SC.depart(); tick(30); W.setCar('c3'); W.doors.close(); settle(); W.gangways.g32.open(); settle(); return L(19.6, -4.4, 33.5, -88, -3);   // 열린 3→2 연결문
+        case 'depart': SC.at('solgogae'); W.walk('train'); W.doors.close(); settle(); SC.depart(); tick(6); W.setCar('c3'); W.update(0); return L(14.2, -4.4, 34.7, 12, -6);
+        case 'tunnel': SC.at('solgogae'); SC.depart(); tick(40); W.setCar('c1'); SC.focus(50); { const u = 50 + SC.s, k = Math.round((u - 12.5) / 25); tick(Math.max(0, ((25 * k + 12.5 + 4) - u) / 12)); } W.update(0); T.light(false); return L(49.5, -4.4, 33.2, 160, -4);
+        case 'front': SC.at('solgogae'); SC.depart(); tick(40); W.setCar('c1'); W.cabDoors.c1.lock(false); W.cabDoors.c1.open(); settle(); return L(58.2, -4.35, 33.65, -90, -6);
+        case 'portal': SC.at('solgogae'); SC.depart(); tick(40); SC.mode('bridge', { ahead: 25 }); tick(1); W.setCar('c1'); W.cabDoors.c1.lock(false); W.cabDoors.c1.open(); settle(); return L(58.6, -4.35, 33.65, -90, -2);
+        case 'signal': case 'plate': {   // 철교 첫 신호(북쪽, 노랑 점멸) / 첫 기둥 명판이 1호차 옆에 올 때
+          SC.at('solgogae'); SC.depart(); tick(40); SC.mode('bridge'); W.setCar('c1');
+          const du = name === 'signal' ? 36 : 0.5; let n = 0;
+          while (n++ < 4000) { const B = SC.snapshot().bridge; if (B.u0 + du - SC.s < (name === 'signal' ? 49.5 : 50.9)) break; tick(0.05); }
+          if (name === 'signal') { for (let i = 0; i < 90 && T.ch2.sig() < 1.2; i++) W.update(1 / 30); }   // 풍경은 그대로, 점멸만 켜질 때까지
+          W.update(0); return name === 'signal' ? L(49.2, -4.4, 33.8, 160, 0) : L(49.9, -4.5, 33.9, 196, -1);
+        }
+        case 'bridge': SC.at('solgogae'); SC.depart(); tick(30); SC.mode('bridge'); tick(22); W.setCar('c1'); W.update(0); return L(49.98, -4.4, 33.9, 180, -1);
+        case 'bridgeS': SC.at('solgogae'); SC.depart(); tick(30); SC.mode('bridge'); tick(26); W.setCar('c1'); W.update(0); return L(47.5, -4.3, 34.6, 20, 0);
+      }
+      return 'unknown view';
+    },
+    sig() { const lm = scene.getObjectByName('bridgeSignals'); return W.zones.outside.light.intensity; },
+    // 그리기 측정: 지금 구도로 한 번 그려 draw call·삼각형, 켜진 라이트(손전등 빼고)
+    measure() {
+      const auto = renderer.info.autoReset; renderer.info.autoReset = false; renderer.info.reset(); renderer.setRenderTarget(null); renderer.render(scene, cam);
+      const calls = renderer.info.render.calls, tris = renderer.info.render.triangles; renderer.info.autoReset = auto;
+      let lights = 0, meshes = 0; scene.traverse(o => { if (o.isLight && !o.isAmbientLight && o !== spot) lights++; if (o.isMesh) meshes++; });
+      return JSON.stringify({ calls, tris, lights, lightsOn: W.lights.filter(l => l.intensity > 0).length, meshes, occluders: W.occluders.length });
+    },
+    // 계약 점검 + 걷기·풍경 동작 확인
+    check() {
+      const miss = [], fn = (o, k, n) => { if (!o || typeof o[k] !== 'function') miss.push(n || k); };
+      for (const k of ['floorAt', 'moveCircle', 'isFree', 'update', 'setCar', 'carOf', 'mirrorPlanes', 'walk']) fn(W, k);
+      for (const k of ['open', 'close', 'isOpen', 'bounce', 'boxes', 'allowExit']) fn(W.doors, k, 'doors.' + k);
+      for (const g of ['g32', 'g21']) { for (const k of ['open', 'close', 'isOpen']) fn(W.gangways[g], k, g + '.' + k); if (!W.gangways[g] || !W.gangways[g].mesh) miss.push(g + '.mesh'); }
+      for (const c of ['c1', 'c3']) { for (const k of ['lock', 'isLocked', 'open']) fn(W.cabDoors[c], k, c + '.' + k); if (!W.cabDoors[c] || !W.cabDoors[c].mesh) miss.push(c + '.mesh'); }
+      for (const k of ['mode', 'arrive', 'depart', 'moving', 'snapshot', 'restore', 'step']) fn(SC, k, 'scenery.' + k);
+      if (typeof SC.speed !== 'number' || typeof SC.s !== 'number') miss.push('scenery.speed/s');
+      for (const z of ['platform', 'c3', 'c2', 'c1', 'outside']) for (const f of ['setOn', 'isOn', 'flicker', 'setLevel', 'setHalf', 'setEmergency']) if (!W.zones[z] || typeof W.zones[z][f] !== 'function') miss.push(z + '.' + f);
+      if (Object.keys(W.zones).length !== 5) miss.push('zones ' + Object.keys(W.zones));
+      { let n = 0; scene.traverse(o => { if (o.isLight && !o.isAmbientLight && o !== spot) n++; }); if (n !== 5) miss.push('lights ' + n + ' (+손전등 = 6이어야)'); }
+      for (const id of ['phone', 'clip2', 'gang32', 'gang21', 'phonePlace', 'cabDoor1', 'cabDoor3', 'boardDoor']) { const o = W.interactables.get(id); if (!o || !o.userData.interact || o.userData.interact.id !== id) miss.push('interact ' + id); }
+      for (const n of ['hit:phone', 'hit:clip2', 'hit:phonePlace', 'hit:gang32', 'hit:cabDoor1']) { const h = scene.getObjectByName(n); if (!h || h.material.visible !== false || !h.visible) miss.push(n); }
+      // rig가 물건을 숨기면 판정 상자도 숨음 / '타기'는 솔고개에서 문③이 열렸을 때만
+      { const ph = W.interactables.get('phone'), h = scene.getObjectByName('hit:phone'); ph.visible = false; if (h.visible) miss.push('숨긴 휴대폰 판정'); ph.visible = true; if (!h.visible) miss.push('휴대폰 판정 되살림'); }
+      { SC.at('solgogae'); W.doors.close(); settle(); const h = scene.getObjectByName('hit:boardDoor'); if (h.visible) miss.push('닫힌 문 타기'); W.doors.open('S', 'board'); settle(); if (!h.visible || h.material.visible !== false) miss.push('열린 문③ 타기'); W.doors.close(); settle(); }
+      for (const k in ANCHORS) if (!W.anchors[k]) miss.push('anchor ' + k);
+      // 반사 면
+      for (const s of ['S', 'N']) { if (!W.glass[s] || !W.glass[s].isMesh) miss.push('glass.' + s); }
+      const mp = W.mirrorPlanes(); if (mp.length !== 2 || !mp.every(m => m.plane && m.plane.isPlane && m.inner && m.inner.isPlane && m.mesh)) miss.push('mirrorPlanes');
+      W.setCar('c2'); { const b = new THREE.Box3().setFromObject(W.glass.S); if (Math.abs(b.min.x - TR.cars.c2.x0) > 0.01 || Math.abs(b.max.x - TR.cars.c2.x1) > 0.01 || Math.abs(b.max.y - b.min.y - 0.85) > 0.01 || Math.abs(b.min.z - (TR.z.inS - 0.01)) > 0.002) miss.push('glass.S 크기·자리 ' + JSON.stringify([b.min, b.max])); }
+      { const b = new THREE.Box3().setFromObject(W.glass.N); if (Math.abs(b.min.z - (TR.z.inN + 0.01)) > 0.002) miss.push('glass.N 자리'); }
+      if (mp[0].plane.distanceToPoint(new THREE.Vector3(30, -4.6, 33)) <= 0 || mp[1].plane.distanceToPoint(new THREE.Vector3(30, -4.6, 33)) <= 0) miss.push('plane 법선이 객실 쪽이 아님');
+      if (W.carOf(10) !== 'c3' || W.carOf(30) !== 'c2' || W.carOf(50) !== 'c1' || W.carOf(2) !== null) miss.push('carOf');
+      W.setCar('c3');
+      // 걷기: 승강장 → 열린 문③ → 객실, 연결문 닫힘/열림, 문턱 보이지 않는 벽, 내리기 허락
+      SC.at('solgogae'); W.walk('platform'); W.doors.close(); settle(); W.doors.open('S', 'board'); settle();
+      const go = (x, z, dx, dz, n = 120) => { const p = { x, y: W.floorAt(x, z) ?? -6, z }; for (let i = 0; i < n; i++) W.moveCircle(p, dx, dz, 0.28); return p; };
+      { const p = go(16, 21.8, 0, 0.05, 260); if (p.z < 30) miss.push('계단참 → 승강장 ' + p.z.toFixed(2)); }
+      { const p = go(15.0, 30.5, 0, 0.03, 120); if (p.z < 33) miss.push('승강장 → 문③ → 객실 ' + p.z.toFixed(2)); }
+      { const p = go(12.0, 30.5, 0, 0.03, 120); if (p.z > 31.8) miss.push('닫힌 문 통과 ' + p.z.toFixed(2)); }
+      W.doors.close(); settle(); W.walk('train');
+      { const p = go(15.0, 33.4, 0, -0.03, 100); if (p.z < 32.45) miss.push('닫힌 뒤 문턱 ' + p.z.toFixed(2)); }
+      { const p = go(20.5, 33.65, 0.03, 0, 120); if (p.x > 21.9) miss.push('닫힌 연결문 통과 ' + p.x.toFixed(2)); }
+      W.gangways.g32.open(); settle();
+      { const p = go(20.5, 33.65, 0.03, 0, 140); if (p.x < 23.5) miss.push('열린 연결문 못 지나감 ' + p.x.toFixed(2)); }
+      W.gangways.g32.close(); settle();
+      { const p = go(6.5, 33.65, -0.03, 0, 100); if (p.x < 5.6) miss.push('잠긴 운전실 문 통과 ' + p.x.toFixed(2)); }
+      // 문간 상자·튕김
+      W.doors.open('S'); settle();
+      { const bx = W.doors.boxes('S'); if (bx.length !== 12 || Math.abs(bx[0].z1 - bx[0].z0 - 0.7) > 1e-6 || Math.abs(bx[0].x1 - bx[0].x0 - TR.doorW) > 1e-6) miss.push('doors.boxes ' + bx.length); }
+      { const p = go(15.0, 33.4, 0, -0.03, 100); if (p.z < 32.45) miss.push('열린 문 문턱(보이지 않는 벽) ' + p.z.toFixed(2)); }
+      W.doors.close(); for (let i = 0; i < 20; i++) W.update(1 / 60); W.doors.bounce(); settle(); if (!W.doors.isOpen() || W.doors.progress() < 0.99) miss.push('bounce ' + W.doors.progress());
+      W.doors.close(); settle(); if (W.doors.isOpen()) miss.push('close');
+      // 풍경: 출발 → 블록이 흘러가 80m 넘으면 숨김·platform 라이트 0 / 새터말 감속 정차(문과 맞춤) / 스냅샷 되돌리기
+      SC.at('solgogae'); const s0 = SC.snapshot(); SC.depart(); tick(10);
+      if (!(W.platformBlock.position.x < -1)) miss.push('블록이 안 흐름');
+      tick(20); if (W.platformBlock.visible || W.zones.platform.light.intensity !== 0) miss.push('블록 80m 숨김/라이트');
+      if (Math.abs(SC.speed - 12) > 0.01) miss.push('터널 속도 ' + SC.speed);
+      const a = T.ch2.arrive('saeteo'); if (a.stop !== 'saeteo' || Math.abs(a.x) > 1e-3 || SC.speed !== 0) miss.push('새터말 정차 ' + JSON.stringify(a));
+      if (!W.stops.saeteo.visible) miss.push('새터말 안 보임');
+      const sn = SC.snapshot(); SC.depart(); tick(12); SC.restore(sn); W.update(0); if (Math.abs(W.stops.saeteo.position.x) > 1e-6 || SC.stopAt !== 'saeteo') miss.push('restore');
+      SC.restore(s0); W.update(0); if (!W.platformBlock.visible || W.platformBlock.position.x !== 0 || W.zones.platform.light.intensity <= 0) miss.push('restore 출발 전');
+      // 수정 1라운드 ─────────
+      // 풍경은 scenery.step만 옮김: world.update만 불러서는(멈춤·게임오버 카드) 열차가 안 감
+      { SC.depart(); const s1 = SC.s; for (let i = 0; i < 90; i++) W.update(1 / 30); if (SC.s !== s1) miss.push('step 없이 풍경이 움직임 ' + (SC.s - s1).toFixed(2)); tick(1); if (!(SC.s > s1)) miss.push('step으로 안 움직임'); SC.restore(s0); W.update(0); }
+      // world.cushion: 빈자리 방석이 꺼짐(가운데 scale.y 1 → 0.7), 스냅숏으로 되돌림, 칸 없는 곳은 null
+      { const top = TR.floorY + TR.seat.h, A = ANCHORS.fatherC3, rc = new THREE.Raycaster();
+        const hitY = (x, z) => { rc.set(new THREE.Vector3(x, top + 0.5, z), new THREE.Vector3(0, -1, 0)); rc.far = 1; const h = rc.intersectObjects(W.root.children, true).find(q => q.object.isMesh && q.object.material.visible !== false && !q.object.material.transparent && q.object.name.includes('seatMoq')); return h ? h.point.y : null; };
+        if (typeof W.cushion !== 'function') miss.push('cushion');
+        else {
+          const y0 = hitY(A[0], A[2]); if (y0 == null || Math.abs(y0 - top) > 0.002) miss.push('방석 윗면 ' + y0);
+          if (W.cushion(A, 1) !== 1) miss.push('cushion(pos,1)');
+          const y1 = hitY(A[0], A[2]); if (y1 == null || Math.abs(y1 - (top - 0.15 * 0.3)) > 0.003) miss.push('꺼진 방석 높이 ' + y1);
+          const yN = hitY(A[0] + TR.seat.w, A[2]); if (yN == null || Math.abs(yN - top) > 0.002) miss.push('옆 칸까지 꺼짐 ' + yN);
+          W.cushion(A, 0.5); const snap = W.snapshot(); W.cushion(A, 0); W.restore(snap); if (Math.abs(W.cushion(A) - 0.5) > 1e-6) miss.push('cushion snapshot ' + W.cushion(A));
+          W.cushion(A, 0); if (Math.abs(hitY(A[0], A[2]) - top) > 0.002 || W.cushions().length) miss.push('cushion 되돌림');
+          if (W.cushion([30, -6, 33.65], 1) !== null) miss.push('통로에 cushion');
+          if (W.cushion(ANCHORS.seatBlobB) !== 0) miss.push('2호차 좌석 cushion');
+        }
+        SC.at('solgogae'); W.update(0); }
+      // noMirror: 차체 바깥·터널·정차역·철교는 거울 패스에서 뺌, 객실 안쪽 면·좌석·봉·문짝 안쪽·유리는 남김
+      { const nm = o => !!(o && o.userData.noMirror), byName = n => W.root.children.find(c => c.name === n);
+        for (const o of [W.platformBlock, W.bridge, W.stops.saeteo, W.stops.angol, W.stops.binteo]) if (!nm(o)) miss.push('noMirror ' + o.name);
+        for (const n of ['tunnelRun:walls', 'tunnelRun:track', 'tunnelRun:rails', 'tunnelRun:lamps', 'tunnelRun:halos', 'windowSpill', 'bridgeSignals', 'doorLeaves:out', 'outside|0|carBody', 'outside|0|carRoof']) if (!nm(scene.getObjectByName(n))) miss.push('noMirror ' + n);
+        for (const c of W.root.children) if (/^c[123]\|/.test(c.name) && nm(c)) miss.push('객실 면에 noMirror ' + c.name);
+        for (const n of ['doorLeaves:c3:0', 'doorLeaves:c1:1', 'carGlass', 'gangDoor:g32', 'cabDoor:c1']) { const o = scene.getObjectByName(n); if (!o) miss.push('없음 ' + n); else { let bad = false; o.traverseAncestors(a => { if (a.userData.noMirror) bad = true; }); if (bad || nm(o)) miss.push('noMirror가 붙음 ' + n); } }
+        for (const c of W.root.children) if (c.isMesh && c.frustumCulled === false && !nm(c) && !c.userData.mirror && !/^tubes|^fixtures/.test(c.name)) miss.push('패스마다 그려질 frustumCulled=false ' + c.name);
+        // 문짝 인스턴스는 병합 메시와 재질을 나눔(그릴 때마다 셰이더 프로그램이 바뀌지 않게)
+        const lf = scene.getObjectByName('doorLeaves:c3:0'), mg = byName('c3|0|carAtlas'); if (!lf || !mg || lf.material === mg.material) miss.push('문짝 재질 공유'); }
+      // 휴대폰 둘 자리 = 좌석 한 칸(0.45 × 0.5, 높이 0.5) / 승강장 휴대폰 판정 0.7m
+      { const sz = new THREE.Box3().setFromObject(scene.getObjectByName('hit:phonePlace')).getSize(new THREE.Vector3()); if (sz.x < 0.44 || sz.y < 0.49 || sz.z < 0.49) miss.push('phonePlace 판정 ' + sz.toArray().map(v => v.toFixed(2)));
+        const sp = new THREE.Box3().setFromObject(scene.getObjectByName('hit:phone')).getSize(new THREE.Vector3()); if (Math.min(sp.x, sp.z) < 0.6) miss.push('phone 판정 ' + sp.toArray().map(v => v.toFixed(2)));
+        if (!W.phonePlaceGlow) miss.push('phonePlaceGlow'); }
+      // 운전실: 문이 열려도 문간에서 멈춤(안은 비어 있고 바늘만 떪)
+      { W.walk('train'); W.cabDoors.c1.lock(false); W.cabDoors.c1.open(); settle();
+        const p = go(56.4, 33.65, 0.03, 0, 140); if (p.x > TR.cars.c1.x1 - TR.cabDepth - 0.2) miss.push('열린 운전실에 들어감 ' + p.x.toFixed(2));
+        if (W.floorAt(58.4, 33.65) != null) miss.push('운전실 바닥');
+        W.cabDoors.c1.close(); W.cabDoors.c1.lock(true); settle(); }
+      W.doors.allowExit(false); W.walk('platform');
+      return miss.length ? 'MISSING ' + miss.join(' | ') : 'API OK';
+    },
+  };
+}
 fontsReady.then(ok => console.log('fonts', ok));
-T.at('playerStart', -90, 0);
+if (CH2) T.ch2.view('platform'); else T.at('playerStart', -90, 0);
 </script></body></html>

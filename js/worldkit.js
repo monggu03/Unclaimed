@@ -49,20 +49,26 @@ export function createKit(scene, o = {}) {
   const zones = {}, Z = {};
   for (const n of ZONES) Z[n] = makeZone(n);
   function makeZone(name) {
-    const z = { name, mats: [[], []], light: null, baseI: 0, fill: 0.2, on: true, em: false, half: false, level: 1, k: 1, flickT: 0, flickNext: 0, tubes: [], sickT: 0 };
+    const z = { name, mats: [[], []], light: null, baseI: 0, fill: 0.2, on: true, em: false, half: false, level: 1, k: 1, flickT: 0, flickNext: 0, tubes: [], sickT: 0, gain: 1, tint: null };
     // 비상등(em): 붉은 채움 EM.fill, 라이트 EM.k배. 라이트는 emPos가 있으면 그리로 옮김(1장: 대합실 쪽, 역무실 창 밖 손님 '뒤' → 역무실 안에서 보면 붉은 바탕 위 검은 실루엣)
+    // gain: 장(world)이 따로 거는 배율(2장: 떠나간 승강장 블록 = 0). 게임이 거는 level과 따로 놂. tint: 평소 빛 색(null = 형광등)
     z.apply = () => {
-      const pb = [0, 1].map(p => z.on ? z.level * z.k * (z.half && p === 1 ? 0 : 1) : 0);
-      const fc = z.em ? EMER : FLUORO, fm = z.em ? EM.fill : 1;
-      for (let p = 0; p < 2; p++) for (const m of z.mats[p]) m.emissive.copy(fc).multiplyScalar(z.fill * pb[p] * fm * (m.userData.fillK || 1));
-      if (z.light) {
-        z.light.intensity = z.baseI * (z.on ? z.level * z.k : 0) * (z.half ? 0.55 : 1) * (z.em ? EM.k : 1);
-        z.light.color.copy(fc);
-        if (z.em && z.emPos) z.light.position.copy(z.emPos);
-        else if (z.half && z.halfPos) z.light.position.copy(z.halfPos); else if (z.fullPos) z.light.position.copy(z.fullPos);
-        if (z.baseDist) z.light.distance = z.em && z.emDist ? z.emDist : z.baseDist;
-      }
+      const pb = [0, 1].map(p => z.on ? z.level * z.k * z.gain * (z.half && p === 1 ? 0 : 1) : 0);
+      const fc = z.em ? EMER : (z.tint || FLUORO), fm = z.em ? EM.fill : 1;
+      // fillK: 재질별 채움 배율(userData.fillK, 0이면 채움 없음 — 2장 터널 벽은 늘 어둡게)
+      for (let p = 0; p < 2; p++) for (const m of z.mats[p]) m.emissive.copy(fc).multiplyScalar(z.fill * pb[p] * fm * (m.userData.fillK ?? 1));
+      z.applyLight();
       z.paintTubes(pb);
+    };
+    // 라이트만 다시(매 프레임 옮겨 다니는 라이트용: 재질·관은 건드리지 않음)
+    z.applyLight = () => {
+      if (!z.light) return;
+      const fc = z.em ? EMER : (z.tint || FLUORO);
+      z.light.intensity = z.baseI * (z.on ? z.level * z.k : 0) * (z.half ? 0.55 : 1) * (z.em ? EM.k : 1) * z.gain;
+      z.light.color.copy(fc);
+      if (z.em && z.emPos) z.light.position.copy(z.emPos);
+      else if (z.half && z.halfPos) z.light.position.copy(z.halfPos); else if (z.fullPos) z.light.position.copy(z.fullPos);
+      if (z.baseDist) z.light.distance = z.em && z.emDist ? z.emDist : z.baseDist;
     };
     z.paintTubes = pb => {
       for (const t of z.tubes) {
@@ -104,6 +110,9 @@ export function createKit(scene, o = {}) {
       setLevel(v) { z.level = Math.max(0, Math.min(1, v)); z.apply(); },  // 추가: 밝기 0..1
       setHalf(b) { z.half = !!b; z.apply(); },                           // 추가: 반쪽(part 1)만 끔(1장: 대합실 동쪽)
       isHalf() { return z.on && z.half; },                               // 추가: 절반 소등 중인가
+      isOff() { return !z.on || z.level * z.k * z.gain <= 0; },          // 추가: 지금 빛이 하나도 없음(깜빡임 포함)
+      bright() { return z.on ? z.level * z.k * z.gain * (z.half ? 0.55 : 1) : 0; },   // 추가: 지금 밝기 0..1(깜빡임·절반 포함)
+      setGain(v) { z.gain = Math.max(0, +v || 0); z.apply(); },          // 추가: 장이 거는 배율(게임의 level과 따로)
       get light() { return z.light; },
     };
     return z;
@@ -112,8 +121,9 @@ export function createKit(scene, o = {}) {
 
   // ───────── 재질 ─────────
   const matCache = new Map();
-  function zmat(zone, part, tname) {
-    const key = zone + '|' + part + '|' + tname;
+  // variant: 같은 구역·텍스처지만 따로 쓰는 재질(인스턴스 메시용 — 병합 메시와 한 재질을 같이 쓰면 그릴 때마다 셰이더 프로그램이 바뀜)
+  function zmat(zone, part, tname, variant = '') {
+    const key = zone + '|' + part + '|' + tname + (variant ? '|' + variant : '');
     let m = matCache.get(key);
     if (m) return m;
     const d = texDef(tname), t = tex(tname);
@@ -253,13 +263,15 @@ export function createKit(scene, o = {}) {
     return g;
   }
   // 따로 움직이거나 상호작용하는 물건: 자기만의 그룹으로
+  // 그 안에서 부른 halo(…)도 이 그룹의 번짐 메시 하나로(그룹과 함께 움직임)
   function solo(name, fn, o = {}) {
-    const prevT = target, prevZ = forceZone;
-    target = new Map(); forceZone = o.zone || null;
+    const prevT = target, prevZ = forceZone, prevH = haloQ;
+    target = new Map(); forceZone = o.zone || null; haloQ = newHaloQ();
     fn();
     const g = new THREE.Group(); g.name = name;
     buildBuckets(target, g, { group: g, occl: !!o.occl, noShadow: o.noShadow });
-    target = prevT; forceZone = prevZ;
+    if (haloQ.idx.length) g.add(haloMesh(haloQ, name));
+    target = prevT; forceZone = prevZ; haloQ = prevH;
     return g;
   }
   function interact(obj, id, label) {
@@ -278,7 +290,8 @@ export function createKit(scene, o = {}) {
   }
 
   // 발광면 둘레 번짐: 가산 혼합 판을 전부 모아 한 메시(한 draw call)로. 라이트를 늘리지 않고 어둠 속 색 포인트를 만든다
-  const haloQ = { pos: [], uv: [], col: [], idx: [] };
+  const newHaloQ = () => ({ pos: [], uv: [], col: [], idx: [] });
+  let haloQ = newHaloQ();
   function halo(kind, cx, cy, cz, w, h, hex, k = 1) {
     const F = FACE[kind], c = new THREE.Color(hex).multiplyScalar(k), base = haloQ.pos.length / 3;
     const n = F.n, r = F.r, u = F.u;
@@ -293,11 +306,13 @@ export function createKit(scene, o = {}) {
   haloMat.name = 'halo';
 
   // ───────── 형광등 관 ─────────
-  // kit.fixture(구역, x, y, z, alongX, part, tilt, em): 관 하나 자리. em = 비상등 모드에서도 켜지는 관(null이면 세 개에 하나)
+  // kit.fixture(구역, x, y, z, alongX, part, tilt, em, o): 관 하나 자리. em = 비상등 모드에서도 켜지는 관(null이면 세 개에 하나)
+  //   o = { group, dead, sick } (선택): group = 따로 움직이는 묶음 이름(buildTubes의 parents[group]에 붙음), dead·sick = 고장을 직접 정함(없으면 씨앗으로)
   const FIX = {}; for (const n of ZONES) FIX[n] = [];
-  const fixture = (zn, x, y, z, alongX = true, part = 0, tilt = 0, em = null) => FIX[zn].push({ x, y, z, alongX, part, tilt, em });
-  // 관 인스턴스를 만듦(구역 순서대로). dead = 고장 나 꺼진 관이 있을 수 있는 구역, seed = 고장·깜빡이는 관을 고르는 씨앗
-  function buildTubes({ dead = [], seed = 5 } = {}) {
+  const fixture = (zn, x, y, z, alongX = true, part = 0, tilt = 0, em = null, o = null) => FIX[zn].push({ x, y, z, alongX, part, tilt, em, o });
+  // 관 인스턴스를 만듦(구역 순서대로, 구역 안에서는 묶음마다 인스턴스 메시 하나). dead = 고장 나 꺼진 관이 있을 수 있는 구역, seed = 고장·깜빡이는 관을 고르는 씨앗,
+  // parents = { 묶음 이름: Object3D } (없으면 root). 씨앗은 묶음과 무관하게 구역 목록 순서대로 뽑음
+  function buildTubes({ dead = [], seed = 5, parents = {} } = {}) {
     const deadIn = new Set(dead);
     // 관은 160×90에서도 끊기지 않는 굵기(5cm × 16cm)
     const tubeGeo = new THREE.BoxGeometry(1.15, 0.05, 0.16), houseGeo = new THREE.BoxGeometry(1.25, 0.06, 0.22);
@@ -310,22 +325,28 @@ export function createKit(scene, o = {}) {
     let seedF = seed; const rf = () => (seedF = (seedF * 16807) % 2147483647) / 2147483647;
     for (const zn of ZONES) {
       const list = FIX[zn]; if (!list.length) continue;
-      const tubes = new THREE.InstancedMesh(tubeGeo, tubeMat, list.length), house = new THREE.InstancedMesh(houseGeo, zmat(zn, 0, 'fixture'), list.length);
-      tubes.name = 'tubes:' + zn; house.name = 'fixtures:' + zn;
-      list.forEach((f, i) => {
-        _e.set(f.alongX ? f.tilt : 0, f.alongX ? 0 : Math.PI / 2, f.alongX ? 0 : f.tilt, 'YXZ');
-        if (!f.alongX) _e.set(f.tilt, Math.PI / 2, 0, 'YXZ');
-        _q.setFromEuler(_e); _p.set(f.x, f.y, f.z);
-        _m.compose(_p, _q, _s); tubes.setMatrixAt(i, _m);
-        _p.y += 0.03; _m.compose(_p, _q, _s); house.setMatrixAt(i, _m);
-        tubes.setColorAt(i, FLUORO);
-        const r = rf();
-        Z[zn].tubes.push({ mesh: tubes, idx: i, i, part: f.part, em: f.em, dead: deadIn.has(zn) && r < 0.09, sick: r > 0.94, sickOff: false, sickNext: 1 + rf() * 5 });
-      });
-      tubes.instanceMatrix.needsUpdate = true; house.instanceMatrix.needsUpdate = true;
-      tubes.computeBoundingSphere(); house.computeBoundingSphere();
-      house.receiveShadow = true;
-      root.add(tubes, house);
+      const rs = list.map(() => { const r = rf(); return [r, 1 + rf() * 5]; });   // 관마다 [고장 씨앗, 처음 틱 시각] — 예전과 같은 순서로 뽑음
+      const groups = new Map();
+      list.forEach((f, i) => { const g = (f.o && f.o.group) || ''; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(i); });
+      for (const [g, idxs] of groups) {
+        const tubes = new THREE.InstancedMesh(tubeGeo, tubeMat, idxs.length), house = new THREE.InstancedMesh(houseGeo, zmat(zn, 0, 'fixture'), idxs.length);
+        tubes.name = 'tubes:' + zn + (g ? ':' + g : ''); house.name = 'fixtures:' + zn + (g ? ':' + g : '');
+        idxs.forEach((i, k) => {
+          const f = list[i];
+          _e.set(f.alongX ? f.tilt : 0, f.alongX ? 0 : Math.PI / 2, f.alongX ? 0 : f.tilt, 'YXZ');
+          if (!f.alongX) _e.set(f.tilt, Math.PI / 2, 0, 'YXZ');
+          _q.setFromEuler(_e); _p.set(f.x, f.y, f.z);
+          _m.compose(_p, _q, _s); tubes.setMatrixAt(k, _m);
+          _p.y += 0.03; _m.compose(_p, _q, _s); house.setMatrixAt(k, _m);
+          tubes.setColorAt(k, FLUORO);
+          const [r, sn] = rs[i], fo = f.o || {};
+          Z[zn].tubes.push({ mesh: tubes, idx: k, i, part: f.part, em: f.em, dead: fo.dead != null ? !!fo.dead : deadIn.has(zn) && r < 0.09, sick: fo.sick != null ? !!fo.sick : r > 0.94, sickOff: false, sickNext: sn });
+        });
+        tubes.instanceMatrix.needsUpdate = true; house.instanceMatrix.needsUpdate = true;
+        tubes.computeBoundingSphere(); house.computeBoundingSphere();
+        house.receiveShadow = true;
+        (parents[g] || root).add(tubes, house);
+      }
     }
   }
 
@@ -343,16 +364,18 @@ export function createKit(scene, o = {}) {
 
   // ───────── 마무리 ─────────
   // 모은 면을 메시로, 발광 번짐을 한 메시로, 모든 구역 조명을 한 번 칠함. 장 배치를 다 지은 뒤 한 번 부름
+  function haloMesh(q, name) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(q.pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(q.uv, 2));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(q.col, 3));
+    g.setIndex(q.idx); g.computeBoundingSphere();
+    const hm = new THREE.Mesh(g, haloMat); hm.name = name ? 'halos:' + name : 'halos'; hm.renderOrder = 3; hm.castShadow = hm.receiveShadow = false;
+    return hm;
+  }
   function finish() {
     buildBuckets(target, root);
-    { const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(haloQ.pos, 3));
-      g.setAttribute('uv', new THREE.Float32BufferAttribute(haloQ.uv, 2));
-      g.setAttribute('color', new THREE.Float32BufferAttribute(haloQ.col, 3));
-      g.setIndex(haloQ.idx); g.computeBoundingSphere();
-      const hm = new THREE.Mesh(g, haloMat); hm.name = 'halos'; hm.renderOrder = 3; hm.castShadow = hm.receiveShadow = false;
-      root.add(hm);
-    }
+    root.add(haloMesh(haloQ));
     for (const zn of ZONES) Z[zn].apply();
   }
 

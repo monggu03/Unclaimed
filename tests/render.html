@@ -10,16 +10,19 @@
 <canvas id="c" width="480" height="270"></canvas>
 <div id="info"></div>
 <script type="module">
-// Render 담당 테스트 장면: 어두운 복도 + 상자 + 사람 모양 기둥 + 벽 글씨 + CCTV 모니터.
-// World의 역이 아직 없으므로 여기서 직접 만든다. 조작은 window.T (아래).
+// Render 담당 테스트 장면 두 가지. 조작은 window.T (아래).
+//  (기본)        어두운 복도 + 상자 + 사람 모양 기둥 + 벽 글씨 + CCTV 모니터 (1장 손전등·합성·CCTV)
+//  ?scene=train  2장 '창에 비친 칸': 상자로 지은 3호차 객실(창 구멍 뚫린 벽, 좌석, 봉, 형광등) + 창 띠 유리 두 장 +
+//                레이어 3(반사 전용) 인물 + 밝은 객실·어두운 터널. 거울 세기·섬광·저해상도 안/밖·성능 비교(T.bench)
+//  ?scene=train&world=1  js/ch2/train.js가 있으면 그 buildWorld의 glass.S/N·mirrorPlanes()로 같은 확인
 import * as THREE from 'three';
 import { Renderer } from '../js/render.js';
 import { PALETTE } from '../js/const.js';
 
+const Q = new URLSearchParams(location.search);
+const MODE = Q.get('scene') === 'train' ? 'train' : 'corridor';
 const r = new Renderer(document.getElementById('c'));
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x06070a);
-scene.fog = new THREE.FogExp2(0x06070a, 0.075);
 r.setScene(scene);
 
 // ── 픽셀 텍스처 ──
@@ -34,32 +37,6 @@ function tex(w, h, draw, rep) {
 }
 const hex = n => '#' + n.toString(16).padStart(6, '0');
 const dots = (x, w, h, n, cols) => { for (let i = 0; i < n; i++) { x.fillStyle = cols[i % cols.length]; x.fillRect(rnd() * w | 0, rnd() * h | 0, 1, 1); } };
-const wallTile = (x, w, h) => {
-  x.fillStyle = hex(PALETTE.tile); x.fillRect(0, 0, w, h);
-  x.fillStyle = '#8f938d'; for (let i = 0; i < w; i += 8) x.fillRect(i, 0, 1, h); for (let j = 0; j < h; j += 8) x.fillRect(0, j, w, 1);
-  dots(x, w, h, 40, ['#a9ada6', '#c6c9c2', '#9b9f98']);
-  x.fillStyle = hex(PALETTE.line0); x.fillRect(0, 34, w, 6);          // 0호선 쑥색 띠
-  x.fillStyle = '#4a4740'; x.fillRect(0, h - 4, w, 4);
-  x.fillStyle = 'rgba(70,60,40,.35)'; x.fillRect(rnd() * 24 | 0, 44, 3, 14);
-};
-const TX = {
-  wall: tex(32, 64, wallTile, [10, 1]),
-  wallEnd: tex(32, 64, wallTile, [2, 1]),
-  floor: tex(32, 32, (x, w, h) => { x.fillStyle = hex(PALETTE.floor); x.fillRect(0, 0, w, h); x.fillStyle = '#5d5a55'; for (let i = 0; i < w; i += 16) x.fillRect(i, 0, 1, h); for (let j = 0; j < h; j += 16) x.fillRect(0, j, w, 1); dots(x, w, h, 70, ['#66635d', '#7a7770', '#57544f']); x.fillStyle = '#d8b13a'; x.fillRect(0, 30, w, 2); }, [2, 14]),
-  ceil: tex(16, 16, (x, w, h) => { x.fillStyle = '#3b3a38'; x.fillRect(0, 0, w, h); dots(x, w, h, 30, ['#343331', '#45443f']); }, [2, 14]),
-  box: tex(16, 16, (x, w, h) => { x.fillStyle = '#7a5e3c'; x.fillRect(0, 0, w, h); x.fillStyle = '#5e4729'; x.fillRect(0, 7, w, 2); dots(x, w, h, 24, ['#6d5333', '#8a6c47']); x.fillStyle = '#3a2c1b'; x.fillRect(0, 0, w, 1); x.fillRect(0, 0, 1, h); }),
-  person: tex(8, 8, (x, w, h) => { x.fillStyle = '#2a2a2e'; x.fillRect(0, 0, w, h); dots(x, w, h, 10, ['#232327', '#33333a']); }),
-  sign: tex(256, 128, (x, w, h) => {          // 역명판: 손전등으로 가까이 봐야 영문·한자가 읽힘
-    x.fillStyle = '#e9ebe4'; x.fillRect(0, 0, w, h);
-    x.fillStyle = hex(PALETTE.line0); x.fillRect(0, 0, w, 14); x.fillRect(0, h - 10, w, 10);
-    x.fillStyle = '#1d1f22'; x.font = 'bold 54px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
-    x.fillText('솔고개', w / 2, 56);
-    x.font = '13px sans-serif'; x.fillText('Solgogae', w / 2 - 34, 100); x.fillText('松峴', w / 2 + 44, 100);
-    x.fillStyle = '#ffffff'; x.font = 'bold 10px sans-serif'; x.fillText('0', 14, 7);
-  }),
-  exit: tex(64, 24, (x, w, h) => { x.fillStyle = hex(PALETTE.sign); x.fillRect(0, 0, w, h); x.fillStyle = '#e8f5ea'; x.font = 'bold 15px sans-serif'; x.textBaseline = 'middle'; x.fillText('출구 →', 8, 13); }),
-  notice: tex(64, 80, (x, w, h) => { x.fillStyle = '#d8d2bd'; x.fillRect(0, 0, w, h); x.fillStyle = '#222'; x.font = 'bold 11px sans-serif'; x.fillText('점검 중', 12, 16); x.font = '7px sans-serif'; for (let i = 0; i < 7; i++) x.fillRect(6, 26 + i * 7, 30 + rnd() * 22 | 0, 2); x.fillStyle = '#b2281e'; x.fillRect(42, 64, 14, 10); }),
-};
 const phong = (map, extra) => new THREE.MeshPhongMaterial(Object.assign({ map, shininess: 0, specular: 0x000000 }, extra || {}));
 const occ = [];
 function box(cx, cy, cz, sx, sy, sz, mat, isOcc = true) {
@@ -70,56 +47,395 @@ function plane(w, h, mat, pos, rotY = 0, rotX = 0) {
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat); m.position.set(...pos); m.rotation.set(rotX, rotY, 0, 'YXZ');
   m.receiveShadow = true; scene.add(m); return m;
 }
+// 두 모서리로 상자(월드 좌표)
+const boxAB = (x0, y0, z0, x1, y1, z1, mat, isOcc = true) => box((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, Math.abs(x1 - x0), Math.abs(y1 - y0), Math.abs(z1 - z0), mat, isOcc);
 
-// ── 복도: x -2..2, z 3..-26, 높이 3 ──
-const L = 29, ZC = (3 - 26) / 2;
-plane(4, L, phong(TX.floor), [0, 0, ZC], 0, -Math.PI / 2);
-plane(4, L, phong(TX.ceil), [0, 3, ZC], 0, Math.PI / 2);
-box(-2.1, 1.5, ZC, 0.2, 3, L, phong(TX.wall));
-box(2.1, 1.5, ZC, 0.2, 3, L, phong(TX.wall));
-box(0, 1.5, -26.1, 4.4, 3, 0.2, phong(TX.wallEnd));
-box(0, 1.5, 3.1, 4.4, 3, 0.2, phong(TX.wallEnd));
-plane(1.6, 0.8, phong(TX.sign), [-1.99, 1.7, -2.6], Math.PI / 2);   // 왼쪽 벽 역명판
-plane(0.9, 0.34, new THREE.MeshBasicMaterial({ map: TX.exit }), [0, 2.55, -25.98]); // 끝 벽 초록 출구 표지(발광)
-plane(0.42, 0.52, phong(TX.notice), [1.99, 1.4, -7.2], -Math.PI / 2);
-// 상자들
-const boxM = phong(TX.box);
-box(1.55, 0.3, -4.2, 0.6, 0.6, 0.6, boxM); box(1.5, 0.85, -4.3, 0.5, 0.5, 0.5, boxM);
-box(-1.5, 0.35, -7.5, 0.7, 0.7, 0.9, boxM);
-box(0.3, 1.0, -12, 1.3, 2.0, 0.8, boxM);    // 가림막(뒤의 기둥 C를 가림)
-box(1.4, 0.4, -17, 0.8, 0.8, 0.8, boxM); box(-1.2, 0.3, -21, 0.6, 0.6, 0.6, boxM);
-// 사람 모양 기둥
-const personM = phong(TX.person);
 const people = {};
-function person(name, x, z, h = 1.7) {
-  const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.23, h * 0.8, 8), personM); body.position.y = h * 0.4;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), personM); head.position.y = h * 0.8 + 0.1;
-  body.castShadow = body.receiveShadow = head.castShadow = head.receiveShadow = true;
-  g.add(body, head); g.position.set(x, 0, z); scene.add(g);
-  people[name] = { g, head: new THREE.Vector3(x, h * 0.8 + 0.1, z), center: new THREE.Vector3(x, h * 0.5, z) };
+let ambient = null, fluoro = null;
+const D = Math.PI / 180;
+const cam = r.camera;
+const extraT = {};
+
+// ═════════════ 복도 (1장 손전등·합성·CCTV) ═════════════
+function buildCorridor() {
+  scene.background = new THREE.Color(0x06070a);
+  scene.fog = new THREE.FogExp2(0x06070a, 0.075);
+  const wallTile = (x, w, h) => {
+    x.fillStyle = hex(PALETTE.tile); x.fillRect(0, 0, w, h);
+    x.fillStyle = '#8f938d'; for (let i = 0; i < w; i += 8) x.fillRect(i, 0, 1, h); for (let j = 0; j < h; j += 8) x.fillRect(0, j, w, 1);
+    dots(x, w, h, 40, ['#a9ada6', '#c6c9c2', '#9b9f98']);
+    x.fillStyle = hex(PALETTE.line0); x.fillRect(0, 34, w, 6);          // 0호선 쑥색 띠
+    x.fillStyle = '#4a4740'; x.fillRect(0, h - 4, w, 4);
+    x.fillStyle = 'rgba(70,60,40,.35)'; x.fillRect(rnd() * 24 | 0, 44, 3, 14);
+  };
+  const TX = {
+    wall: tex(32, 64, wallTile, [10, 1]),
+    wallEnd: tex(32, 64, wallTile, [2, 1]),
+    floor: tex(32, 32, (x, w, h) => { x.fillStyle = hex(PALETTE.floor); x.fillRect(0, 0, w, h); x.fillStyle = '#5d5a55'; for (let i = 0; i < w; i += 16) x.fillRect(i, 0, 1, h); for (let j = 0; j < h; j += 16) x.fillRect(0, j, w, 1); dots(x, w, h, 70, ['#66635d', '#7a7770', '#57544f']); x.fillStyle = '#d8b13a'; x.fillRect(0, 30, w, 2); }, [2, 14]),
+    ceil: tex(16, 16, (x, w, h) => { x.fillStyle = '#3b3a38'; x.fillRect(0, 0, w, h); dots(x, w, h, 30, ['#343331', '#45443f']); }, [2, 14]),
+    box: tex(16, 16, (x, w, h) => { x.fillStyle = '#7a5e3c'; x.fillRect(0, 0, w, h); x.fillStyle = '#5e4729'; x.fillRect(0, 7, w, 2); dots(x, w, h, 24, ['#6d5333', '#8a6c47']); x.fillStyle = '#3a2c1b'; x.fillRect(0, 0, w, 1); x.fillRect(0, 0, 1, h); }),
+    person: tex(8, 8, (x, w, h) => { x.fillStyle = '#2a2a2e'; x.fillRect(0, 0, w, h); dots(x, w, h, 10, ['#232327', '#33333a']); }),
+    sign: tex(256, 128, (x, w, h) => {          // 역명판: 손전등으로 가까이 봐야 영문·한자가 읽힘
+      x.fillStyle = '#e9ebe4'; x.fillRect(0, 0, w, h);
+      x.fillStyle = hex(PALETTE.line0); x.fillRect(0, 0, w, 14); x.fillRect(0, h - 10, w, 10);
+      x.fillStyle = '#1d1f22'; x.font = 'bold 54px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+      x.fillText('솔고개', w / 2, 56);
+      x.font = '13px sans-serif'; x.fillText('Solgogae', w / 2 - 34, 100); x.fillText('松峴', w / 2 + 44, 100);
+      x.fillStyle = '#ffffff'; x.font = 'bold 10px sans-serif'; x.fillText('0', 14, 7);
+    }),
+    exit: tex(64, 24, (x, w, h) => { x.fillStyle = hex(PALETTE.sign); x.fillRect(0, 0, w, h); x.fillStyle = '#e8f5ea'; x.font = 'bold 15px sans-serif'; x.textBaseline = 'middle'; x.fillText('출구 →', 8, 13); }),
+    notice: tex(64, 80, (x, w, h) => { x.fillStyle = '#d8d2bd'; x.fillRect(0, 0, w, h); x.fillStyle = '#222'; x.font = 'bold 11px sans-serif'; x.fillText('점검 중', 12, 16); x.font = '7px sans-serif'; for (let i = 0; i < 7; i++) x.fillRect(6, 26 + i * 7, 30 + rnd() * 22 | 0, 2); x.fillStyle = '#b2281e'; x.fillRect(42, 64, 14, 10); }),
+  };
+  // ── 복도: x -2..2, z 3..-26, 높이 3 ──
+  const L = 29, ZC = (3 - 26) / 2;
+  plane(4, L, phong(TX.floor), [0, 0, ZC], 0, -Math.PI / 2);
+  plane(4, L, phong(TX.ceil), [0, 3, ZC], 0, Math.PI / 2);
+  box(-2.1, 1.5, ZC, 0.2, 3, L, phong(TX.wall));
+  box(2.1, 1.5, ZC, 0.2, 3, L, phong(TX.wall));
+  box(0, 1.5, -26.1, 4.4, 3, 0.2, phong(TX.wallEnd));
+  box(0, 1.5, 3.1, 4.4, 3, 0.2, phong(TX.wallEnd));
+  plane(1.6, 0.8, phong(TX.sign), [-1.99, 1.7, -2.6], Math.PI / 2);   // 왼쪽 벽 역명판
+  plane(0.9, 0.34, new THREE.MeshBasicMaterial({ map: TX.exit }), [0, 2.55, -25.98]); // 끝 벽 초록 출구 표지(발광)
+  plane(0.42, 0.52, phong(TX.notice), [1.99, 1.4, -7.2], -Math.PI / 2);
+  // 상자들
+  const boxM = phong(TX.box);
+  box(1.55, 0.3, -4.2, 0.6, 0.6, 0.6, boxM); box(1.5, 0.85, -4.3, 0.5, 0.5, 0.5, boxM);
+  box(-1.5, 0.35, -7.5, 0.7, 0.7, 0.9, boxM);
+  box(0.3, 1.0, -12, 1.3, 2.0, 0.8, boxM);    // 가림막(뒤의 기둥 C를 가림)
+  box(1.4, 0.4, -17, 0.8, 0.8, 0.8, boxM); box(-1.2, 0.3, -21, 0.6, 0.6, 0.6, boxM);
+  // 사람 모양 기둥
+  const personM = phong(TX.person);
+  function person(name, x, z, h = 1.7) {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.23, h * 0.8, 8), personM); body.position.y = h * 0.4;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), personM); head.position.y = h * 0.8 + 0.1;
+    body.castShadow = body.receiveShadow = head.castShadow = head.receiveShadow = true;
+    g.add(body, head); g.position.set(x, 0, z); scene.add(g);
+    people[name] = { g, head: new THREE.Vector3(x, h * 0.8 + 0.1, z), center: new THREE.Vector3(x, h * 0.5, z) };
+  }
+  person('A', 0.6, -4.5); person('B', -0.8, -8.5); person('C', 0.3, -14); person('D', -1.1, -19, 1.85);
+  // 먼 형광등 하나(장면 쪽 라이트 세기 예시: PointLight 칸델라, decay 2)
+  plane(1.2, 0.08, new THREE.MeshBasicMaterial({ color: PALETTE.fluoro }), [0, 2.97, -18], 0, Math.PI / 2);
+  fluoro = new THREE.PointLight(PALETTE.fluoro, 9, 10, 2); fluoro.position.set(0, 2.7, -18); scene.add(fluoro);
+  ambient = new THREE.AmbientLight(0x5a6688, 0.3); scene.add(ambient);
+  // 책상 + CCTV 모니터 (오른쪽, 출발점 옆)
+  box(1.6, 0.39, 0.6, 0.8, 0.78, 1.4, phong(TX.box, { color: 0x777777 }));
+  box(1.75, 1.03, 0.6, 0.12, 0.5, 0.62, new THREE.MeshPhongMaterial({ color: 0x1c1c1e, shininess: 0, specular: 0 }));
+  const monitorMesh = plane(0.52, 0.2925, new THREE.MeshBasicMaterial({ color: 0xffffff }), [1.685, 1.04, 0.6], -Math.PI / 2);
+  r.setOccluders(occ);
+  r.setupCCTV([
+    { ch: 1, label: '출발점', pos: [1.8, 2.7, 2.8], target: [-0.5, 0.6, -6], fov: 62 },
+    { ch: 2, label: '복도 끝에서', pos: [-1.8, 2.7, -24], target: [0.2, 0.7, -10], fov: 60 },
+    { ch: 3, label: '가림막 뒤', pos: [1.8, 2.7, -10.5], target: [-0.6, 0.4, -17], fov: 48 },
+    { ch: 5, label: '책상', pos: [-1.8, 2.7, -2.5], target: [1.4, 0.8, 0.6], fov: 70 },
+  ], monitorMesh);
+  cam.position.set(0, 1.6, 1.8);
+  r.flashlight.on = true; r.snap();
+  Object.assign(extraT, {
+    probe() {
+      const o = {};
+      for (const k in people) o[k] = { lit: +r.inFlashlight(people[k].head, 0.2).toFixed(2), seen: +r.onScreen(people[k].center, 0.3).toFixed(2), cctv2: +r.onCCTV(people[k].center, 2).toFixed(2) };
+      return JSON.stringify(o);
+    },
+  });
 }
-person('A', 0.6, -4.5); person('B', -0.8, -8.5); person('C', 0.3, -14); person('D', -1.1, -19, 1.85);
-// 먼 형광등 하나(장면 쪽 라이트 세기 예시: PointLight 칸델라, decay 2)
-const tube = plane(1.2, 0.08, new THREE.MeshBasicMaterial({ color: PALETTE.fluoro }), [0, 2.97, -18], 0, Math.PI / 2);
-const fluoro = new THREE.PointLight(PALETTE.fluoro, 9, 10, 2); fluoro.position.set(0, 2.7, -18); scene.add(fluoro);
-const ambient = new THREE.AmbientLight(0x5a6688, 0.3); scene.add(ambient);
-// 책상 + CCTV 모니터 (오른쪽, 출발점 옆)
-box(1.6, 0.39, 0.6, 0.8, 0.78, 1.4, phong(TX.box, { color: 0x777777 }));
-box(1.75, 1.03, 0.6, 0.12, 0.5, 0.62, new THREE.MeshPhongMaterial({ color: 0x1c1c1e, shininess: 0, specular: 0 }));
-const monitorMesh = plane(0.52, 0.2925, new THREE.MeshBasicMaterial({ color: 0xffffff }), [1.685, 1.04, 0.6], -Math.PI / 2);
-r.setOccluders(occ);
-r.setupCCTV([
-  { ch: 1, label: '출발점', pos: [1.8, 2.7, 2.8], target: [-0.5, 0.6, -6], fov: 62 },
-  { ch: 2, label: '복도 끝에서', pos: [-1.8, 2.7, -24], target: [0.2, 0.7, -10], fov: 60 },
-  { ch: 3, label: '가림막 뒤', pos: [1.8, 2.7, -10.5], target: [-0.6, 0.4, -17], fov: 48 },
-  { ch: 5, label: '책상', pos: [-1.8, 2.7, -2.5], target: [1.4, 0.8, 0.6], fov: 70 },
-], monitorMesh);
+
+// ═════════════ 2장 3호차 객실 + 창에 비친 칸 ═════════════
+async function buildTrain() {
+  const { TRAIN, ANCHORS } = await import('../js/ch2/data.js');
+  let props = null;
+  try { props = await import('../js/props.js'); if (props.loadFigureAssets) await props.loadFigureAssets(undefined, { timeoutMs: 8000 }); } catch (e) { console.warn('props 없음', e); props = null; }
+  scene.background = new THREE.Color(0x020203);
+  const F = TRAIN.floorY, C = TRAIN.ceilY, Z = TRAIN.z, car = TRAIN.cars.c3, X0 = car.x0, X1 = car.x1;
+  const WY0 = F + TRAIN.windows.y0, WY1 = F + TRAIN.windows.y1;          // 창 띠 y -5.05 ~ -4.2
+  const TX = {
+    wall: tex(32, 32, (x, w, h) => { x.fillStyle = '#cdc6b2'; x.fillRect(0, 0, w, h); dots(x, w, h, 40, ['#c2bba7', '#d6d0bd', '#bdb6a1']); x.fillStyle = '#b3ac98'; x.fillRect(0, 0, 1, h); }, [18, 1]),
+    lower: tex(32, 16, (x, w, h) => { x.fillStyle = '#9a9483'; x.fillRect(0, 0, w, h); dots(x, w, h, 30, ['#8f897a', '#a49e8d']); x.fillStyle = hex(PALETTE.line0); x.fillRect(0, 1, w, 2); }, [18, 1]),
+    floor: tex(32, 32, (x, w, h) => { x.fillStyle = '#585c5e'; x.fillRect(0, 0, w, h); dots(x, w, h, 90, ['#4f5355', '#62676a', '#545759']); x.fillStyle = '#8c8a5a'; x.fillRect(0, 0, w, 1); }, [18, 3]),
+    ceil: tex(32, 32, (x, w, h) => { x.fillStyle = '#dad7cd'; x.fillRect(0, 0, w, h); x.fillStyle = '#c4c1b6'; x.fillRect(0, 0, w, 1); x.fillRect(0, 16, w, 1); dots(x, w, h, 20, ['#cfccc2']); }, [18, 3]),
+    seat: tex(16, 16, (x, w, h) => { x.fillStyle = '#3d4f78'; x.fillRect(0, 0, w, h); for (let i = 0; i < w; i += 4) { x.fillStyle = '#34446a'; x.fillRect(i, 0, 1, h); } dots(x, w, h, 26, ['#485c88', '#2f3e62', '#c49a3a']); }, [6, 1]),
+    door: tex(16, 32, (x, w, h) => { x.fillStyle = '#a5a497'; x.fillRect(0, 0, w, h); dots(x, w, h, 20, ['#9a998d', '#b0afa2']); x.fillStyle = '#6e6d64'; x.fillRect(w - 1, 0, 1, h); }),
+    tunnel: tex(32, 32, (x, w, h) => { x.fillStyle = '#34322d'; x.fillRect(0, 0, w, h); dots(x, w, h, 120, ['#2c2a26', '#3d3a34', '#28261f']); x.fillStyle = '#1e1d1a'; x.fillRect(0, 10, w, 2); x.fillRect(0, 13, w, 1); }, [40, 2]),
+    steel: tex(4, 4, (x, w, h) => { x.fillStyle = '#a8acae'; x.fillRect(0, 0, w, h); x.fillStyle = '#c9cdcf'; x.fillRect(0, 0, w, 1); }),
+    paper: tex(16, 16, (x, w, h) => { x.fillStyle = '#d8d3c0'; x.fillRect(0, 0, w, h); x.fillStyle = '#555'; for (let i = 2; i < 14; i += 2) x.fillRect(2, i, 6 + (i * 7) % 6, 1); }),
+  };
+  const M = { wall: phong(TX.wall), lower: phong(TX.lower), floor: phong(TX.floor), ceil: phong(TX.ceil), seat: phong(TX.seat), door: phong(TX.door), tunnel: phong(TX.tunnel), steel: phong(TX.steel), paper: phong(TX.paper) };
+  const cabX = X0 + TRAIN.cabDepth;                        // 뒤 운전실 뒷벽(x 5.7)
+  // 바닥·천장·끝 벽
+  boxAB(X0, F - 0.1, Z.outS, X1, F, Z.outN, M.floor);
+  boxAB(X0, C, Z.outS, X1, C + 0.1, Z.outN, M.ceil);
+  boxAB(cabX - 0.1, F, Z.inS, cabX, C, Z.inN, M.wall);
+  boxAB(X1 - 0.05, F, Z.inS, X1, C, Z.inN, M.wall);
+  boxAB(X1 - 0.06, F, Z.aisle - 0.4, X1 - 0.05, F + 1.9, Z.aisle + 0.4, M.door, false);   // 연결문(그림만)
+  // 형광등 줄 2개(발광)
+  const tubeM = new THREE.MeshBasicMaterial({ color: 0xf2f6ff });
+  for (const z of [33.1, 34.2]) boxAB(cabX + 0.3, C - 0.04, z - 0.07, X1 - 0.3, C, z + 0.07, tubeM, false);
+  // 창 구멍(로컬 x): 6인석 위 2장씩, 노약자석 위 1장, 문 위쪽 유리 2장
+  const holes = [];
+  for (const [a, b] of TRAIN.benches) holes.push([a + 0.075, a + 1.275], [b - 1.275, b - 0.075]);
+  holes.push([TRAIN.endBenches[1][0] + 0.075, TRAIN.endBenches[1][1] - 0.075]);
+  for (const d of TRAIN.doors) holes.push([d - 0.55, d - 0.05], [d + 0.05, d + 0.55]);
+  holes.sort((p, q) => p[0] - q[0]);
+  const sideWall = (za, zb) => {
+    boxAB(cabX, F, za, X1, WY0, zb, M.lower);
+    boxAB(cabX, WY1, za, X1, C, zb, M.wall);
+    let x = cabX;
+    for (const [a, b] of holes) { if (X0 + a > x + 0.005) boxAB(x, WY0, za, X0 + a, WY1, zb, M.wall); x = X0 + b; }
+    if (X1 > x + 0.005) boxAB(x, WY0, za, X1, WY1, zb, M.wall);
+    // 문짝(벽 안쪽 면에 붙은 판, 위쪽 유리 자리는 비움)
+    const zi = za < Z.aisle ? zb : za, dz = za < Z.aisle ? 0.012 : -0.012;
+    for (const d of TRAIN.doors) {
+      const x0 = X0 + d - 0.65, x1 = X0 + d + 0.65;
+      boxAB(x0, F, zi, x1, WY0, zi + dz, M.door, false);
+      boxAB(x0, WY1, zi, x1, F + TRAIN.doorH, zi + dz, M.door, false);
+      boxAB(x0, WY0, zi, x0 + 0.1, WY1, zi + dz, M.door, false); boxAB(x1 - 0.1, WY0, zi, x1, WY1, zi + dz, M.door, false);
+      boxAB(X0 + d - 0.05, WY0, zi, X0 + d + 0.05, WY1, zi + dz, M.door, false);
+    }
+  };
+  sideWall(Z.outS, Z.inS); sideWall(Z.inN, Z.outN);
+  // 좌석(6인석 3개 + 노약자석 1개, 양쪽)
+  const S = TRAIN.seat;
+  for (const [a, b] of [...TRAIN.benches, TRAIN.endBenches[1]]) for (const s of [0, 1]) {
+    const zw = s ? Z.inN : Z.inS, zf = s ? Z.inN - S.d : Z.inS + S.d, zb = s ? Z.inN - 0.1 : Z.inS + 0.1;
+    boxAB(X0 + a, F, zw, X0 + b, F + S.h, zf, M.seat);
+    boxAB(X0 + a, F + S.h, zw, X0 + b, F + S.back, zb, M.seat);
+    boxAB(X0 + a - 0.04, F, zw, X0 + a, F + 0.9, zf, M.steel, false);      // 팔걸이 봉
+  }
+  // 손잡이 봉(가로) + 세로 봉
+  for (const z of TRAIN.poles.z) boxAB(cabX, F + TRAIN.poles.y - 0.015, z - 0.015, X1, F + TRAIN.poles.y + 0.015, z + 0.015, M.steel, false);
+  for (const [a, b] of TRAIN.benches) for (const z of TRAIN.poles.z) for (const x of [a, b]) boxAB(X0 + x - 0.02, F, z - 0.02, X0 + x + 0.02, C, z + 0.02, M.steel, false);
+  // 실제 물건(레이어 0): 좌석 위 신문
+  boxAB(12.3, F + S.h, 32.4, 12.7, F + S.h + 0.02, 32.65, M.paper);
+  // 바깥: 터널 벽(남 z 32, 북 z 36)·선로 바닥·천장, 어둡게
+  // (이름을 붙여 합치지 않음: 실제 월드도 터널 벽은 남·북 따로 — 거울 패스에서 객실 판 밖이라 통째로 빠지는지 확인)
+  const tun = [boxAB(-40, -7.2, 31.6, 80, -3.2, 32.0, M.tunnel), boxAB(-40, -7.2, 36.0, 80, -3.2, 36.4, M.tunnel),
+               boxAB(-40, -7.3, 31.6, 80, -7.2, 36.4, M.tunnel), boxAB(-40, -3.2, 31.6, 80, -3.1, 36.4, M.tunnel)];
+  tun.forEach((t, i) => { t.name = 'tunnel' + i; });
+  // 조명: 칸 가운데 PointLight 1개 + 앰비언트(아주 약하게), 터널 등 하나(바깥, 어둡게)
+  const mid = (cabX + X1) / 2;
+  fluoro = new THREE.PointLight(0xeef2ff, 14, TRAIN.light.dist, 2); fluoro.position.set(mid, TRAIN.light.y, Z.aisle); scene.add(fluoro);
+  ambient = new THREE.AmbientLight(0x8a93a8, 0.6); scene.add(ambient);
+  const tunnelLamp = new THREE.PointLight(0xffd9a0, 0.6, 6, 2); tunnelLamp.position.set(30, -4.0, 35.8); scene.add(tunnelLamp);
+
+  // 창 띠 유리 두 장(칸 길이 18m × 0.85m, 벽 안쪽 면에서 1cm 바깥) — 월드가 줄 메시와 같은 모양. 기본 재질만 줌(render가 바꿈)
+  const gH = WY1 - WY0, gY = (WY0 + WY1) / 2;
+  const glassS = plane(X1 - X0, gH, new THREE.MeshBasicMaterial({ color: 0x223344 }), [(X0 + X1) / 2, gY, Z.inS - 0.01], 0);
+  const glassN = plane(X1 - X0, gH, new THREE.MeshBasicMaterial({ color: 0x223344 }), [(X0 + X1) / 2, gY, Z.inN + 0.01], Math.PI);
+  glassS.name = 'glass.S'; glassN.name = 'glass.N';
+  const planes = [
+    { side: 'S', mesh: glassS, plane: new THREE.Plane(new THREE.Vector3(0, 0, 1), -Z.inS), inner: new THREE.Plane(new THREE.Vector3(0, 0, -1), Z.outN) },
+    { side: 'N', mesh: glassN, plane: new THREE.Plane(new THREE.Vector3(0, 0, -1), Z.inN), inner: new THREE.Plane(new THREE.Vector3(0, 0, 1), -Z.outS) },
+  ];
+
+  // 반사 전용 인물(레이어 3)
+  const fig = (kind, opts) => { try { return props ? props.makeFigure(kind, opts) : null; } catch (e) { console.warn('makeFigure', kind, e.message); return null; } };
+  const toLayer = (o, n) => { if (o.userData && typeof o.userData.setLayer === 'function') o.userData.setLayer(n); else o.traverse(c => c.layers.set(n)); };
+  const placeFig = (o, p, yaw) => { o.position.set(p[0], p[1], p[2]); o.rotation.y = yaw; scene.add(o); return o; };
+  const ghosts = {};
+  const pillar = (h, col) => { const g = new THREE.Group(); const m = phong(null, { color: col }); const b = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, h * 0.8, 8), m); b.position.y = h * 0.4; const hd = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), m); hd.position.y = h * 0.8 + 0.1; g.add(b, hd); return g; };
+  let father = fig('senior');
+  if (father && typeof father.userData.setPose === 'function') { try { father.userData.setPose('seated'); } catch (e) {} }
+  // 남쪽 좌석, 북쪽을 봄. 앵커(fatherC3 x 16.33)는 지우 바로 뒤라 반사에서 지우 몸에 가리기 쉬워, 시험 장면에선 한 자리 옆(17.65)
+  ghosts.father = placeFig(father || pillar(1.25, 0x3b4252), [17.65, ANCHORS.fatherC3[1], ANCHORS.fatherC3[2]], Math.PI);
+  ghosts.passenger = placeFig(fig('seated', { faceless: true }) || pillar(1.25, 0x6a5a4a), [9.9, F, 34.78], 0);  // 북쪽 좌석, 남쪽을 봄
+  ghosts.guest = placeFig(fig('guest') || pillar(1.9, 0x000000), [14.7, F, 32.95], Math.PI);         // 뒤에 선 것(검정 = 반사 속 구멍)
+  let crew = fig('crew') || fig('passenger') || pillar(1.7, 0x2a3040);
+  ghosts.crew = placeFig(crew, [13, F, Z.aisle], Math.PI);                                            // 지우의 반사(플레이어 자리·yaw)
+  for (const k in ghosts) toLayer(ghosts[k], r.layers.mirror);
+
+  // worldkit처럼 정적 상자를 재질별로 합침(드로콜 수를 실제 월드와 비슷하게). ?merge=0이면 상자마다 따로
+  if (Q.get('merge') !== '0') {
+    const { mergeGeometries } = await import('../vendor/jsm/utils/BufferGeometryUtils.js');
+    const byMat = new Map(), occSet = new Set(occ);
+    for (const o of [...scene.children]) {
+      if (!o.isMesh || !o.geometry.isBufferGeometry || o.name) continue;
+      const k = o.material.uuid + (occSet.has(o) ? ':o' : '');
+      if (!byMat.has(k)) byMat.set(k, { mat: o.material, occ: occSet.has(o), list: [] });
+      o.updateMatrixWorld(); byMat.get(k).list.push(o);
+    }
+    occ.length = 0;
+    for (const { mat, occ: isOcc, list } of byMat.values()) {
+      if (list.length < 2) { if (isOcc) occ.push(list[0]); continue; }
+      const geo = mergeGeometries(list.map(o => o.geometry.clone().applyMatrix4(o.matrixWorld)));
+      const mm = new THREE.Mesh(geo, mat); mm.castShadow = mm.receiveShadow = true; scene.add(mm);
+      for (const o of list) { scene.remove(o); o.geometry.dispose(); }
+      if (isOcc) occ.push(mm);
+    }
+  }
+  r.setOccluders(occ);
+  const mir = {};
+  function mirrorsOn(on, res, src = planes) {
+    for (const p of src) {
+      if (on) mir[p.side] = r.addMirror({ id: 'glass' + p.side, mesh: p.mesh, plane: p.plane, clip: p.inner, res: res || undefined });
+      else r.removeMirror('glass' + p.side);
+    }
+    return r.mirrors().map(m => m.id).join(',');
+  }
+  mirrorsOn(true);
+  cam.position.set(13, F + 1.6, Z.aisle); cam.rotation.set(0, Math.PI, 0, 'YXZ');
+  r.flashlight.on = false; r.snap();
+
+  Object.assign(extraT, {
+    TRAIN, ANCHORS, ghosts, planes, glass: { S: glassS, N: glassN },
+    mirror: mirrorsOn,
+    str(v, side) { for (const s of side ? [side] : ['S', 'N']) r.setMirrorStrength('glass' + s, v); return JSON.stringify(r.mirrors().map(m => [m.id, m.strength])); },
+    // 게임(rig)이 하는 대로: 섬광 번짐 + 반사 세기 0.12초에 0 / 거두면 0.6초에 1
+    glare(side, on, base = 1) { r.setMirrorStrength('glass' + side, on ? 0 : base, on ? 0.12 : 0.6); return r.glare('glass' + side, on); },
+    // 플레이어 자리: 카메라 + 지우의 반사(crew)가 같이
+    at(x, z, yaw = 180, pitch = 0, eye = 1.6) {
+      cam.position.set(x, F + eye, z); cam.rotation.set(pitch * D, yaw * D, 0, 'YXZ');
+      ghosts.crew.position.set(x, F, z); ghosts.crew.rotation.y = yaw * D;
+      r.snap(); return 'at';
+    },
+    hit() { const h = r.centerHit([glassS, glassN], 6); return h ? h.name : null; },
+    // 레이어·패스 점검
+    checks() {
+      const L = r.layers, out = [];
+      const ok = (name, v) => out.push({ name, ok: !!v });
+      ok('main cam sees 0', r.camera.layers.isEnabled(0));
+      ok('main cam sees 2', r.camera.layers.isEnabled(L.eye));
+      ok('main cam not 3', !r.camera.layers.isEnabled(L.mirror));
+      const m = [...r._mirrors.values()][0];
+      ok('mirror cam 0|2|3', m && m.cam.layers.mask === (1 | (1 << L.eye) | (1 << L.mirror)));
+      ok('glass material replaced', glassS.material.name === 'mirrorBack' && glassS.children.some(c => c.name === 'mirrorFront'));
+      ok('glass no shadow', glassS.castShadow === false);
+      ok('clipping plane count fixed', r.renderer.clippingPlanes.length === 2);
+      // mirrorPos = CH2 §3.4 (남 64.5 − z, 북 70.1 − z)
+      const p = new THREE.Vector3(16.33, -4.8, 32.5);
+      ok('mirrorPos S', Math.abs(r.mirrorPos(p, 'glassS').z - (64.5 - 32.5)) < 1e-6);
+      ok('mirrorPos N', Math.abs(r.mirrorPos(p, 'glassN').z - (70.1 - 32.5)) < 1e-6);
+      // 법선을 반대로 줘도 객실 쪽으로 맞춤
+      const flipped = planes[0].plane.clone().negate();
+      r.addMirror({ id: 'glassS', mesh: glassS, plane: flipped, clip: planes[0].inner });
+      r._tickMirrors(0);
+      ok('plane orientation (flipped input)', [...r._mirrors.values()].find(m => m.id === 'glassS').pl.normal.z > 0.99);
+      r.addMirror({ id: 'glassS', mesh: glassS, plane: planes[0].plane, clip: planes[0].inner });
+      // centerHit: 창 사이 기둥 → null, 창 → 그 유리, 6m 밖 → null
+      const save = [cam.position.clone(), cam.rotation.clone()];
+      extraT.at(13.0, Z.aisle, 180, -4); ok('centerHit pillar → null', r.centerHit([glassS, glassN]) === null);
+      extraT.at(16.9, Z.aisle, 180, -6); ok('centerHit window → N', r.centerHit([glassS, glassN]) === glassN);
+      extraT.at(16.9, Z.aisle, 0, -6); ok('centerHit window → S', r.centerHit([glassS, glassN]) === glassS);
+      ok('centerHit maxDist', r.centerHit([glassS, glassN], 0.5) === null);
+      cam.position.copy(save[0]); cam.rotation.copy(save[1]); r.snap();
+      // 지우면 원래 재질로
+      const orig = new THREE.MeshBasicMaterial(), gm = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), orig); scene.add(gm);
+      r.addMirror({ id: 'tmp', mesh: gm }); const had = gm.material !== orig;
+      r.removeMirror('tmp'); ok('removeMirror restores', had && gm.material === orig && gm.children.length === 0);
+      scene.remove(gm);
+      for (const c of extraT.checks2()) out.push(c);
+      return out;
+    },
+    // 수정 1라운드: 번갈아 그리기·세기 문턱·noMirror·상태 되돌림(예외 포함)·미리 컴파일·번쩍·되살아남
+    checks2() {
+      const out = [], ok = (name, v, info) => out.push({ name, ok: !!v, info });
+      const R = r.renderer, st = () => Object.assign({}, r.mirrorStats);
+      const frame = (dt = 1 / 60) => { R.info.reset(); r.render(dt, 1); return st(); };
+      const save = [cam.position.clone(), cam.rotation.clone(), r.flashlight.on, r.mirrorAlternate];
+      r.flashlight.on = false;
+      extraT.str(1);
+      // 칸 끝에서 통로를 따라: 두 면 다 화면에
+      extraT.at(19.5, TRAIN.z.aisle, 90, -3);
+      let a = frame(), b = frame(), c = frame();
+      ok('alternate: 2 faces → 1 pass/frame after first', a.passes === 2 && b.passes === 1 && b.reused === 1 && c.passes === 1 && c.reused === 1, JSON.stringify([a, b, c]));
+      const m2 = r.mirrors();
+      ok('alternate: both faces still shown', m2.every(m => m.live), JSON.stringify(m2.map(m => [m.id, m.live])));
+      r.snap(); a = frame();
+      ok('snap → all faces redrawn', a.passes === 2 && a.reused === 0, JSON.stringify(a));
+      cam.rotation.y += 12 * D; cam.updateMatrixWorld(); a = frame();
+      ok('big turn → stale face redrawn', a.passes === 2, JSON.stringify(a));
+      cam.rotation.y += 1 * D; cam.updateMatrixWorld(); a = frame();
+      ok('slow turn (1°/frame) → still 1 pass/frame', a.passes === 1 && a.reused === 1, JSON.stringify(a));
+      r.mirrorAlternate = false; a = frame(); b = frame();
+      ok('alternate off → every face every frame', a.passes === 2 && b.passes === 2 && b.reused === 0, JSON.stringify([a, b]));
+      r.mirrorAlternate = true;
+      // 한 면만 보일 때(mirrorHalfRate): 두 프레임에 한 번 그리고 사이 프레임은 지난 텍스처로 계속 보임
+      extraT.at(16.9, TRAIN.z.aisle, 180, -6);
+      const hr = []; for (let i = 0; i < 4; i++) { const s = frame(); hr.push(s.passes + '/' + s.reused + '/' + r.mirrors().filter(m => m.live).length); }
+      ok('half rate: 1 face → every other frame, always shown', hr.join(' ') === '1/0/1 0/1/1 1/0/1 0/1/1', hr.join(' '));
+      r.mirrorHalfRate = false; const hr2 = [frame().passes, frame().passes]; r.mirrorHalfRate = true;
+      ok('half rate off → 1 face every frame', hr2.join() === '1,1', hr2.join());
+      extraT.at(19.5, TRAIN.z.aisle, 90, -3);
+      // 세기 문턱 .02
+      extraT.str(0.015); a = frame();
+      ok('strength < .02 → no pass', a.passes === 0 && r.mirrors().every(m => !m.live), JSON.stringify(a));
+      extraT.str(1); r.snap(); frame();
+      // noMirror: 터널 벽에 달면 거울 패스에서 빠지고(드로콜 감소), 패스 뒤엔 다시 보임
+      const tun = scene.getObjectByName('tunnel0');
+      if (tun) {
+        r.mirrorAlternate = false; frame();
+        const c0 = frame().calls, slab0 = r._slabList.length;
+        tun.userData.noMirror = true; const c1 = frame().calls, slab1 = r._slabList.length;
+        ok('noMirror skipped in mirror pass', slab1 === slab0 - 1 && c1 <= c0 && tun.visible, JSON.stringify({ c0, c1, slab0, slab1 }));
+        tun.userData.noMirror = false; r.mirrorAlternate = true;
+      }
+      // 상태 되돌림: 패스 도중 예외가 나도 클리핑 평면·지우기 색·배경·autoClear·렌더 타깃·숨긴 물체가 원래대로, 예외는 밖으로 안 나감
+      const bg = scene.background, cc = R.getClearColor(new THREE.Color()).getHex(), ac = R.autoClear, e0 = r.mirrorStats.errors;
+      const glassVis = [glassS.visible, glassN.visible];
+      const op = r._mirrorPass, oe = console.error;
+      r._mirrorPass = () => { throw new Error('test throw'); };
+      console.error = () => {};
+      let threw = false;
+      try { r.snap(); frame(); } catch (e) { threw = true; } finally { r._mirrorPass = op; console.error = oe; }
+      ok('mirror pass exception contained', !threw && r.mirrorStats.errors === e0 + 1 && r.mirrors().every(m => !m.live));
+      ok('state restored after exception', R.clippingPlanes === r._noClip && scene.background === bg && R.getClearColor(new THREE.Color()).getHex() === cc &&
+         R.autoClear === ac && R.getRenderTarget() === null && glassS.visible === glassVis[0] && glassN.visible === glassVis[1] &&
+         (!tun || tun.visible) && cam.layers.mask === ((1 | (1 << r.layers.eye)) >>> 0) && R.toneMapping === THREE.NoToneMapping);
+      a = frame();
+      ok('next frame renders mirrors again', a.passes >= 1 && r.mirrors().some(m => m.live), JSON.stringify(a));
+      // 미리 컴파일: warmMirrors 뒤 거울을 새로 붙여도 프로그램이 늘지 않음(첫 addMirror 멈칫 없음)
+      for (const p of planes) r.removeMirror('glass' + p.side);
+      frame();
+      const n = r.warmMirrors([ghosts.crew]);
+      const p0 = R.info.programs.length;
+      mirrorsOn(true); extraT.str(1); r.snap(); frame(); frame();
+      ok('warmMirrors → no new programs on first addMirror', n > 0 && R.info.programs.length === p0, JSON.stringify({ n, p0, p1: R.info.programs.length }));
+      // 번쩍·되살아남(rig처럼: 섬광 켜며 세기 0.12초에 0, 끄며 0.6초에 1)
+      extraT.at(16.9, TRAIN.z.aisle, 180, -6); r.flashlight.on = true; r.snap();
+      for (let i = 0; i < 20; i++) frame();
+      const uN = () => [...r._mirrors.values()].find(m => m.id === 'glassN').front.uniforms;
+      extraT.glare('N', true); frame();
+      const b0 = uN().burst.value;
+      for (let i = 0; i < 6; i++) frame();       // 0.12초
+      const b1 = uN().burst.value;
+      for (let i = 0; i < 12; i++) frame();      // 0.32초
+      const b2 = uN().burst.value;
+      ok('glare burst: bright first ~0.15s then gone', b0 > 0.2 && b1 > 0.05 && b2 === 0, JSON.stringify([b0, b1, b2]));
+      extraT.glare('N', false);
+      for (let i = 0; i < 12; i++) frame();      // 0.2초: 되살아나는 중
+      const rv = uN().rev.value, sv = uN().strength.value, shown = r.mirrorShown('glassN');
+      ok('revive: texels return at full strength (rev < 1, strength = peak)', rv > 0 && rv < 0.5 && Math.abs(sv - 1) < 1e-6 && shown < 0.6, JSON.stringify({ rv, sv, shown }));
+      for (let i = 0; i < 40; i++) frame();
+      ok('revive ends', uN().rev.value === 1 && Math.abs(uN().strength.value - 1) < 1e-6);
+      cam.position.copy(save[0]); cam.rotation.copy(save[1]); r.flashlight.on = save[2]; r.mirrorAlternate = save[3]; r.snap();
+      return out;
+    },
+  });
+
+  // ?world=1: 월드 에이전트의 js/ch2/train.js가 있으면 그걸로 같은 확인(없거나 깨지면 시험 장면 그대로)
+  if (Q.get('world')) {
+    try {
+      const W = await import('../js/ch2/train.js');
+      const s2 = new THREE.Scene(); r.setScene(s2);
+      const world = W.buildWorld(s2);
+      for (const p of planes) r.removeMirror('glass' + p.side);
+      r.setOccluders(world.occluders);
+      const mp = typeof world.mirrorPlanes === 'function' ? world.mirrorPlanes() : [];
+      for (const p of mp) r.addMirror({ id: 'glass' + p.side, mesh: p.mesh, plane: p.plane, clip: p.inner });
+      for (const k in ghosts) s2.add(ghosts[k]);          // 시험 인물(레이어 3)을 실제 월드 장면으로 옮김
+      if (world.zones) for (const z of ['c3', 'c2', 'c1']) if (world.zones[z] && world.zones[z].setOn) world.zones[z].setOn(true);
+      if (world.zones && world.zones.platform && world.zones.platform.setOn) world.zones.platform.setOn(false);
+      extraT.world = world; extraT.worldMirrors = mp.map(p => p.side);
+      extraT.str = (v, side) => { for (const s of side ? [side] : ['S', 'N']) r.setMirrorStrength('glass' + s, v); return JSON.stringify(r.mirrors().map(m => [m.id, m.strength])); };
+      extraT.mirror = (on, res) => { for (const p of mp) { if (on) r.addMirror({ id: 'glass' + p.side, mesh: p.mesh, plane: p.plane, clip: p.inner, res: res || undefined }); else r.removeMirror('glass' + p.side); } return r.mirrors().map(m => m.id).join(','); };
+      extraT.hit = () => { const h = r.centerHit([world.glass && world.glass.S, world.glass && world.glass.N], 6); return h ? (h === world.glass.S ? 'S' : 'N') : null; };
+      extraT.scene = s2;
+    } catch (e) { extraT.worldError = String(e && e.message || e); console.warn('train.js 없음/깨짐', e); r.setScene(scene); }
+  }
+}
+
+if (MODE === 'train') await buildTrain(); else buildCorridor();
 
 // ── 루프 ──
-const cam = r.camera;
-cam.position.set(0, 1.6, 1.8);
-r.flashlight.on = true; r.snap();
 let last = performance.now(), frames = 0, fpsT = last, fps = 0, paused = false;
 const info = document.getElementById('info');
 function loop(now) {
@@ -131,9 +447,8 @@ function loop(now) {
 }
 requestAnimationFrame(loop);
 
-const D = Math.PI / 180;
-window.T = {
-  r, scene, cam, people,
+const T = window.T = Object.assign({
+  r, scene, cam, people, ready: true,
   // 카메라 놓기: yaw 도(0 = -z, 90 = -x 쪽), pitch 도
   cam(x, z, yaw = 0, pitch = 0, y = 1.6) { cam.position.set(x, y, z); cam.rotation.set(pitch * D, yaw * D, 0, 'YXZ'); r.snap(); return 'cam'; },
   look(yaw, pitch = 0) { cam.rotation.set(pitch * D, yaw * D, 0, 'YXZ'); return 'look'; },  // 손전등은 늦게 따라옴
@@ -142,11 +457,7 @@ window.T = {
   dip(d = 0.3, s = 0.15) { r.flashlight.dip(d, s); return 'dip'; },   // 반드시 한 번 어두워졌다 돌아옴
   fx(o) { Object.assign(r.fx, o); return JSON.stringify(r.fx); },
   cctv(ch) { return r.cctvMode(ch); },
-  probe() {
-    const o = {};
-    for (const k in people) o[k] = { lit: +r.inFlashlight(people[k].head, 0.2).toFixed(2), seen: +r.onScreen(people[k].center, 0.3).toFixed(2), cctv2: +r.onCCTV(people[k].center, 2).toFixed(2) };
-    return JSON.stringify(o);
-  },
+  probe() { return '{}'; },
   // 라운드 3: 빛줄기가 가운데 점이 닿은 면으로 모이나(스폿 → 과녁 선이 카메라 시선 위의 그 점을 지남), 근거리 감쇠도 같은 레이
   beam() {
     r.snap();
@@ -159,8 +470,26 @@ window.T = {
   amb(i) { ambient.intensity = i; return i; },
   fluoro(i) { fluoro.intensity = i; return i; },
   pause(p) { paused = !!p; return paused; },
-  text() { const i = r.renderer.info; return `fps ${fps.toFixed(1)}  calls ${i.render.calls}  tris ${i.render.triangles}  progs ${i.programs.length}  circle r ${r.circle.radius.toFixed(3)}  cctv ${r.cctvChannel}\n` + T.probe(); },
-};
-window.OK = 'render-test ' + THREE.REVISION;
+  // 고정 dt로 n프레임 그리기(스크린샷을 결정적으로: 먼저 pause(true))
+  frames(n = 1, dt = 1 / 60) { for (let i = 0; i < n; i++) { r.renderer.info.reset(); r.render(dt, (performance.now() / 1000)); } return r.mirrorStats ? JSON.stringify(r.mirrorStats) : 'ok'; },
+  // 프레임 시간(ms): 같은 장면을 n프레임 그리고 GPU까지 끝날 때까지 기다림(swiftshader는 CPU). opts.mirrors=false면 거울을 잠시 뺌
+  bench(n = 120, warm = 20) {
+    const gl = r.renderer.getContext(), px = new Uint8Array(4);
+    const run = k => { for (let i = 0; i < k; i++) { r.renderer.info.reset(); r.render(1 / 60, i / 60); } gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); };
+    run(warm);
+    const t0 = performance.now(); run(n); const ms = (performance.now() - t0) / n;
+    return { ms: +ms.toFixed(3), calls: r.renderer.info.render.calls, tris: r.renderer.info.render.triangles, mirror: Object.assign({}, r.mirrorStats || {}), progs: r.renderer.info.programs.length };
+  },
+  // 조건 둘 이상을 번갈아(라운드마다) 재서 중앙값: 다른 작업이 같은 기계를 쓰는 동안의 흔들림을 줄임. conds = { 이름: () => 준비 }
+  benchAB(conds, rounds = 7, n = 40) {
+    const out = {}; for (const k in conds) out[k] = [];
+    for (let i = 0; i < rounds; i++) for (const k in conds) { conds[k](); out[k].push(T.bench(n, 8).ms); }
+    const med = a => { const b = [...a].sort((x, y) => x - y); return b[b.length >> 1]; };
+    const res = {}; for (const k in out) res[k] = +med(out[k]).toFixed(3);
+    return res;
+  },
+  text() { const i = r.renderer.info; return `fps ${fps.toFixed(1)}  calls ${i.render.calls}  tris ${i.render.triangles}  progs ${i.programs.length}  circle r ${r.circle.radius.toFixed(3)}  cctv ${r.cctvChannel}` + (r.mirrorStats ? `  mirror ${r.mirrorStats.passes} passes ${r.mirrorStats.calls} calls` : '') + '\n' + T.probe(); },
+}, extraT);
+window.OK = 'render-test ' + THREE.REVISION + ' ' + MODE;
 </script>
 </body></html>

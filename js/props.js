@@ -4,8 +4,13 @@
 //   뼈 회전으로 '정지 자세'를 잡아 쓴다. 게임 시작 전에 await loadFigureAssets() (main.js, tests). 못 불러오면 아래 절차적 모델(뼈대 없음,
 //   관절 점 사이를 저폴리 원기둥으로 이음)로 대체. shadow·blob·extinguisher는 절차적 모델 그대로.
 // 괴물 원칙: 사람과 거의 같지만 비율이 틀림, 얼굴은 끝까지 흐림, 만화 기호 없음.
+// 2장 「회송」(파일 아래쪽 '2장' 절): senior.setPose('seated'|'stand'), guest.setPose('stoop'), seated { faceless, cap:'1985', seat:'train' },
+//   crew(반사 속 지우: place·setLamp), crowdSeated({ count, positions, capIndex }), lostItem({ type:'umbrella' }), phone(setLit).
+//   faceless({ build:'man' }) = 얼굴 없는 남자(안골 문간의 남자: 짧은 머리, 감색 작업 점퍼, 달걀 얼굴). seated { faceless, build:'man' }도 같은 사람이 앉은 것.
+//   모든 인물: userData.setLayer(n)(반사 전용 = MIRROR_LAYER 3), userData.dispose().
 import * as THREE from 'three';
 import { clothTex, faceTex, tex, figureTex } from './textures.js';
+import { EYE } from './const.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0);
@@ -199,7 +204,7 @@ function person(kind, spec) {
 }
 
 function senior() {
-  return person('senior', {
+  const g = person('senior', {
     dims: { hipY: 0.9 },
     // 고개를 숙여 근무모 챙이 눈을 가림: 1m에서 봐도 얼굴은 챙 그늘 아래 어두운 면일 뿐
     pose: { lean: 0.1, headFwd: 0.06, headRx: 0.42, arms: [{ rx: 0.1, rz: 0.06, eb: 0.25 }, { rx: 0.05, rz: 0.07, eb: 0.15 }] },
@@ -211,15 +216,20 @@ function senior() {
       const collar = limb(J.chest.clone().add(V(0, -0.01, 0)), J.neckTop.clone().add(V(0, -0.025, 0)), 0.068, 0.058, 8, 0.95);
       parts.more = [[cloth('#3c3f37', 'vest'), [v]], [cloth('#262c3a', 'plain'), [collar]]];
     },
-    onHead(h, d) { // 근무모(천 모자): 머리를 감싸는 낮은 둥근 정수리 + 크고 깊게 내려온 챙. 머리 숙임과 합쳐 눈까지 가림
-      const crown = new THREE.SphereGeometry(d.headR * 1.05, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.84, 1.08).translate(0, d.headR * 0.27, 0.004);
-      const band = new THREE.CylinderGeometry(d.headR * 1.05, d.headR * 1.05, 0.035, 8, 1, true).scale(1, 1, 1.08).translate(0, d.headR * 0.27, 0.004);
-      const brim = boxAt(V(0, d.headR * 0.24, -d.headR * 1.3), 0.16, 0.01, 0.085, -0.24);
-      h.add(new THREE.Mesh(merge([crown, band, brim]), cloth('#171b24', 'plain')));
-      const under = boxAt(V(0, d.headR * 0.24 - 0.007, -d.headR * 1.28), 0.15, 0.004, 0.08, -0.24); // 챙 밑(빛을 받아도 검게)
-      h.add(new THREE.Mesh(under, phong('brimUnder', () => new THREE.MeshBasicMaterial({ color: 0x0b0a0a }))));
-    },
+    onHead: procSeniorCap,
   });
+  // 2장: setPose('seated') — 좌석(0.42m)에 앉은 같은 사람(처음 부를 때 만듦)
+  procSeatPose(g, () => seatedProc2({ mode: 'train', senior: true }));
+  return g;
+}
+// 근무모(천 모자): 머리를 감싸는 낮은 둥근 정수리 + 크고 깊게 내려온 챙. 머리 숙임과 합쳐 눈까지 가림
+function procSeniorCap(h, d) {
+  const crown = new THREE.SphereGeometry(d.headR * 1.05, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.84, 1.08).translate(0, d.headR * 0.27, 0.004);
+  const band = new THREE.CylinderGeometry(d.headR * 1.05, d.headR * 1.05, 0.035, 8, 1, true).scale(1, 1, 1.08).translate(0, d.headR * 0.27, 0.004);
+  const brim = boxAt(V(0, d.headR * 0.24, -d.headR * 1.3), 0.16, 0.01, 0.085, -0.24);
+  h.add(new THREE.Mesh(merge([crown, band, brim]), cloth('#171b24', 'plain')));
+  const under = boxAt(V(0, d.headR * 0.24 - 0.007, -d.headR * 1.28), 0.15, 0.004, 0.08, -0.24); // 챙 밑(빛을 받아도 검게)
+  h.add(new THREE.Mesh(under, phong('brimUnder', () => new THREE.MeshBasicMaterial({ color: 0x0b0a0a }))));
 }
 function drunk(opts = {}) {
   const noEyes = opts.eyes === false;
@@ -246,7 +256,24 @@ function drunk(opts = {}) {
   g.userData.eyes = g.userData.face.userData.eyes;
   return g;
 }
-function faceless() {
+// 얼굴 없는 남자(2장 안골의 남자): 달걀귀신과 같은 매끈한 머리, 남자 체형(어깨 넓음), 허리까지 오는 작업 점퍼 — 긴 코트 자락 없음
+const FACELESS_MAN = { top: '#33373d', bottom: '#25262a', skin: 0xb8ae9f, shoe: 0x141414 };
+function faceless(opts = {}) {
+  if (opts.build === 'man') {
+    const g = person('faceless', {
+      dims: { hipY: 0.91, torso: 0.5, shW: 0.2, chestR: 0.2, waistR: 0.17 },
+      pose: { headRx: 0.02, arms: [{ rx: 0.0, rz: 0.06, eb: 0.05 }, { rx: 0.0, rz: 0.06, eb: 0.05 }] },
+      mats: { top: cloth(FACELESS_MAN.top, 'plain'), bottom: cloth(FACELESS_MAN.bottom, 'plain'), skin: plainM(FACELESS_MAN.skin), shoes: plainM(FACELESS_MAN.shoe), head: faceM('egg') },
+      headOpt: { ws: 10, hs: 8, sx: 0.92, sy: 1.25, sz: 1.0 },
+      extra(J, d, parts) { // 점퍼 자락(허리 조금 아래까지) + 세운 깃
+        const hem = limb(J.pel.clone().add(V(0, 0.1, 0)), J.pel.clone().add(V(0, -0.08, 0.005)), d.waistR + 0.02, d.waistR + 0.03, 8, d.depth + 0.03);
+        const collar = limb(J.chest.clone().add(V(0, -0.01, 0)), J.neckTop.clone().add(V(0, -0.03, 0)), 0.075, 0.064, 8, 0.95);
+        parts.more = [[cloth(FACELESS_MAN.top, 'plain'), [hem, collar]]];
+      },
+    });
+    g.userData.build = 'man';
+    return g;
+  }
   return person('faceless', {
     dims: { hipY: 0.87, torso: 0.47, shW: 0.17, chestR: 0.17, waistR: 0.14 },
     pose: { headRx: 0.02, arms: [{ rx: 0.0, rz: 0.05, eb: 0.04 }, { rx: 0.0, rz: 0.05, eb: 0.04 }] },
@@ -264,7 +291,9 @@ function passenger() {
     mats: { top: cloth('#3d4048', 'coat'), bottom: cloth('#2a2d36', 'denim'), skin: plainM(0x8d7466), shoes: plainM(0x161616), head: faceM('plain') },
   });
 }
-function seated() {
+function seated(opts = {}) {
+  const s2 = seat2Opts(opts);
+  if (s2) return seatedProc2(s2);   // 2장 옵션(faceless·cap·seat) — 아래 1장 벤치 모델은 그대로
   // 원점 = 좌판 앞 가장자리. 엉덩이는 로컬 +z 0.3(뒤), 발은 앞(-z). 벤치 북쪽을 보면 rotation.y = π.
   const g = new THREE.Group(); g.name = 'seated';
   const d = Object.assign({}, ADULT, { chestR: 0.2, waistR: 0.17 });
@@ -286,6 +315,8 @@ function seated() {
   g.add(head);
   g.userData.face = head; g.userData.hasEyes = false; g.userData.headY = J.head.y; g.userData.height = J.head.y + 0.12;
   shadeAll(g);
+  // 2장: setPose('train' | 'floor' | 'bench') — 처음 부를 때 만듦(1장 벤치 몸은 그대로)
+  procPoseSet(g, 'bench', { train: () => seatedProc2({ mode: 'train' }), floor: floorProc });
   return g;
 }
 
@@ -324,12 +355,19 @@ function guest() {
   g.userData.face = head; g.userData.hasEyes = false;
   g.userData.pose = 'back';
   g.userData.setPose = pose => {
+    if (pose === 'stoop' && !bodies.stoop) { // 2장: 처음 부를 때만 만듦(1장 손님은 그대로)
+      const J = guestStoopJoints(), P = bodyGeo(J, d, { handW: 0.045, footFwd: -0.08 });
+      const m = new THREE.Mesh(merge([...P.top, ...P.bottom, ...P.skin, ...P.shoes]), mat);
+      m.name = 'body:stoop'; m.visible = false; m.userData.J = J; m.userData.headK = GUEST_SMALL.headR / GUEST.headR;
+      adoptLayer(g, m); g.add(m); bodies.stoop = m;
+    }
     if (!bodies[pose]) pose = 'back';
     for (const k in bodies) bodies[k].visible = k === pose;
     const J = bodies[pose].userData.J;
     head.position.copy(J.head); head.rotation.set(-J.headRx, J.headRy, J.headRz, 'YXZ');
     head.scale.setScalar(bodies[pose].userData.headK);
     g.userData.pose = pose; g.userData.headY = J.head.y;
+    if (pose === 'stoop') { g.userData.headFwd = -J.head.z; g.userData.headSide = J.head.x; }
   };
   g.userData.setPose('back');
   g.userData.height = 1.9;
@@ -506,7 +544,7 @@ function extinguisher() {
 //   '.L' = 인물의 왼쪽(-x). 팔을 벌리면 L은 z -, R은 z +.
 const RIG_PARENT = { hips: null, spine: 'hips', chest: 'spine', neck: 'chest', head: 'neck' };
 for (const s of ['L', 'R']) Object.assign(RIG_PARENT, { ['shoulder.' + s]: 'chest', ['upperarm.' + s]: 'shoulder.' + s, ['forearm.' + s]: 'upperarm.' + s, ['hand.' + s]: 'forearm.' + s, ['fingers.' + s]: 'hand.' + s, ['thigh.' + s]: 'hips', ['shin.' + s]: 'thigh.' + s, ['foot.' + s]: 'shin.' + s });
-const KIND_VARIANT = { senior: 'senior', drunk: 'man', passenger: 'man', seated: 'man', faceless: 'woman', guest: 'guest' };
+const KIND_VARIANT = { senior: 'senior', drunk: 'man', passenger: 'man', seated: 'man', faceless: 'woman', guest: 'guest', crew: 'man' };   // crew는 man에서 깎아 만든 체형(crewVariant)
 let ASSETS = null, loading = null, lateLock = false;   // lateLock: 시간 초과로 대체 모델로 정함(이 페이지에서는 끝까지 절차적 모델 — 판 중간에 인물이 섞이지 않게)
 // 게임 시작 전에 한 번 await. 실패해도 throw하지 않음(false → 절차적 모델).
 // opts.timeoutMs: 그 시간 안에 못 오면 false로 resolve하고 대체 모델로 정함. 늦게 도착한 모델은 버린다(이번 판에 안 씀).
@@ -757,10 +795,14 @@ function walker(R, g, kind) {
   };
 }
 function mhFigure(kind, opts = {}) {
-  const V = ASSETS[KIND_VARIANT[kind]];
+  if (kind === 'crew') return mhCrew(opts);
+  if (kind === 'seated') { const s2 = seat2Opts(opts); if (s2) return mhSeated2(s2); }
+  const man = kind === 'faceless' && opts.build === 'man';   // 2장 안골의 남자: 달걀 얼굴 남자 체형(박만수와 같은 몸) + 작업 점퍼
+  const V = man ? eggManVariant() : ASSETS[KIND_VARIANT[kind]];
   const g = new THREE.Group(); g.name = kind;
   const noEyes = kind === 'drunk' && opts.eyes === false;   // 눈 없는 승객(수칙 3: 눈이 있는 이만 내보냄) — 눈자리가 매끈하게 빔
-  const R = makeRig(V, kind === 'guest' ? VOID() : figMat(kind, V, noEyes ? ':noeyes' : ''));
+  const R = makeRig(V, kind === 'guest' ? VOID() : figMat(man ? 'facelessMan' : kind, V, noEyes ? ':noeyes' : ''));
+  if (man) g.userData.build = 'man';
   g.add(R.mesh);
   g.userData.rig = R;
   g.userData.face = R.bones.head;
@@ -776,18 +818,864 @@ function mhFigure(kind, opts = {}) {
   };
   if (kind === 'guest') {
     g.userData.pose = 'back';
-    g.userData.setPose = pose => { if (!POSES['guest:' + pose]) pose = 'back'; apply(pose); g.userData.pose = pose; };
+    g.userData.setPose = pose => {
+      if (pose === 'stoop') { applyStoop(R, g); g.userData.pose = 'stoop'; return; }   // 2장: 어깨 너머로 숙임
+      if (!POSES['guest:' + pose]) pose = 'back'; apply(pose); g.userData.pose = pose;
+      if ('headSide' in g.userData) delete g.userData.headSide;
+    };
     g.userData.setPose('back');
     g.userData.height = 1.9;
   } else {
     apply(null);
     if (kind !== 'seated') g.userData.setWalk = walker(R, g, kind);
   }
+  if (kind === 'seated') { // 2장: setPose('bench'(1장 벤치, 처음 모양) | 'train'(2장 좌석, 원점 = 좌석 한가운데 바닥) | 'floor'(통로 바닥에 주저앉음))
+    g.userData.pose = 'bench';
+    g.userData.setPose = pose => {
+      resetRig(R);
+      if (pose === 'train') { sitOn(R, SIT.slump); g.userData.seat = 'train'; }
+      else if (pose === 'floor') { floorSit(R); g.userData.seat = 'floor'; }
+      else { pose = 'bench'; POSES.seated(R); delete g.userData.seat; }
+      settle(R, g, 'seated', null);
+      g.userData.height = pose === 'bench' ? V.meta.height : g.userData.headY + 0.14;
+      g.userData.pose = pose;
+    };
+  }
+  if (kind === 'senior') { // 2장: setPose('seated' | 'stand') — 좌석(0.42m, 원점 = 좌석 한가운데 바닥)에 앉은 아버지
+    g.userData.pose = 'stand';
+    g.userData.setPose = pose => {
+      if (pose === 'seated') {
+        resetRig(R); sitOn(R, SIT.senior); settle(R, g, 'seated', null);
+        g.userData.setWalk = () => {}; g.userData.walking = false; g.userData.seat = 'train';
+        g.userData.height = g.userData.headY + 0.16;
+      } else {
+        pose = 'stand'; apply(null); g.userData.setWalk = walker(R, g, kind); delete g.userData.seat;
+        g.userData.height = V.meta.height;
+      }
+      g.userData.pose = pose;
+    };
+  }
   g.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = kind !== 'guest'; } });
   return g;
 }
 
-const MAKERS = { senior, drunk, faceless, guest, extinguisher, blob, seated, shadow, passenger };
+// ═════════════════════════════════════════════════════════════
+// 2장 「회송」 — 새 자세·옵션·kind (1장 인물·자세는 위 그대로)
+//   senior.setPose('seated') · guest.setPose('stoop') · seated { faceless, cap:'1985', seat } ·
+//   crew(반사 속 지우) · crowdSeated(창 속 '만석') · lostItem({ type:'umbrella' }) · phone(폴더폰)
+// 좌석 원점(seat 'train' — 2장 앵커 fatherBoard·fatherC1·seatBlob*와 같음): 좌석 한가운데의 바닥, 앞 -z.
+//   좌판 윗면 0.42m(TRAIN.seat.h), 엉덩이 뒤끝은 +z 0.21(등받이 쪽). 남쪽 좌석(북쪽을 봄)은 rotation.y = π, 북쪽 좌석은 0.
+// ═════════════════════════════════════════════════════════════
+export const MIRROR_LAYER = 3;
+const SEAT = { train: { h: 0.42, back: 0.21, cz: 0 }, bench: { h: 0.46, back: 0.21, cz: 0.31 } };   // bench = 1장 벤치(원점 = 좌판 앞 가장자리 바깥)
+// seated 옵션 → 2장 모드. 새 옵션이 없으면 null(1장 벤치 모델 그대로)
+function seat2Opts(o) {
+  if (!o || !(o.faceless || o.cap || o.seat === 'train')) return null;
+  return { mode: o.seat === 'bench' ? 'bench' : 'train', faceless: !!o.faceless, cap: o.cap ? '1985' : null, build: o.faceless && !o.cap && o.build === 'man' ? 'man' : null };
+}
+
+// ── 2장 인물 아틀라스(figures.glb 64×64 칸 배치) — textures.js figureTex와 같은 찍기, props 안에서만 씀(공용 캐시, 지우지 않음) ──
+const _atlas = new Map();
+const hex3 = h => { const n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+const css = (h, k = 1) => { const c = hex3(h).map(v => Math.max(0, Math.min(255, Math.round(v * k)))); return `rgb(${c[0]},${c[1]},${c[2]})`; };
+const STYLE2 = {
+  // 반사 속 지우: 선임과 같은 근무복(조끼 없음) — 감색 점퍼, 하늘빛 셔츠 깃, 명찰 한 점. 머리는 모자 밑 짧은 뒷머리(길이로 성별이 읽히지 않게), 얼굴은 챙 그늘뿐
+  // (반사는 더하기 블렌딩이라 옷이 너무 검으면 손님(완전 검정)과 한 덩어리가 됨 → 선임보다 반 톤 밝은 감색)
+  crew: { top: '#343c50', bottom: '#2a2d36', shoe: '#121212', skin: '#7b685c', hair: '#1a1817', front: 'zip', shirt: '#8593a3', tag: '#a3a298', badge: '#5c6676', face: 'cap', collar: '#343c50' },
+  // 1985년 동복(박만수): 검은빛 감색, 놋쇠 단추 한 줄
+  u1985: { top: '#1c202c', bottom: '#1c202c', shoe: '#0f0f0f', skin: '#78665b', hair: '#121011', front: 'buttons', button: '#8c7a46', face: 'blur', collar: '#1c202c' },
+  u1985egg: { top: '#1c202c', bottom: '#1c202c', shoe: '#0f0f0f', skin: '#cfc6b8', hair: '#0e0d0e', front: 'buttons', button: '#8c7a46', face: 'egg', collar: '#1c202c' },
+};
+function atlas2(key, V, vname) {
+  const name = 'fig2:' + key + ':' + vname;
+  let t = _atlas.get(name); if (t) return t;
+  const S = STYLE2[key], M = V.meta, [W, H] = M.atlasSize, A = M.atlas;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const x = cv.getContext('2d'); x.imageSmoothingEnabled = false;
+  let sd = 7; for (const ch of name) sd = (sd * 31 + ch.charCodeAt(0)) % 2147483646; sd += 1;
+  const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647, Rn = (a, b) => a + rnd() * (b - a);
+  const F = (X, Y, w, h, c) => { x.fillStyle = c; x.fillRect(X | 0, Y | 0, w, h); };
+  const P = (X, Y, c) => F(X, Y, 1, 1, c);
+  const cell = (k, u, v) => { const [cx, cy, cw, ch] = A[k]; return [cx + 0.5 + u * (cw - 1), cy + 0.5 + (1 - v) * (ch - 1)]; };
+  const fill = (k, h, n = 0.4, kk = 0.08) => { const [cx, cy, cw, ch] = A[k]; F(cx, cy, cw, ch, css(h)); for (let i = 0; i < cw * ch * n; i++) P(cx + rnd() * cw, cy + rnd() * ch, css(h, 1 + Rn(-kk, kk))); };
+  const rows = (k, v0, v1, c, u0 = 0, u1 = 1) => { const [cx, cy, cw, ch] = A[k]; for (let j = 0; j < ch; j++) { const v = 1 - (j + 0.5) / ch; if (v < v0 || v > v1) continue; for (let i = 0; i < cw; i++) { const u = (i + 0.5) / cw; if (u < u0 || u > u1) continue; const col = typeof c === 'function' ? c(u, v) : c; if (col) P(cx + i, cy + j, col); } } };
+  const folds = (k, h, n, dk = 0.8) => { const [cx, cy, cw, ch] = A[k]; for (let i = 0; i < n; i++) { const X = cx + Math.floor(rnd() * cw), Y = cy + Math.floor(rnd() * (ch - 2)), L = 2 + Math.floor(rnd() * Math.max(2, ch / 3)); for (let j = 0; j < L && Y + j < cy + ch; j++) P(X + (rnd() < 0.2 ? 1 : 0), Y + j, css(h, dk + Rn(-0.04, 0.04))); } };
+  F(0, 0, W, H, css(S.top));
+  fill('torso', S.top); folds('torso', S.top, 9); rows('torso', 0, 0.1, css(S.top, 0.8));
+  fill('arm', S.top); folds('arm', S.top, 5); rows('arm', 0, 0.06, css(S.top, 0.68)); rows('arm', 0.92, 1, css(S.top, 0.88));
+  fill('hip', S.bottom, 0.5); rows('hip', 0.8, 1, css(S.bottom, 0.62));
+  fill('leg', S.bottom); folds('leg', S.bottom, 7, 0.78); rows('leg', 0.42, 0.5, () => rnd() < 0.5 ? css(S.bottom, 0.84) : null); rows('leg', 0, 0.05, css(S.bottom, 0.68));
+  fill('foot', S.shoe, 0.25); rows('foot', 0, 1, css(S.shoe, 0.55), 0, 0.14); rows('foot', 0, 1, css(S.shoe, 0.55), 0.86, 1);
+  fill('hand', S.skin, 0.35, 0.05); rows('hand', 0, 0.4, css(S.skin, 0.9));
+  fill('hair', S.hair, 0.35, 0.12);
+  fill('skirt', S.top); folds('skirt', S.top, 8, 0.75); rows('skirt', 0, 0.06, css(S.top, 0.68));
+  if (S.front === 'zip') { rows('torso', 0.06, 0.84, css(S.top, 0.58), 0.49, 0.51); rows('hip', 0.55, 1, css(S.top, 0.95)); }  // 점퍼 지퍼, 자락이 허리띠를 덮음(허리선이 안 읽히게)
+  if (S.front === 'buttons') { rows('torso', 0.04, 0.95, css(S.top, 0.66), 0.495, 0.515); for (let v = 0.22; v < 0.9; v += 0.16) { const [px, py] = cell('torso', 0.53, v); P(px, py, css(S.button)); } rows('hip', 0.4, 1, css(S.top, 0.92)); }
+  if (S.shirt) rows('torso', 0.84, 1, (u, v) => Math.abs(u - 0.5) < 0.018 + (v - 0.84) * 0.32 ? css(S.shirt, 0.9 + rnd() * 0.1) : null);
+  if (S.tag) { const [px, py] = cell('torso', 0.575, 0.7); F(px, py, 2, 1, css(S.tag)); }
+  if (S.badge) { const [px, py] = cell('torso', 0.425, 0.72); P(px, py, css(S.badge)); }
+  // 머리: 피부 + 머리카락(figureTex와 같은 경계) + 얼굴 그늘(눈·눈썹·입은 그리지 않음)
+  const hd = M.head, hc = A.head;
+  fill('head', S.skin, S.face === 'egg' ? 0.06 : 0.3, 0.05);
+  const drop = hd.hairDrop, degs = [0, 50, 78, 118, 180];
+  const hairY = az => { const a = Math.abs(az) * 180 / Math.PI; for (let k = 1; k < degs.length; k++) if (a <= degs[k]) { const t2 = (a - degs[k - 1]) / (degs[k] - degs[k - 1]); return hd.crown - (drop[k - 1] + (drop[k] - drop[k - 1]) * t2); } return hd.crown - drop[drop.length - 1]; };
+  for (let j = 0; j < hc[3]; j++) for (let i = 0; i < hc[2]; i++) {
+    const u = i / (hc[2] - 1), v = 1 - j / (hc[3] - 1), az = (u - 0.5) * Math.PI * 2, y = hd.collar + v * (hd.crown - hd.collar);
+    if (y > hairY(az)) P(hc[0] + i, hc[1] + j, css(S.hair, 1 + Rn(-0.12, 0.12)));
+    else if (y > hairY(az) - 0.012 && rnd() < 0.45) P(hc[0] + i, hc[1] + j, css(S.hair, 1.25));
+  }
+  const eyes = M.eyes || [];
+  if (eyes.length === 2) {
+    const ey = eyes[0].v, mid = (eyes[0].u + eyes[1].u) / 2, eyeY = hd.collar + ey * (hd.crown - hd.collar);
+    const at = (u, yy) => cell('head', u, (yy - hd.collar) / (hd.crown - hd.collar));
+    if (S.face === 'cap' || S.face === 'blur') {
+      const [, p0] = at(mid, eyeY + 0.05), [, p1] = at(mid, eyeY - 0.012), [, p2] = at(mid, eyeY - 0.032);
+      const k0 = S.face === 'cap' ? 0.52 : 0.72;
+      for (let py = Math.round(p0); py <= Math.round(p2); py++) for (let i = -6; i <= 6; i++) {
+        const [px] = at(mid + i / (hc[2] - 1), eyeY); const k = py <= p1 ? k0 : k0 + 0.16 + (py - p1) * 0.1;
+        if (Math.abs(i) < 6 || rnd() < 0.5) P(px, py, css(S.skin, Math.min(1, k + Rn(-0.04, 0.04))));
+      }
+      { const [px, py] = at(mid, eyeY - 0.046); F(px - 1, py, 2, 1, css(S.skin, 0.8)); }
+      { const [px, py] = at(mid, eyeY - 0.09); F(px - 2, py, 4, 1, css(S.skin, 0.8)); }
+    }
+    if (S.face === 'egg') { const [px, py] = cell('head', 0.5, 0.42); F(px - 3, py, 6, 2, css(S.skin, 0.96)); }
+  }
+  if (S.collar) rows('head', 0, 0.06, css(S.collar));
+  t = new THREE.CanvasTexture(cv); t.name = name; t.colorSpace = THREE.SRGBColorSpace;
+  t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.generateMipmaps = false;
+  _atlas.set(name, t);
+  return t;
+}
+const atlasMat = (key, V, vname) => phong('fig2:' + key + ':' + vname, () => new THREE.MeshPhongMaterial({ map: atlas2(key, V, vname), shininess: 0, specular: 0x000000 }));
+
+// ── 스킨 체형 도구 ──
+const _v4 = new THREE.Vector4(), _w4 = new THREE.Vector4(), _vw = new THREE.Vector3();
+// 정점마다 가장 큰 가중치의 뼈 이름(체형마다 한 번)
+function domBones(V) {
+  if (V.dom) return V.dom;
+  const si = V.geo.attributes.skinIndex, sw = V.geo.attributes.skinWeight, names = V.meta.bones, out = new Array(si.count);
+  for (let i = 0; i < si.count; i++) {
+    _v4.fromBufferAttribute(si, i); _w4.fromBufferAttribute(sw, i);
+    let bi = 0, bw = -1;
+    for (let k = 0; k < 4; k++) { const w = _w4.getComponent(k); if (w > bw) { bw = w; bi = _v4.getComponent(k); } }
+    out[i] = names[bi];
+  }
+  return (V.dom = out);
+}
+const restDir = (V, a, b) => { const P = V.meta.pivots; return V3(P[b][0] - P[a][0], P[b][1] - P[a][1], P[b][2] - P[a][2]); };
+// 치마·긴 코트 자락(woman 체형의 helper-skirt): 골반 뼈를 따라 늘어져 앉아도 좌판 밑으로 내려감 → 엉덩이 판정에서 뺌(아틀라스 'skirt' 칸 UV로 가림)
+function skirtMask(V) {
+  if (V.skirt) return V.skirt;
+  const uv = V.geo.attributes.uv, [W, H] = V.meta.atlasSize, [cx, cy, cw, ch] = V.meta.atlas.skirt, out = new Uint8Array(uv.count);
+  const u0 = cx / W, u1 = (cx + cw) / W, v0 = 1 - (cy + ch) / H, v1 = 1 - cy / H;
+  for (let i = 0; i < uv.count; i++) { const u = uv.getX(i), v = uv.getY(i); out[i] = u >= u0 - 1e-4 && u <= u1 + 1e-4 && v >= v0 - 1e-4 && v <= v1 + 1e-4 ? 1 : 0; }
+  return (V.skirt = out);
+}
+// 발목 뼈 머리에서 발바닥까지(쉼 자세, 발이 평평할 때)
+function footDrop(V, s) {
+  V.footDrop = V.footDrop || {};
+  if (V.footDrop[s] != null) return V.footDrop[s];
+  const dom = domBones(V), pos = V.geo.attributes.position, n = 'foot.' + s;
+  let mn = Infinity; for (let i = 0; i < pos.count; i++) if (dom[i] === n) mn = Math.min(mn, pos.getY(i));
+  return (V.footDrop[s] = V.meta.pivots[n][1] - (isFinite(mn) ? mn : 0));
+}
+// 뼈 n의 몸 기준 회전을 q로(부모 회전을 빼서)
+function setBodyQ(R, n, q) { const b = R.bones[n]; const pq = b.parent && b.parent.isBone ? mq(b.parent) : new THREE.Quaternion(); b.quaternion.copy(pq.invert().multiply(q)); }
+// 다리 두 마디 IK: 발목을 target(몸 기준)으로, 무릎은 pole 쪽, 발바닥은 평평하게
+function legIK(R, s, target, pole) {
+  const V = R.V, th = 'thigh.' + s, sh = 'shin.' + s;
+  const d1 = restDir(V, th, sh), d2 = restDir(V, sh, 'foot.' + s), a = d1.length(), b = d2.length();
+  const H = mp(R.bones[th]), d = target.clone().sub(H);
+  const L = Math.min(a + b - 1e-4, Math.max(Math.abs(a - b) + 1e-3, d.length())), dir = d.normalize();
+  const ca = (a * a + L * L - b * b) / (2 * a * L), sa = Math.sqrt(Math.max(0, 1 - ca * ca));
+  const pp = pole.clone().sub(dir.clone().multiplyScalar(pole.dot(dir))).normalize();
+  const K = H.clone().addScaledVector(dir, a * ca).addScaledVector(pp, a * sa);
+  aim(R, th, d1, K.clone().sub(H));
+  aim(R, sh, d2, H.clone().addScaledVector(dir, L).sub(K));
+  setBodyQ(R, 'foot.' + s, new THREE.Quaternion());
+}
+
+// ── 앉기(스킨 체형 공용) ── 원점 = 좌석 한가운데 바닥(앞 -z). 엉덩이 밑을 좌판 높이에, 엉덩이 뒤를 등받이 쪽에, 발바닥을 바닥에, 손은 허벅지·무릎 위에.
+// 체형마다 다리 길이가 달라도(woman·man·senior) 뼈 회전만으로 좌판·바닥에 맞춘다.
+const SIT = {
+  // 창 속 승객·박만수: 등을 곧게 붙이고 고개를 반듯이, 두 손을 무릎에 — 사람보다 조금 더 가만히(굳은 자세)
+  stiff: { hips: 0.02, splay: 0.05, back: 0.21, hands: 'knees', upper(R) { rot(R, 'spine', 0.05); rot(R, 'chest', -0.03); rot(R, 'neck', -0.03); rot(R, 'head', 0.03); } },
+  // 아버지: 지친 어깨, 고개를 숙여 근무모 챙이 얼굴을 덮음, 손은 허벅지 위
+  senior: { hips: 0.12, splay: 0.1, back: 0.17, hands: 'thighs', upper(R) { rot(R, 'spine', -0.08); rot(R, 'chest', -0.16); rot(R, 'neck', -0.12); rot(R, 'head', -0.36, 0, 0.04); rot(R, 'shoulder.L', 0, 0, 0.04); rot(R, 'shoulder.R', 0, 0, -0.04); } },
+  // 평범한 승객(seat:'train'만): 1장 벤치 사람과 같은 웅크림
+  slump: { hips: 0.16, splay: 0.08, back: 0.15, hands: 'thighs', upper(R) { rot(R, 'spine', -0.3); rot(R, 'chest', -0.18); rot(R, 'neck', -0.2); rot(R, 'head', -0.55, 0, 0.06); } },
+};
+function sitOn(R, o, mode = 'train') {
+  const V = R.V, S = SEAT[mode] || SEAT.train, dom = domBones(V), skirt = skirtMask(V), pos = V.geo.attributes.position, w = _vw;
+  rot(R, 'hips', o.hips || 0);
+  o.upper(R);
+  const hip0 = R.bones.hips.position.clone(), sides = [['L', -1], ['R', 1]];
+  const reach = s => restDir(V, 'shin.' + s, 'foot.' + s).length() + footDrop(V, s);   // 무릎 관절에서 발바닥까지(정강이 수직)
+  // 허벅지를 slope만큼 앞으로 기울여 두고 엉덩이 밑(허벅지·골반 중 무릎에서 먼 쪽의 가장 낮은 점) → 좌판, 엉덩이 뒤(골반의 가장 뒤 점) → 등받이 쪽
+  const seatAt = slope => {
+    R.bones.hips.position.copy(hip0);
+    for (const [s, sx] of sides) {
+      aim(R, 'thigh.' + s, restDir(V, 'thigh.' + s, 'shin.' + s), V3(sx * o.splay, -slope, -1));
+      aim(R, 'shin.' + s, restDir(V, 'shin.' + s, 'foot.' + s), V3(sx * 0.03, -1, 0));
+      setBodyQ(R, 'foot.' + s, new THREE.Quaternion());
+    }
+    R.mesh.updateMatrixWorld(true);
+    const knZ = Math.min(mp(R.bones['shin.L']).z, mp(R.bones['shin.R']).z), hipY = mp(R.bones['thigh.L']).y;
+    let minY = Infinity, maxZ = -Infinity;
+    for (let i = 0; i < pos.count; i++) {
+      const b = dom[i], leg = b === 'thigh.L' || b === 'thigh.R';
+      if ((!leg && b !== 'hips') || skirt[i]) continue;
+      R.mesh.getVertexPosition(i, w);
+      if (w.z > knZ + 0.15) minY = Math.min(minY, w.y);
+      if (!leg && w.y < hipY + 0.2) maxZ = Math.max(maxZ, w.z);
+    }
+    R.bones.hips.position.y += S.h - minY;
+    R.bones.hips.position.z += S.cz + (o.back != null ? o.back : S.back) - maxZ;
+    return Math.max(...sides.map(([s]) => mp(R.bones['shin.' + s]).y - reach(s)));   // 발이 바닥에서 뜨는 높이(+)
+  };
+  // 다리가 짧은 체형(woman)은 0.42m 좌판에서 발이 뜸 → 사람처럼 엉덩이를 앞으로 밀어 허벅지를 기울이고, 그래도 모자라면 발끝을 내림
+  let slope = 0.05, hang = seatAt(slope);
+  for (let it = 0; it < 6 && hang > 0.002 && slope < 0.32; it++) hang = seatAt(slope = Math.min(0.32, slope + Math.atan2(hang, 0.38) * 1.15));
+  // 발바닥을 바닥에: 정강이를 수직에서 앞으로 a만큼(무릎이 높으면 수직으로 늘어뜨리고 발끝으로 닿음)
+  for (const [s, sx] of sides) {
+    const K = mp(R.bones['shin.' + s]), d2 = restDir(V, 'shin.' + s, 'foot.' + s);
+    const c = (K.y - footDrop(V, s)) / d2.length(), a = c >= 1 ? 0 : Math.acos(Math.max(-1, c));
+    aim(R, 'shin.' + s, d2, V3(sx * 0.03, -Math.cos(a), -Math.sin(a)));
+    const left = K.y - reach(s);
+    setBodyQ(R, 'foot.' + s, new THREE.Quaternion().setFromEuler(_e.set(left > 0.002 ? -Math.asin(Math.min(0.45, left / 0.15)) : 0, 0, 0)));
+  }
+  // 손: 허벅지 위(팔꿈치는 바깥·뒤)
+  for (const [s, sx] of [['L', -1], ['R', 1]]) {
+    const hip = mp(R.bones['thigh.' + s]), kn = mp(R.bones['shin.' + s]);
+    const knees = o.hands === 'knees';
+    const wr = hip.clone().lerp(kn, knees ? 0.8 : 0.55).add(V3(sx * (knees ? 0.012 : 0.02), knees ? 0.085 : 0.09, 0));
+    armIK(R, s, wr, V3(sx, -0.3, 0.6), knees ? V3(sx * 0.04, -0.6, -1) : V3(sx * 0.1, -0.55, -1));
+  }
+}
+// 달걀 얼굴 남자 체형(박만수: 1985 제모 + 얼굴 없음). woman의 달걀 얼굴(build_figs.py egg)과 같은 방식 — 머리 앞쪽(이마 아래~턱 위)을
+// 라플라스 평활로 매끈하게(코·눈두덩·입술이 사라짐). 공용(한 번만, 지우지 않음). 이음매 정점은 같은 자리끼리 묶어 틈이 안 생기게
+let EGG_MAN = null;
+function eggManVariant() {
+  if (EGG_MAN) return EGG_MAN;
+  const B = ASSETS.man, geo = B.geo.clone(), hd = B.meta.head;
+  geo.userData = { shared: true };
+  const pos = geo.attributes.position, nrm = geo.attributes.normal, idx = geo.index ? geo.index.array : null, n = pos.count, dom = domBones(B);
+  const id = new Int32Array(n), map = new Map(); let m = 0;
+  for (let i = 0; i < n; i++) { const k = Math.round(pos.getX(i) * 1e4) + ',' + Math.round(pos.getY(i) * 1e4) + ',' + Math.round(pos.getZ(i) * 1e4); let j = map.get(k); if (j == null) { j = m++; map.set(k, j); } id[i] = j; }
+  const nb = Array.from({ length: m }, () => new Set()), P = new Float64Array(m * 3), w = new Float64Array(m);
+  const tri = (t, a) => id[idx ? idx[t + a] : t + a], T = idx ? idx.length : n;
+  for (let t = 0; t < T; t += 3) for (let a = 0; a < 3; a++) { const p = tri(t, a), q = tri(t, (a + 1) % 3); nb[p].add(q); nb[q].add(p); }
+  for (let i = 0; i < n; i++) {
+    const j = id[i]; P[j * 3] = pos.getX(i); P[j * 3 + 1] = pos.getY(i); P[j * 3 + 2] = pos.getZ(i);
+    if (dom[i] === 'head' && pos.getY(i) > hd.collar + 0.05 && pos.getY(i) < hd.crown - hd.hairDrop[0] && pos.getZ(i) < hd.zc - 0.01) w[j] = 1;
+  }
+  for (let k = 0; k < 3; k++) { const w2 = w.slice(); for (let j = 0; j < m; j++) if (nb[j].size) { let s = 0; for (const q of nb[j]) s += w[q]; w2[j] = Math.min(w[j], s / nb[j].size); } w.set(w2); }
+  const lap = (lam, wt) => { const Q = P.slice(); for (let j = 0; j < m; j++) { const k = wt(j); if (!k || !nb[j].size) continue; const c = nb[j].size; let sx = 0, sy = 0, sz = 0; for (const q of nb[j]) { sx += P[q * 3]; sy += P[q * 3 + 1]; sz += P[q * 3 + 2]; } Q[j * 3] += lam * k * (sx / c - P[j * 3]); Q[j * 3 + 1] += lam * k * (sy / c - P[j * 3 + 1]); Q[j * 3 + 2] += lam * k * (sz / c - P[j * 3 + 2]); } P.set(Q); };
+  for (let it = 0; it < 80; it++) lap(0.6, j => w[j]);
+  for (let it = 0; it < 10; it++) { lap(0.5, j => (w[j] > 0 ? 0.5 : 0)); lap(-0.53, j => (w[j] > 0 ? 0.5 : 0)); }
+  // 옮긴 정점의 법선: 같은 자리로 묶은 이웃 면 법선 평균
+  const N = new Float64Array(m * 3), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  for (let t = 0; t < T; t += 3) {
+    const i0 = tri(t, 0), i1 = tri(t, 1), i2 = tri(t, 2);
+    if (!(w[i0] > 0 || w[i1] > 0 || w[i2] > 0)) continue;
+    a.set(P[i1 * 3] - P[i0 * 3], P[i1 * 3 + 1] - P[i0 * 3 + 1], P[i1 * 3 + 2] - P[i0 * 3 + 2]); b.set(P[i2 * 3] - P[i0 * 3], P[i2 * 3 + 1] - P[i0 * 3 + 1], P[i2 * 3 + 2] - P[i0 * 3 + 2]); c.crossVectors(a, b);
+    for (const j of [i0, i1, i2]) { N[j * 3] += c.x; N[j * 3 + 1] += c.y; N[j * 3 + 2] += c.z; }
+  }
+  for (let i = 0; i < n; i++) { const j = id[i]; if (!(w[j] > 0)) continue; pos.setXYZ(i, P[j * 3], P[j * 3 + 1], P[j * 3 + 2]); a.set(N[j * 3], N[j * 3 + 1], N[j * 3 + 2]).normalize(); nrm.setXYZ(i, a.x, a.y, a.z); }
+  geo.computeBoundingSphere();
+  EGG_MAN = Object.assign({}, B, { geo, dom, footDrop: undefined, skirt: undefined, stoopK: undefined });
+  return EGG_MAN;
+}
+function mhSeated2(o) {
+  // 얼굴 없는 승객 = 1장 달걀귀신과 같은 몸·얼굴(woman: 매끈한 달걀 머리, 긴 코트). 1985 제모(박만수)는 달걀 얼굴 남자 체형
+  const vname = o.faceless ? (o.cap || o.build === 'man' ? 'eggman' : 'woman') : 'man', V = vname === 'eggman' ? eggManVariant() : ASSETS[vname];
+  const g = new THREE.Group(); g.name = 'seated';
+  const mat = o.cap ? atlasMat(o.faceless ? 'u1985egg' : 'u1985', V, vname) : figMat(o.faceless ? (o.build === 'man' ? 'facelessMan' : 'faceless') : 'seated', V);
+  const R = makeRig(V, mat);
+  g.add(R.mesh);
+  g.userData.rig = R; g.userData.face = R.bones.head; g.userData.hasEyes = false;
+  if (o.faceless) mouthPlug(R);
+  if (o.cap) cap1985On(R);
+  resetRig(R);
+  sitOn(R, o.faceless || o.cap ? SIT.stiff : SIT.slump, o.mode);
+  settle(R, g, 'seated', null);
+  Object.assign(g.userData, { seat: o.mode, faceless: o.faceless, cap: o.cap, height: g.userData.headY + (o.cap ? 0.2 : 0.14) });
+  if (o.build) g.userData.build = o.build;
+  g.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
+  return g;
+}
+
+// ── 1985년 역무원 제모: 둥근 띠(원통) + 위가 조금 넓은 정수리(앞이 살짝 솟음) + 앞으로 내려간 검은 챙 + 작은 놋쇠 휘장·턱끈 ──
+// 띠 가운데 = 원점, 앞 -z. r·rz: 띠 반지름(옆·앞뒤)
+function visorGeo(r, rz, L = 0.06, tilt = 0.5, th = 0.006, span = 1.35) {
+  const N = 10, E = [], Pp = [];
+  for (let i = 0; i <= N; i++) {
+    const p = -span + 2 * span * i / N, sx = Math.sin(p), cz = Math.cos(p);
+    const inner = V(r * sx, 0, -rz * cz), l = L * Math.pow(Math.max(0, cz), 0.8);
+    const n = V(sx / r, 0, -cz / rz).normalize();
+    E.push(inner, inner.clone().addScaledVector(n, l * Math.cos(tilt)).add(V(0, -l * Math.sin(tilt), 0)));
+  }
+  const push = (...q) => { for (const v of q) Pp.push(v.x, v.y, v.z); }, dn = V(0, -th, 0);
+  for (let i = 0; i < N; i++) {
+    const a = E[2 * i], b = E[2 * i + 1], c = E[2 * i + 2], d = E[2 * i + 3];
+    const a2 = a.clone().add(dn), b2 = b.clone().add(dn), c2 = c.clone().add(dn), d2 = d.clone().add(dn);
+    push(a, c, b, b, c, d); push(a2, b2, c2, b2, d2, c2); push(b, d, b2, d, d2, b2);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(Pp, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Array(Pp.length / 3 * 2).fill(0), 2));
+  g.computeVertexNormals();
+  return g;
+}
+function cap1985Parts(r, rz) {
+  const k = rz / r;
+  const band = new THREE.CylinderGeometry(r, r, 0.044, 12, 1, true).scale(1, 1, k);
+  const crown = new THREE.CylinderGeometry(r * 1.2, r * 1.01, 0.05, 12, 1, false).scale(1, 1, k).translate(0, 0.045, 0);
+  { const p = crown.attributes.position; for (let i = 0; i < p.count; i++) if (p.getY(i) > 0.05) p.setY(i, p.getY(i) + 0.11 * Math.max(0, -p.getZ(i))); crown.computeVertexNormals(); } // 앞이 솟은 정수리
+  const visor = visorGeo(r, rz).translate(0, -0.019, 0);
+  const badge = new THREE.BoxGeometry(0.022, 0.025, 0.008).rotateX(-0.35).translate(0, 0.047, -rz * 1.1 - 0.001);
+  const cord = new THREE.CylinderGeometry(r * 1.012, r * 1.012, 0.006, 10, 1, true, Math.PI - 1.0, 2.0).scale(1, 1, k).translate(0, -0.013, 0);
+  return { wool: [crown], band: [band], visor: [visor], brass: [badge, cord] };
+}
+const CAP_MAT = {
+  wool: () => plainM(0x1a1e2a),
+  band: () => phong('cap85band', () => new THREE.MeshPhongMaterial({ color: 0x0f1117, side: THREE.DoubleSide, shininess: 0, specular: 0x000000 })),
+  visor: () => phong('cap85visor', () => new THREE.MeshPhongMaterial({ color: 0x09090b, side: THREE.DoubleSide, shininess: 0, specular: 0x000000 })),
+  brass: () => phong('cap85brass', () => new THREE.MeshPhongMaterial({ color: 0x8c7a46, side: THREE.DoubleSide, shininess: 0, specular: 0x000000 })),
+};
+const CAP_HEX = { wool: '#1a1e2a', band: '#0f1117', visor: '#09090b', brass: '#8c7a46' };
+// 스킨 체형 머리뼈에 붙임(머리 기준 좌표)
+function cap1985On(R) {
+  const M = R.M, hd = M.head, pv = M.pivots.head;
+  const r = hd.halfW * 1.08, rz = (hd.back - hd.front) / 2 * 1.06;
+  const cy = hd.crown - 0.05 - pv[1], cz = (hd.front + hd.back) / 2 - pv[2];
+  for (const [k, geos] of Object.entries(cap1985Parts(r, rz))) {
+    const m = new THREE.Mesh(merge(geos.map(gg => gg.translate(0, cy, cz))), CAP_MAT[k]()); m.name = 'cap1985:' + k;
+    R.bones.head.add(m);
+  }
+}
+// 절차적 머리(makeHead 구) 위에
+function procCap1985(h, d, egg) {
+  const sy = egg ? 1.32 : 1.15, r = d.headR * (egg ? 0.96 : 1.06), rz = d.headR * 1.08;
+  for (const [k, geos] of Object.entries(cap1985Parts(r, rz))) {
+    const m = new THREE.Mesh(merge(geos.map(gg => gg.translate(0, d.headR * sy - 0.052, 0))), CAP_MAT[k]()); m.name = 'cap1985:' + k;
+    h.add(m);
+  }
+}
+
+// ── 절차적 앉은 사람(모델을 못 불러왔을 때 + 군중 기하) ── 원점 = 좌석 한가운데 바닥
+function elbowOf(S, W, a, b, pole) {
+  const d = W.clone().sub(S), L = Math.min(a + b - 1e-3, Math.max(Math.abs(a - b) + 1e-3, d.length())), dir = d.normalize();
+  const ca = (a * a + L * L - b * b) / (2 * a * L), sa = Math.sqrt(Math.max(0, 1 - ca * ca));
+  const pp = pole.clone().sub(dir.clone().multiplyScalar(pole.dot(dir))).normalize();
+  return S.clone().addScaledVector(dir, a * ca).addScaledVector(pp, a * sa);
+}
+function sitJoints(d, o = {}) {
+  const seatH = o.seatH != null ? o.seatH : 0.42, lean = o.lean || 0, hrx = o.headRx || 0, pz = o.pz != null ? o.pz : 0.1;
+  const pel = V(0, seatH + 0.08, pz), up = V(0, Math.cos(lean), -Math.sin(lean));
+  const chest = pel.clone().addScaledVector(up, d.torso);
+  const neckTop = chest.clone().addScaledVector(up, 0.02 + d.neck).add(V(0, 0, -(o.headFwd || 0)));
+  const J = { pel, chest, neckTop, headRx: hrx, headRz: o.headRz || 0, headRy: 0, arms: [], legs: [] };
+  J.head = neckTop.clone().add(V(0, d.headR * 1.1 * Math.cos(hrx), -d.headR * 0.9 * Math.sin(hrx)));
+  for (const s of [1, -1]) {
+    const hip = V(s * 0.1, pel.y, pz), kn = V(s * 0.115, pel.y + 0.01, pz - d.thigh), an = V(s * 0.12, 0.08, kn.z - 0.04);
+    const sh = chest.clone().add(V(s * d.shW, -0.03, 0));
+    let wr, tip;
+    if (o.hands === 'lap') { wr = V(s * 0.07, pel.y + 0.1, pz - 0.2); tip = V(-s * 0.03, pel.y + 0.09, pz - 0.27); }
+    else if (o.hands === 'thighs') { wr = hip.clone().lerp(kn, 0.55).add(V(s * 0.02, 0.09, 0)); tip = wr.clone().add(V(s * 0.01, -0.03, -0.15)); }
+    else { wr = hip.clone().lerp(kn, 0.78).add(V(s * 0.012, 0.085, 0)); tip = wr.clone().add(V(0, -0.05, -0.14)); }
+    J.arms.push({ sh, el: elbowOf(sh, wr, d.upper, d.fore, V(s, -0.2, 0.7)), wr, tip }); J.legs.push({ hip, kn, an });
+  }
+  return J;
+}
+function seatedProc2(o) {
+  const g = new THREE.Group(); g.name = 'seated';
+  const S = SEAT[o.mode] || SEAT.train, stiff = o.faceless || o.cap;
+  const d = Object.assign({}, ADULT, { chestR: 0.2, waistR: 0.17 });
+  const J = sitJoints(d, { seatH: S.h, lean: o.senior ? 0.2 : stiff ? -0.04 : 0.32, headRx: o.senior ? 0.5 : stiff ? 0 : 0.62, hands: stiff ? 'knees' : 'thighs' });
+  const P = bodyGeo(J, d, { footFwd: -0.07 });
+  const mats = o.senior ? [cloth('#262c3a', 'plain'), cloth('#222428', 'plain'), plainM(0x65564b), plainM(0x151515)]
+    : o.cap ? [plainM(0x1c202c), plainM(0x1c202c), plainM(o.faceless ? 0xb8ae9f : 0x806a5d), plainM(0x0f0f0f)]
+    : o.faceless && o.build === 'man' ? [cloth(FACELESS_MAN.top, 'plain'), cloth(FACELESS_MAN.bottom, 'plain'), plainM(FACELESS_MAN.skin), plainM(FACELESS_MAN.shoe)]
+    : o.faceless ? [cloth('#3a3530', 'coat'), cloth('#1e1c1d', 'plain'), plainM(0xb8ae9f), plainM(0x141414)]
+    : [cloth('#2f3438', 'plain'), cloth('#26272c', 'plain'), plainM(0x806a5d), plainM(0x141414)];
+  if (o.senior) P.more = [[cloth('#3c3f37', 'vest'), [limb(J.pel.clone().add(V(0, 0.08, 0)), J.chest.clone().add(V(0, -0.02, 0)), d.waistR + 0.018, d.chestR + 0.012, 8, d.depth + 0.04)]]];
+  meshes(g, [[mats[0], P.top], [mats[1], P.bottom], [mats[2], P.skin], [mats[3], P.shoes], ...(P.more || [])]);
+  const head = makeHead(J, d, o.senior ? faceM('senior') : o.faceless ? faceM('egg') : faceM('plain'), o.faceless ? { ws: 10, hs: 8, sx: 0.9, sy: 1.32, sz: 1.0 } : {});
+  g.add(head);
+  if (o.senior) procSeniorCap(head, d);
+  if (o.cap) procCap1985(head, d, o.faceless);
+  if (S.cz) for (const c of g.children) c.position.z += S.cz;
+  Object.assign(g.userData, { face: head, hasEyes: false, headY: J.head.y, headFwd: -(J.head.z + S.cz), height: J.head.y + 0.13 + (o.cap ? 0.06 : 0), seat: o.mode, faceless: !!o.faceless, cap: o.cap || null });
+  if (o.build) g.userData.build = o.build;
+  shadeAll(g);
+  return g;
+}
+// 절차적 인물에 다른 자세 몸을 붙임(처음 setPose(이름)에서 만듦). 원래 몸(base)과 바꿔 보임
+function procPoseSet(g, base, builders) {
+  const orig = [...g.children], u0 = { face: g.userData.face, headY: g.userData.headY, height: g.userData.height }, made = {};
+  g.userData.pose = base;
+  g.userData.setPose = pose => {
+    if (!builders[pose]) pose = base;
+    if (pose !== base && !made[pose]) { made[pose] = builders[pose](); made[pose].name = 'pose:' + pose; adoptLayer(g, made[pose]); g.add(made[pose]); }
+    for (const c of orig) c.visible = pose === base;
+    for (const k in made) made[k].visible = k === pose;
+    const u = pose === base ? u0 : made[pose].userData;
+    g.userData.face = u.face; g.userData.headY = u.headY; g.userData.height = u.height;
+    g.userData.pose = pose;
+    if (pose === base) delete g.userData.seat; else g.userData.seat = u.seat;
+  };
+}
+const procSeatPose = (g, build) => procPoseSet(g, 'stand', { seated: build });
+// 바닥에 주저앉음(2장 통로 덩어리가 위반 1일 때): 무릎을 세우고 두 손을 무릎에, 등이 굽고 고개를 떨굼. 원점 = 엉덩이와 발 사이 바닥, 앞 -z
+function floorSit(R) {
+  const V = R.V, dom = domBones(V), skirt = skirtMask(V), pos = V.geo.attributes.position, w = _vw, sides = [['L', -1], ['R', 1]];
+  rot(R, 'hips', 0.3); rot(R, 'spine', -0.32); rot(R, 'chest', -0.3); rot(R, 'neck', -0.25); rot(R, 'head', -0.55, 0, 0.08);
+  const hip0 = R.bones.hips.position.clone();
+  let y = 0.16;
+  for (let it = 0; it < 4; it++) {   // 엉덩이 밑이 바닥(0)에 닿게: 다리를 다시 풀 때마다 높이를 고쳐 잼
+    R.bones.hips.position.set(hip0.x, y, hip0.z + 0.22);
+    for (const [s, sx] of sides) legIK(R, s, V3(sx * 0.15, footDrop(V, s), -0.36), V3(sx * 0.25, 1, -0.5));
+    R.mesh.updateMatrixWorld(true);
+    let minY = Infinity;
+    for (let i = 0; i < pos.count; i++) { const b = dom[i]; if ((b === 'hips' || b === 'thigh.L' || b === 'thigh.R') && !skirt[i]) { R.mesh.getVertexPosition(i, w); minY = Math.min(minY, w.y); } }
+    y -= minY;
+  }
+  R.bones.hips.position.y = y;
+  for (const [s, sx] of sides) { const kn = mp(R.bones['shin.' + s]); armIK(R, s, kn.clone().add(V3(sx * 0.02, 0.07, 0.04)), V3(sx, -0.4, 0.5), V3(-sx * 0.3, -0.7, -0.6)); }
+}
+function floorProc() {
+  const g = new THREE.Group(), d = Object.assign({}, ADULT, { chestR: 0.2, waistR: 0.17 });
+  const pel = V(0, 0.16, 0.18), up = V(0, Math.cos(0.45), -Math.sin(0.45)), chest = pel.clone().addScaledVector(up, d.torso);
+  const neckTop = chest.clone().addScaledVector(up, 0.02 + d.neck).add(V(0, -0.01, -0.03));
+  const J = { pel, chest, neckTop, headRx: 0.7, headRz: 0.06, headRy: 0, arms: [], legs: [] };
+  J.head = neckTop.clone().add(V(0, d.headR * 1.1 * Math.cos(0.7), -d.headR * 0.9 * Math.sin(0.7)));
+  for (const s of [1, -1]) {
+    const hip = V(s * 0.1, 0.14, 0.18), kn = V(s * 0.12, 0.42, -0.12), an = V(s * 0.14, 0.08, -0.36);
+    const sh = chest.clone().add(V(s * d.shW, -0.03, 0)), wr = kn.clone().add(V(s * 0.02, 0.06, 0.03));
+    J.arms.push({ sh, el: elbowOf(sh, wr, d.upper, d.fore, V(s, -0.4, 0.5)), wr, tip: wr.clone().add(V(-s * 0.03, -0.05, -0.1)) }); J.legs.push({ hip, kn, an });
+  }
+  const P = bodyGeo(J, d, { footFwd: -0.07 });
+  meshes(g, [[cloth('#2f3438', 'plain'), P.top], [cloth('#26272c', 'plain'), P.bottom], [plainM(0x806a5d), P.skin], [plainM(0x141414), P.shoes]]);
+  const head = makeHead(J, d, faceM('plain')); g.add(head);
+  Object.assign(g.userData, { face: head, headY: J.head.y, height: J.head.y + 0.12, seat: 'floor' });
+  shadeAll(g);
+  return g;
+}
+
+// ── 손님 'stoop': 가슴부터 꺾여 숙이고(굽은 등), 목을 앞으로 빼 고개를 들고 옆으로 꺾음 — 머리(판정점)가 1.58m, 지우 어깨 바로 위(얼굴 옆).
+//    머리는 몸의 오른쪽(+x)으로 비켜 있어(userData.headSide), 플레이어를 보고 뒤에 서면 어깨 너머로 얼굴이 나란히 온다. 긴 팔은 몸과 상관없이 바로 아래로 늘어짐.
+//    (2장 b0336 북쪽 창 반사: 창 가운데 가로대가 반사 속 지우 어깨선(1.42~1.47m)에 걸려, 머리를 1.4m에 두면 가로대에 잘리고 어두운 어깨와 한 덩어리가 됨 →
+//     가로대 위 칸(밝은 배경)에 지우 머리와 나란히 오게 1.58m. 옆으로는 원래의 2.2배, 오른쪽으로 — 창 기둥이 아닌 창 쪽(−x)으로 머리가 빠지게)
+const STOOP_HEAD = 1.58;
+const STOOP_SIDE = 2.2;   // 옆으로 꺾는 쪽·정도(척추·가슴·목 z 배율). 양수 = 몸의 오른쪽(+x), −1 = 처음 값(왼쪽)
+function stoopAt(R, k) {
+  const sd = STOOP_SIDE, sg = Math.sign(sd);
+  rot(R, 'spine', -0.2 * k, 0, -sd * 0.06 * k);
+  rot(R, 'chest', -0.75 * k, -sg * 0.06 * k, -sd * 0.16 * k);
+  rot(R, 'neck', 0.25 * k, 0, -sd * 0.16 * k);          // 목을 옆으로 빼서 머리가 어깨선 밖으로(반사 128×48에서 머리가 팔과 따로 한 덩어리로 읽히게)
+  rot(R, 'head', 0.45 * k, sg * 0.12, -sg * 0.42);
+  // 팔은 바로 아래로, 조금 안쪽·뒤로(지우 몸 뒤에 숨고 손끝만 무릎 옆에 비침)
+  for (const [s, sx] of [['L', -1], ['R', 1]]) {
+    aim(R, 'upperarm.' + s, R.V.dir['upperarm.' + s], V3(-sx * 0.03, -1, 0.07));
+    aim(R, 'forearm.' + s, R.V.dir['forearm.' + s], V3(-sx * 0.05, -1, 0.05));
+    aim(R, 'hand.' + s, R.V.dir['hand.' + s], V3(-sx * 0.02, -1, 0.03));
+  }
+}
+function applyStoop(R, g) {
+  const V = R.V;
+  if (V.stoopK == null) { // 머리 높이 STOOP_HEAD가 되는 숙임 정도(체형마다 한 번)
+    let lo = 0.2, hi = 2.0;
+    for (let i = 0; i < 16; i++) { const m = (lo + hi) / 2; resetRig(R); stoopAt(R, m); settle(R, g, 'guest', 'stoop'); if (g.userData.headY > STOOP_HEAD) lo = m; else hi = m; }
+    V.stoopK = (lo + hi) / 2;
+  }
+  resetRig(R); stoopAt(R, V.stoopK); settle(R, g, 'guest', 'stoop');
+  const c = V.headC.clone().multiply(R.bones.head.scale).applyQuaternion(mq(R.bones.head)).add(mp(R.bones.head));
+  g.userData.headSide = c.x;
+}
+function guestStoopJoints() {
+  const d = GUEST_SMALL, J = standJoints(d, { pz: 0.04 });
+  const th = 1.12, ph = 0.95, sg = Math.sign(STOOP_SIDE);   // 옆으로 비키는 쪽은 GLB 자세(stoopAt)와 같게
+  J.chest = J.pel.clone().addScaledVector(V(0.1 * sg, Math.cos(th), -Math.sin(th)).normalize(), d.torso);
+  J.neckTop = J.chest.clone().addScaledVector(V(0.25 * sg, Math.cos(ph), -Math.sin(ph)).normalize(), 0.02 + d.neck);
+  J.headRx = -0.25; J.headRz = -0.3 * sg; J.headRy = 0.12 * sg;
+  J.head = J.neckTop.clone().add(V(0, d.headR * 1.1 * Math.cos(J.headRx), -d.headR * 0.9 * Math.sin(J.headRx)));
+  J.arms = [1, -1].map(s => {
+    const sh = J.chest.clone().add(V(s * d.shW, -0.03, 0)), el = sh.clone().add(V(s * 0.02, -d.upper, 0.02)), wr = el.clone().add(V(s * 0.01, -d.fore, 0.02));
+    return { sh, el, wr, tip: wr.clone().add(V(0, -d.hand, 0.01)) };
+  });
+  return J;
+}
+
+// ── crew: 반사 속 지우 ──
+// 체형: man을 깎아 만든 공용 체형(한 번만). 어깨를 좁히고(팔 뼈를 안쪽으로), 윗가슴 옆을 조금 줄이고 허리 옆을 채워 몸통을 곧은 상자처럼 —
+// 어깨·허리·골반 비율, 머리 길이(모자 밑 짧은 뒷머리), 얼굴(챙 그늘뿐) 어디에서도 성별이 읽히지 않게. 키는 눈높이가 플레이어 눈(EYE.stand)과 같게.
+let CREW_V = null;
+function crewVariant() {
+  if (CREW_V) return CREW_V;
+  const B = ASSETS.man, names = B.meta.bones, geo = B.geo.clone();
+  geo.userData = { shared: true };
+  const DX = 0.017, shift = {};
+  for (const n of names) shift[n] = 0;
+  for (const [s, sx] of [['L', -1], ['R', 1]]) { for (const n of ['upperarm', 'forearm', 'hand', 'fingers']) shift[n + '.' + s] = -sx * DX; shift['shoulder.' + s] = -sx * DX * 0.45; }
+  const si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight, pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    _v4.fromBufferAttribute(si, i); _w4.fromBufferAttribute(sw, i);
+    let dx = 0, chestW = 0, hipW = 0;
+    for (let k = 0; k < 4; k++) { const n = names[_v4.getComponent(k)], wk = _w4.getComponent(k); dx += wk * shift[n]; if (n === 'chest' || n === 'neck') chestW += wk; if (n === 'hips' || n === 'spine') hipW += wk; }
+    const y = pos.getY(i);
+    let x = pos.getX(i) + dx;
+    x *= 1 - 0.07 * chestW * smooth(1.2, 1.42, y);                          // 윗가슴 옆
+    x *= 1 + 0.05 * hipW * Math.max(0, 1 - Math.abs(y - 1.02) / 0.15);    // 허리 옆(V자 몸통이 곧게)
+    pos.setX(i, x);
+  }
+  geo.computeBoundingSphere();
+  const P = JSON.parse(JSON.stringify(B.meta.pivots));
+  for (const n of names) P[n][0] += shift[n] && !n.startsWith('shoulder') ? shift[n] : 0;
+  const meta = Object.assign({}, B.meta, { pivots: P, tipL: [B.meta.tipL[0] + DX, B.meta.tipL[1], B.meta.tipL[2]], tipR: [B.meta.tipR[0] - DX, B.meta.tipR[1], B.meta.tipR[2]] });
+  const v3 = a => V3(a[0], a[1], a[2]), dir = {};
+  for (const s of ['L', 'R']) {
+    dir['upperarm.' + s] = v3(P['forearm.' + s]).sub(v3(P['upperarm.' + s]));
+    dir['forearm.' + s] = v3(P['hand.' + s]).sub(v3(P['forearm.' + s]));
+    dir['hand.' + s] = v3(s === 'L' ? meta.tipL : meta.tipR).sub(v3(P['hand.' + s]));
+  }
+  const inverses = names.map(n => new THREE.Matrix4().makeTranslation(-P[n][0], -P[n][1], -P[n][2]));
+  CREW_V = { geo, meta, inverses, dir, headC: B.headC, eyeMid: B.eyeMid, forehead: B.forehead };
+  return CREW_V;
+}
+// 서 있는 자세: 오른손에 손전등을 앞으로 들고(허리 높이), 왼팔은 늘어뜨림
+POSES.crew = R => {
+  rot(R, 'spine', -0.02); rot(R, 'neck', -0.03); rot(R, 'head', 0.02);
+  rot(R, 'upperarm.L', 0.03, 0, -0.06); rot(R, 'forearm.L', 0.14);
+  rot(R, 'thigh.L', 0, 0, -0.012); rot(R, 'thigh.R', 0, 0, 0.012);
+  armIK(R, 'R', V3(0.185, 1.06, -0.27), V3(1, -0.8, 0.4), V3(0.04, -0.12, -1));
+};
+// 손전등(손에 쥔 짧은 원통) + 앞 렌즈 + 발광점(1·2픽셀 고정 크기 Points: 128×48 반사에서도 사라지지 않음)
+function makeLamp() {
+  const lamp = new THREE.Group(); lamp.name = 'crewLamp';
+  const tube = new THREE.CylinderGeometry(0.016, 0.015, 0.13, 8).rotateX(-Math.PI / 2);
+  const head = new THREE.CylinderGeometry(0.021, 0.017, 0.032, 8).rotateX(-Math.PI / 2).translate(0, 0, -0.081);
+  lamp.add(new THREE.Mesh(merge([tube, head]), plainM(0x1c1d1f)));
+  const lensM = new THREE.MeshBasicMaterial({ color: 0x232323 }); lensM.userData.own = true;
+  const lens = new THREE.Mesh(new THREE.CircleGeometry(0.018, 8).rotateY(Math.PI).translate(0, 0, -0.0975), lensM); lens.name = 'lens';
+  lamp.add(lens);
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, -0.103], 3));
+  const mk = (size, op, name) => {
+    const m = new THREE.PointsMaterial({ color: 0xfff1d8, size, sizeAttenuation: false, transparent: true, opacity: op, depthWrite: false, fog: false, blending: THREE.AdditiveBlending });
+    m.userData.own = true;
+    const p = new THREE.Points(geo, m); p.name = name; p.frustumCulled = false; p.raycast = () => {}; p.renderOrder = 2;
+    lamp.add(p); return p;
+  };
+  const core = mk(1, 1, 'lampGlow'), halo = mk(2, 0.35, 'lampHalo');   // 128×48 반사 타깃 기준(한 칸 ≈ 화면 4×6픽셀)
+  const set = on => { lensM.color.setHex(on ? 0xfff3dc : 0x232323); core.visible = halo.visible = !!on; };
+  set(false);
+  return { lamp, set };
+}
+function lampOnHand(R, lamp) {
+  const b = R.bones['hand.R'], hq = mq(b), hp = mp(b);
+  const D = R.V.dir['hand.R'].clone().applyQuaternion(hq).normalize();
+  const at = hp.clone().addScaledVector(D, 0.085).add(V3(0, -0.012, 0)), iq = hq.clone().invert();
+  lamp.position.copy(at.sub(hp).applyQuaternion(iq));
+  lamp.quaternion.copy(iq);   // 손전등 축 = 몸 기준 앞(-z)
+  b.add(lamp);
+}
+// 움직임: place()가 부를 때마다 옮긴 거리만큼 걸음을 진행(멈추면 서서히 제자리), 눈높이(웅크리기)·고개 숙임을 따라감.
+// 오른팔(손전등)은 걸을 때도 흔들지 않음.
+const CREW_STRIDE = 1.3;   // 한 주기(두 걸음) m
+function crewMotion(R, g, body) {
+  const base = {}; for (const n in R.bones) base[n] = R.bones[n].quaternion.clone();
+  const hip0 = R.bones.hips.position.clone(), ank0 = { L: mp(R.bones['foot.L']), R: mp(R.bones['foot.R']) };
+  const st = { phase: 0, amp: 0, drop: 0, pitch: 0, last: null, t: 0, eye: null };
+  const add = (n, x, y = 0, z = 0) => R.bones[n].quaternion.multiply(_qa.setFromEuler(_e.set(x, y, z, 'XYZ')));
+  const restore = () => { for (const n in base) R.bones[n].quaternion.copy(base[n]); R.bones.hips.position.copy(hip0); };
+  const crouch = dd => {
+    const k = Math.min(1, dd / 0.5);
+    R.bones.hips.position.set(hip0.x, hip0.y - dd, hip0.z + 0.16 * k);
+    add('spine', -0.42 * k); add('neck', 0.18 * k); add('head', 0.22 * k);
+    for (const s of ['L', 'R']) legIK(R, s, ank0[s].clone().add(V3(0, 0, -0.08 * k)), V3(0, 0, -1));
+  };
+  const eyeY = () => R.V.headC.clone().applyQuaternion(mq(R.bones.head)).add(mp(R.bones.head)).y;
+  const solve = target => {   // 눈높이(몸 단위)가 target이 되는 엉덩이 내림
+    restore(); if (target >= eyeY() - 0.004) return 0;
+    let lo = 0, hi = 0.75;
+    for (let i = 0; i < 18; i++) { const m = (lo + hi) / 2; restore(); crouch(m); if (eyeY() > target) lo = m; else hi = m; }
+    return (lo + hi) / 2;
+  };
+  const pose = () => {
+    restore();
+    if (st.drop > 0.001) crouch(st.drop);
+    const a = st.amp * (1 - 0.75 * Math.min(1, st.drop / 0.5));
+    if (a > 0.003) {
+      const s = Math.sin(st.phase), c = Math.cos(st.phase);
+      add('thigh.L', 0.34 * s * a); add('thigh.R', -0.34 * s * a);
+      add('shin.L', (-0.5 * Math.max(0, -c) - 0.05) * a); add('shin.R', (-0.5 * Math.max(0, c) - 0.05) * a);
+      add('foot.L', 0.12 * Math.max(0, -s) * a); add('foot.R', 0.12 * Math.max(0, s) * a);
+      add('upperarm.L', -0.22 * s * a); add('forearm.L', 0.1 * Math.max(0, -s) * a);
+      add('hips', 0, 0.05 * s * a); add('chest', 0, -0.06 * s * a);
+      R.bones.hips.position.y -= 0.016 * Math.abs(c) * a;
+    }
+    if (st.pitch) { add('neck', st.pitch * 0.35); add('head', st.pitch * 0.45); }
+    g.userData.walking = a > 0.05;
+  };
+  // x, y(발 = 바닥 높이), z, yaw(카메라 rotation.y와 같은 값), o: { eye(카메라 높이 − 발, 기본 EYE.stand), pitch(카메라 rotation.x, 라디안) }
+  g.userData.place = (x, y, z, yaw = 0, o) => {
+    const now = performance.now() / 1000;
+    if (st.last) {
+      const dt = Math.min(0.25, Math.max(0, now - st.t)), dist = Math.hypot(x - st.last[0], z - st.last[1]);
+      if (dist < 1.0) {   // 더 멀면 순간이동(체크포인트·칸 건너기): 걸음 없음
+        st.phase = (st.phase + dist / CREW_STRIDE * Math.PI * 2) % (Math.PI * 2);
+        const moving = dt > 1e-4 ? dist / dt > 0.25 : dist > 0.003;
+        if (dt > 1e-4 || moving) st.amp += ((moving ? 1 : 0) - st.amp) * Math.min(1, (dt || 1 / 60) * 7);
+      }
+    }
+    st.last = [x, z]; st.t = now;
+    g.position.set(x, y, z); g.rotation.set(0, yaw || 0, 0);
+    const eye = o && o.eye != null && isFinite(o.eye) ? +o.eye : EYE.stand;
+    if (st.eye == null || Math.abs(eye - st.eye) > 0.002) { st.drop = solve(eye / body.scale.y); st.eye = eye; }
+    st.pitch = o && o.pitch != null && isFinite(o.pitch) ? Math.max(-1, Math.min(1, +o.pitch)) : 0;
+    pose();
+  };
+  g.userData.setWalk = ph => { if (ph == null || !isFinite(ph)) st.amp = 0; else { st.phase = ph; st.amp = 1; } pose(); };
+}
+function mhCrew(opts = {}) {
+  const V = crewVariant();
+  const g = new THREE.Group(); g.name = 'crew';
+  const body = new THREE.Group(); body.name = 'crewBody'; g.add(body);
+  const R = makeRig(V, atlasMat('crew', V, 'crew'));
+  R.mesh.frustumCulled = false;   // 걷기·웅크리기로 경계구가 바뀜(인물 하나)
+  body.add(R.mesh);
+  g.userData.rig = R; g.userData.face = R.bones.head; g.userData.hasEyes = false;
+  seniorCap(R);
+  resetRig(R); POSES.crew(R); settle(R, g, 'crew', null);
+  const s = EYE.stand / g.userData.headY;
+  body.scale.setScalar(s);
+  g.userData.headY = EYE.stand; g.userData.headFwd *= s; g.userData.height = (V.meta.height + 0.02) * s;
+  const L = makeLamp(); lampOnHand(R, L.lamp);
+  g.userData.setLamp = on => { L.set(on); g.userData.lamp = !!on; };
+  g.userData.setLamp(!!opts.lamp);
+  crewMotion(R, g, body);
+  // 반사 전용 인물: 그림자를 드리우지 않음(손전등 SpotLight가 이 몸 안에 있음)
+  g.traverse(c => { if (c.isMesh) { c.castShadow = false; c.receiveShadow = true; } });
+  return g;
+}
+// 절차적 대체 crew(모델을 못 불러왔을 때): 같은 옷·모자, 걷기 없음
+function crew(opts = {}) {
+  const pose = { headRx: 0.04, arms: [{ rx: 0.55, rz: 0.04, eb: 0.95 }, { rx: 0.03, rz: 0.06, eb: 0.1 }] };
+  const dims = { hipY: 0.9, shW: 0.18, chestR: 0.18, waistR: 0.165 };
+  const g0 = person('crew', {
+    dims, pose,
+    mats: { top: cloth('#2b3141', 'plain'), bottom: cloth('#24262c', 'plain'), skin: plainM(0x78655a), shoes: plainM(0x121212), head: faceM('senior') },
+    extra(J, d, parts) { parts.more = [[cloth('#2b3141', 'plain'), [limb(J.chest.clone().add(V(0, -0.01, 0)), J.neckTop.clone().add(V(0, -0.025, 0)), 0.068, 0.058, 8, 0.95)]]]; },
+    onHead: procSeniorCap,
+  });
+  const g = new THREE.Group(); g.name = 'crew';
+  const body = new THREE.Group(); body.name = 'crewBody';
+  while (g0.children.length) body.add(g0.children[0]);
+  g.add(body);
+  const J = standJoints(Object.assign({}, ADULT, dims), pose), s = EYE.stand / J.head.y;
+  body.scale.setScalar(s);
+  const L = makeLamp(); L.lamp.position.copy(J.arms[0].tip).add(V(0, 0, -0.02)); body.add(L.lamp);
+  Object.assign(g.userData, { face: g0.userData.face, hasEyes: false, headY: EYE.stand, headFwd: -J.head.z * s, height: (J.head.y + 0.16) * s });
+  g.userData.setLamp = on => { L.set(on); g.userData.lamp = !!on; };
+  g.userData.setLamp(!!opts.lamp);
+  g.userData.place = (x, y, z, yaw = 0) => { g.position.set(x, y, z); g.rotation.set(0, yaw || 0, 0); };
+  g.userData.setWalk = () => {};
+  g.traverse(c => { if (c.isMesh) { c.castShadow = false; c.receiveShadow = true; } });
+  return g;
+}
+
+// ── crowdSeated: 창 속 '만석' 승객(반사 전용, 2호차 4초) ──
+// 스킨 없는 절차적 저폴리 + 굳은 앉은 자세. 자세 3가지(무릎에 손 / 무릎 위에 모은 손 / 고개를 조금 숙임) × InstancedMesh, 제모는 따로 한 개 → draw call 최대 4.
+// 재질 하나(정점 색). 옷 부분(cloth=1)에만 인스턴스 색을 곱해 사람마다 옷 색이 다름, 얼굴은 모두 매끈한 달걀(달걀귀신).
+let CROWD = null;
+const CROWD_COAT = ['#34302c', '#2b2e35', '#3b3531', '#27292d', '#3e3b34', '#2f3439', '#36302f', '#2b2b30', '#3a3a36', '#302d33', '#2d3230'];
+const UNIFORM_1985 = '#1c202c';
+const hash01 = i => { let h = (i + 1) * 2654435761 >>> 0; h ^= h >>> 15; h = Math.imul(h, 2246822519) >>> 0; h ^= h >>> 13; return (h >>> 0) / 4294967296; };
+const crowdMat = () => phong('crowdBody', () => {
+  const m = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 0, specular: 0x000000 });
+  m.onBeforeCompile = sh => {
+    sh.vertexShader = 'attribute float cloth;\n' + sh.vertexShader.replace('#include <color_vertex>', `#include <color_vertex>
+#if defined( USE_INSTANCING_COLOR ) && defined( USE_COLOR )
+  vColor.xyz = color.xyz * mix( vec3( 1.0 ), instanceColor.xyz, cloth );
+#endif`);
+  };
+  m.customProgramCacheKey = () => 'unclaimed-crowd1';
+  return m;
+});
+// [{ geo, hex | (centroid) → hex, cloth }] → position·normal·color·cloth 한 지오메트리
+function colorGeo(items) {
+  const P = [], N = [], C = [], K = [], col = new THREE.Color(), c3 = new THREE.Vector3();
+  for (const it of items) {
+    const g = it.geo.index ? it.geo.toNonIndexed() : it.geo, p = g.attributes.position.array, n = g.attributes.normal.array;
+    for (let t = 0; t < p.length / 9; t++) {
+      c3.set((p[t * 9] + p[t * 9 + 3] + p[t * 9 + 6]) / 3, (p[t * 9 + 1] + p[t * 9 + 4] + p[t * 9 + 7]) / 3, (p[t * 9 + 2] + p[t * 9 + 5] + p[t * 9 + 8]) / 3);
+      col.set(typeof it.hex === 'function' ? it.hex(c3) : it.hex);
+      for (let k = 0; k < 3; k++) { C.push(col.r, col.g, col.b); K.push(it.cloth || 0); }
+    }
+    P.push(...p); N.push(...n);
+  }
+  const m = new THREE.BufferGeometry();
+  m.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  m.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+  m.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  m.setAttribute('cloth', new THREE.Float32BufferAttribute(K, 1));
+  m.computeBoundingSphere();
+  m.userData.shared = true;
+  return m;
+}
+function crowdGeos() {
+  if (CROWD) return CROWD;
+  const d = Object.assign({}, ADULT, { chestR: 0.185, waistR: 0.16 });
+  const mk = o => {
+    const J = sitJoints(d, Object.assign({ seatH: 0.42, lean: -0.04 }, o)), P = bodyGeo(J, d, { footFwd: -0.07 });
+    // 달걀 머리: 앞은 매끈한 살빛, 뒤·정수리는 검은 머리
+    const hg = new THREE.SphereGeometry(d.headR, 8, 6).scale(0.9, 1.3, 1.0).toNonIndexed();
+    const hair = c => (c.z > -0.012 || c.y > 0.07) ? '#121011' : '#cfc6b8';
+    const hp = hg.clone(); hp.rotateX(-J.headRx).translate(J.head.x, J.head.y, J.head.z);
+    // 색은 머리 로컬 좌표로 정함(돌리기 전 기하의 삼각형 중심)
+    const local = hg.attributes.position.array, hexes = [];
+    for (let t = 0; t < local.length / 9; t++) hexes.push(hair(V((local[t * 9] + local[t * 9 + 3] + local[t * 9 + 6]) / 3, (local[t * 9 + 1] + local[t * 9 + 4] + local[t * 9 + 7]) / 3, (local[t * 9 + 2] + local[t * 9 + 5] + local[t * 9 + 8]) / 3)));
+    let ti = 0;
+    const geo = colorGeo([
+      ...P.top.map(geo => ({ geo, hex: '#ffffff', cloth: 1 })),
+      ...P.bottom.map(geo => ({ geo, hex: '#7c7c7c', cloth: 1 })),
+      ...P.skin.map(geo => ({ geo, hex: '#b8ae9f' })),
+      ...P.shoes.map(geo => ({ geo, hex: '#121212' })),
+      { geo: hp, hex: () => hexes[ti++] },
+    ]);
+    return { geo, head: J.head.clone(), headRx: J.headRx };
+  };
+  CROWD = { A: mk({ hands: 'knees' }), B: mk({ hands: 'lap' }), C: mk({ hands: 'thighs', headRx: 0.3, lean: 0.02 }) };
+  // 박만수의 제모(머리 A 위)
+  const r = d.headR * 0.96, rz = d.headR * 1.08, cy = d.headR * 1.3 - 0.052;
+  const parts = cap1985Parts(r, rz), items = [];
+  for (const k in parts) for (const gg of parts[k]) items.push({ geo: gg.translate(CROWD.A.head.x, CROWD.A.head.y + cy, CROWD.A.head.z), hex: CAP_HEX[k] });
+  CROWD.cap = colorGeo(items);
+  return CROWD;
+}
+function defaultCrowd(n) { const out = []; for (let i = 0; i < n; i++) { const row = i % 2, k = Math.floor(i / 2); out.push([-3.15 + k * 0.45, 0, row ? 1.15 : -1.15, row ? 0 : Math.PI]); } return out; }
+// opts: { count, positions: [[x, y(바닥), z, yaw], …](그룹 기준, 좌석 원점 규칙), capIndex(1985 제모 자리), cap:'1985'(capIndex 없이 주면 한 자리를 고름) }
+//   권장: 한 번 불러 positions로 30명(draw call 4). positions 없이 count도 없으면 원점에 1명(그룹 위치·회전으로 좌석에 놓음 — 사람마다 따로 만들면 draw call도 사람 수만큼).
+//   positions 없이 count만 주면 마주 보는 두 줄(z ±1.15, 0.45m 간격 — 통로 가운데에 그룹을 두면 2장 좌석 깊이와 맞음).
+function crowdSeated(opts = {}) {
+  const G = crowdGeos();
+  const given = Array.isArray(opts.positions) && opts.positions.length;
+  let seats = given ? opts.positions : opts.count > 1 ? defaultCrowd(opts.count | 0) : [[0, 0, 0, 0]];
+  const n = Math.max(0, Math.min(seats.length, opts.count != null && opts.count >= 0 ? opts.count | 0 : seats.length));
+  seats = seats.slice(0, n).map(s => [+s[0] || 0, +s[1] || 0, +s[2] || 0, +s[3] || 0]);
+  const capIndex = opts.capIndex != null ? opts.capIndex | 0 : opts.cap ? Math.floor(n * 0.37) : -1;
+  const g = new THREE.Group(); g.name = 'crowdSeated';
+  const kindOf = i => i === capIndex ? 'A' : (h => h < 0.5 ? 'A' : h < 0.75 ? 'B' : 'C')(hash01(i * 3 + 1));
+  const by = { A: [], B: [], C: [] }, kinds = new Array(n), mats = new Array(n), meshOf = {}, slot = new Array(n);
+  for (let i = 0; i < n; i++) { kinds[i] = kindOf(i); by[kinds[i]].push(i); }
+  const Q = new THREE.Quaternion(), S3 = new THREE.Vector3(), T3 = new THREE.Vector3(), col = new THREE.Color();
+  for (const k of ['A', 'B', 'C']) {
+    const idx = by[k]; if (!idx.length) continue;
+    const m = new THREE.InstancedMesh(G[k].geo, crowdMat(), idx.length); m.name = 'crowd:' + k;
+    idx.forEach((i, j) => {
+      const [x, y, z, yaw] = seats[i];
+      Q.setFromAxisAngle(UP, yaw);
+      S3.set(0.95 + 0.1 * hash01(i + 11), 0.985 + 0.03 * hash01(i + 77), 0.96 + 0.08 * hash01(i + 31));   // 몸집만 조금씩(좌판 높이는 거의 그대로)
+      mats[i] = new THREE.Matrix4().compose(T3.set(x, y, z), Q, S3);
+      m.setMatrixAt(j, mats[i]);
+      m.setColorAt(j, col.set(i === capIndex ? UNIFORM_1985 : CROWD_COAT[Math.floor(hash01(i + 5) * CROWD_COAT.length)]));
+      slot[i] = j;
+    });
+    m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    m.computeBoundingSphere();
+    m.castShadow = false; m.receiveShadow = false;
+    meshOf[k] = m; g.add(m);
+  }
+  let cap = null;
+  if (capIndex >= 0 && capIndex < n) {
+    cap = new THREE.Mesh(G.cap, crowdMat()); cap.name = 'crowd:cap1985';
+    mats[capIndex].decompose(cap.position, cap.quaternion, cap.scale);
+    cap.castShadow = false; g.add(cap);
+  }
+  const ZERO = new THREE.Matrix4().makeScale(0, 0, 0), hidden = new Set();
+  Object.assign(g.userData, { count: n, seats: seats.map(s => s.slice()), capIndex: capIndex >= 0 && capIndex < n ? capIndex : -1, headY: G.A.head.y, height: G.A.head.y + 0.15, hasEyes: false });
+  // i번째 승객 머리(판정점)의 월드 좌표
+  g.userData.headAt = (i, out = new THREE.Vector3()) => {
+    if (!(i >= 0 && i < n)) return null;
+    g.updateWorldMatrix(true, false);
+    return out.copy(G[kinds[i]].head).applyMatrix4(mats[i]).applyMatrix4(g.matrixWorld);
+  };
+  // i번째 승객을 숨김/보임(수칙 2로 실제 좌석에 '정해져' 빠질 때)
+  g.userData.setHidden = (i, hide = true) => {
+    if (!(i >= 0 && i < n)) return;
+    hide ? hidden.add(i) : hidden.delete(i);
+    const m = meshOf[kinds[i]]; m.setMatrixAt(slot[i], hide ? ZERO : mats[i]); m.instanceMatrix.needsUpdate = true;
+    if (i === capIndex && cap) cap.visible = !hide;
+  };
+  g.userData.isHidden = i => hidden.has(i);
+  return g;
+}
+
+// ── lostItem: 통로 덩어리가 위반 0일 때 정해지는 것 ── { type: 'umbrella' } 접힌 검은 우산이 바닥에 누움(길이 방향 x, 손잡이 -x)
+function lostItem(opts = {}) {
+  const type = opts.type || 'umbrella';
+  if (type !== 'umbrella') console.warn('[props] lostItem: 모르는 type ' + type + ' — 우산으로');
+  const g = new THREE.Group(); g.name = 'lostItem';
+  const X = geo => geo.rotateZ(-Math.PI / 2);   // 원기둥 축(y) → +x
+  const Y = 0.034;
+  // 접힌 천: 손잡이 쪽에서 짧게 불룩해졌다가 끝으로 길게 좁아짐(주름은 면으로 — flatShading)
+  const canopy = [X(new THREE.CylinderGeometry(0.034, 0.022, 0.12, 7, 1)).translate(-0.24, Y, 0), X(new THREE.CylinderGeometry(0.008, 0.034, 0.5, 7, 1)).translate(0.07, Y, 0),
+    X(new THREE.CylinderGeometry(0.0365, 0.0365, 0.016, 7, 1, true)).translate(-0.12, Y, 0)];   // 여밈 띠
+  const grip = [X(new THREE.CylinderGeometry(0.0055, 0.0055, 0.1, 5)).translate(-0.35, Y, 0), X(new THREE.CylinderGeometry(0.014, 0.012, 0.11, 6)).translate(-0.455, Y, 0),
+    new THREE.TorusGeometry(0.032, 0.012, 4, 7, Math.PI).rotateX(-Math.PI / 2).translate(-0.51 - 0.032, Y, 0)];
+  const tip = [X(new THREE.CylinderGeometry(0.003, 0.006, 0.045, 5)).translate(0.342, Y, 0)];
+  const item = new THREE.Group(); item.name = 'umbrella';
+  item.add(new THREE.Mesh(merge(canopy), phong('umbCanopy', () => new THREE.MeshPhongMaterial({ color: 0x141416, flatShading: true, shininess: 0, specular: 0x000000 }))));
+  item.add(new THREE.Mesh(merge(grip), plainM(0x1d1712)), new THREE.Mesh(merge(tip), plainM(0x6a6c6e)));
+  // 불룩한 곳과 손잡이 고리가 바닥에 닿게 조금 기울임(끝 꼭지는 살짝 뜸)
+  item.position.set(-0.18, 0, 0); for (const c of item.children) c.position.x += 0.18; item.rotation.z = 0.045; item.position.y = -0.002;
+  g.add(item);
+  Object.assign(g.userData, { type: 'umbrella', headY: 0.04, height: 0.075 });
+  shadeAll(g);
+  return g;
+}
+
+// ── phone: 2000년대 폴더폰(접힘) ── 원점 = 바닥면 가운데, 길이 방향 z(경첩 +z), 바깥 작은 창이 위(+y). 좌석 위에 둘 땐 y = 좌판 윗면.
+let PHONE_TEX = null;
+function phoneScreenTex() {   // 바깥 창(12×8): 희미한 흰빛 바탕에 시계·봉투 자국(읽히지 않는 픽셀 몇 개)
+  if (PHONE_TEX) return PHONE_TEX;
+  const cv = document.createElement('canvas'); cv.width = 12; cv.height = 8;
+  const x = cv.getContext('2d');
+  x.fillStyle = '#b9c4cc'; x.fillRect(0, 0, 12, 8);
+  x.fillStyle = '#d2dbe1'; x.fillRect(1, 1, 10, 3);
+  x.fillStyle = '#7f8b94'; for (const i of [2, 3, 5, 7, 8]) x.fillRect(i, 2, 1, 1);   // 03:15
+  x.fillRect(4, 5, 4, 2); x.fillStyle = '#a3afb8'; x.fillRect(5, 5, 2, 1);           // 봉투(문자)
+  PHONE_TEX = new THREE.CanvasTexture(cv); PHONE_TEX.colorSpace = THREE.SRGBColorSpace; PHONE_TEX.magFilter = PHONE_TEX.minFilter = THREE.NearestFilter; PHONE_TEX.generateMipmaps = false;
+  return PHONE_TEX;
+}
+function phone(opts = {}) {
+  const g = new THREE.Group(); g.name = 'phone';
+  const W = 0.047, T = 0.011, L = 0.082, zc = -0.004;
+  g.add(new THREE.Mesh(merge([boxAt(V(0, T / 2, zc), W, T, L)]), plainM(0x46494e)));                                  // 아래 몸체(자판 쪽)
+  g.add(new THREE.Mesh(merge([boxAt(V(0, T * 1.5 + 0.0006, zc), W - 0.001, T, L - 0.002)]), plainM(0x5a5e64)));       // 위 덮개
+  g.add(new THREE.Mesh(merge([boxAt(V(0, T + 0.0003, zc), W + 0.0004, 0.0012, L + 0.0004),
+    new THREE.CylinderGeometry(T * 0.98, T * 0.98, W - 0.006, 8).rotateZ(Math.PI / 2).translate(0, T, zc + L / 2),           // 경첩
+    new THREE.PlaneGeometry(0.03, 0.023).rotateX(-Math.PI / 2).translate(0, T * 2 + 0.0008, 0.012)]), plainM(0x18191c)));  // 이음매 + 창 테두리
+  const litM = new THREE.MeshBasicMaterial({ map: phoneScreenTex(), color: 0xd0d0d0 }); litM.userData.own = true;
+  const offM = new THREE.MeshBasicMaterial({ color: 0x0b0c0e }); offM.userData.own = true;
+  const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.024, 0.017).rotateX(-Math.PI / 2).translate(0, T * 2 + 0.0012, 0.012), litM); scr.name = 'screen';
+  g.add(scr);
+  // 어둠 속에서도 '켜진 휴대폰'이 한 점으로 읽히게: 1픽셀 고정 크기 빛 + 3픽셀 아주 옅은 번짐
+  const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.Float32BufferAttribute([0, T * 2 + 0.004, 0.012], 3));
+  const pts = [[1, 0.85], [3, 0.12]].map(([size, op]) => {
+    const m = new THREE.PointsMaterial({ color: 0xdfe7ee, size, sizeAttenuation: false, transparent: true, opacity: op, depthWrite: false, fog: false, blending: THREE.AdditiveBlending });
+    m.userData.own = true;
+    const p = new THREE.Points(pg, m); p.frustumCulled = false; p.raycast = () => {}; p.renderOrder = 2; p.name = 'screenGlow'; g.add(p); return p;
+  });
+  g.userData.setLit = on => { on = !!on; scr.material = on ? litM : offM; for (const p of pts) p.visible = on; g.userData.lit = on; };
+  g.userData.setLit(opts.lit !== false);
+  Object.assign(g.userData, { headY: T * 2, height: T * 2 + 0.001 });
+  shadeAll(g);
+  scr.castShadow = false;
+  return g;
+}
+
+const MAKERS = { senior, drunk, faceless, guest, extinguisher, blob, seated, shadow, passenger, crew, crowdSeated, lostItem, phone };
 export const FIGURE_KINDS = Object.keys(MAKERS);
 export function makeFigure(kind, opts = {}) {
   const mk = MAKERS[kind];
@@ -800,12 +1688,34 @@ export function makeFigure(kind, opts = {}) {
   o.userData.kind = kind;
   if (o.userData.hasEyes == null) o.userData.hasEyes = false;
   o.userData.dispose = () => disposeFigure(o);
+  o.userData.setLayer = n => setFigureLayer(o, n);
   return o;
+}
+// 레이어: 인물의 모든 Object3D(스킨 메시·뼈에 붙은 모자·눈 반사광 Points 포함)를 레이어 n 하나로.
+// 반사 전용(MIRROR_LAYER = 3)이면 그림자도 드리우지 않음(손전등이 반사 속 지우 몸 안에 있으니 그림자를 내면 반사 전체가 가려짐). 다른 레이어로 돌아오면 원래대로.
+// 스킨 메시는 렌더 목록에 들 때만 뼈 행렬을 갱신하므로(three WebGLRenderer.projectObject) 레이어 3이면 거울 패스에서만 자세가 계산된다 — 그걸로 충분.
+// 기본 Raycaster(레이어 0)에는 레이어 3 인물이 맞지 않는다(상호작용·가림 판정에서 빠짐).
+function setFigureLayer(o, n) {
+  n = n == null ? 0 : Math.max(0, Math.min(31, n | 0));
+  o.userData.layer = n;
+  o.traverse(c => {
+    c.layers.set(n);
+    if (c.isMesh || c.isPoints) { if (c.userData.cast0 == null) c.userData.cast0 = c.castShadow; c.castShadow = n === MIRROR_LAYER ? false : c.userData.cast0; }
+  });
+}
+// 나중에 만든 부품(손님 'stoop' 몸 등)을 지금 레이어·그림자 설정에 맞춤
+function adoptLayer(g, obj) {
+  const n = g.userData.layer;
+  obj.traverse(c => {
+    if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; }
+    if (n != null) { c.layers.set(n); if (c.isMesh || c.isPoints) { c.userData.cast0 = c.castShadow; if (n === MIRROR_LAYER) c.castShadow = false; } }
+  });
 }
 // 이 인물만의 자원만 해제: 스켈레톤(뼈 텍스처), 이 인물을 위해 만든 지오메트리(모자·눈·절차적 몸), userData.own 재질.
 // 공용(체형 지오메트리·베이크한 그림자·캐시한 재질/텍스처)은 절대 안 지움. 두 번 불러도 안전.
 function disposeFigure(o) {
   o.traverse(c => {
+    if (c.isInstancedMesh) c.dispose();   // 군중: 인스턴스 행렬·색 버퍼
     if (c.isSkinnedMesh && c.skeleton) c.skeleton.dispose();
     if (c.geometry && !(c.geometry.userData && c.geometry.userData.shared)) c.geometry.dispose();
     for (const m of Array.isArray(c.material) ? c.material : [c.material]) if (m && m.userData && m.userData.own) m.dispose();

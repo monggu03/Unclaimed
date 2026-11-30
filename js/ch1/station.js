@@ -19,6 +19,15 @@ const WALK_FLAT = [AREAS.office, AREAS.concourse, AREAS.paid, AREAS.toilet];   /
 export const EM = { pos: [9.4, 2.45, 0.8], dist: 5.5, k: 1.08, fill: 0.6 };
 // 바닥 유도등 번짐 판(벽·바닥): 크기(m)와 세기
 const GUIDE_HALO = { w: 0.9, h: 0.5, kWall: 0.3, kFloor: 0.22 };
+export const PLATFORM_CEIL = -2.2;                                  // 승강장 천장(선로 위까지). 터널 천장은 -3.2
+// 계단·승강장 형광등 자리(1장 §6, 2장 승강장 블록이 같이 씀). fx(구역, x, y, z, alongX, part, tilt)
+export function platformFixtures(fx, zones = {}) {
+  const ZS = zones.stairs || 'stairs', ZP = zones.platform || 'platform', PT = PLATFORM_CEIL;
+  const sl = Math.atan(0.6);
+  for (const z of [17.2, 19.2]) fx(ZS, 16, stairFloor(z) + 3 - 0.04, z, true, 0, sl);
+  fx(ZS, 16, -0.035, 22.0); fx(ZS, 16, stairFloor(24.6) + 3 - 0.05, 24.6, true, 0, Math.PI / 4);
+  for (const z of [28.0, 30.4]) for (let x = 2.0; x < 39; x += 2.4) fx(ZP, x, PT - 0.045, z);
+}
 export const KEYBOX = { x0: 0.62, x1: 0.94, y0: 1.32, y1: 1.74 };   // 역무실 열쇠함(남쪽 벽 z 0, 남서쪽 구석)
 const PILOT = 0xff7a1a;                                             // 스위치 표시등(주황 네온)
 
@@ -35,13 +44,200 @@ export function zoneOf(x, y, z) {
   return ['concourse', x >= SPLIT_X[0] ? 1 : 0];
 }
 // 계단 구간의 바닥 높이(보이는 계단 + 계단참 + 아래 계단). AREAS.stairs·landing·stairs2·platform에서
-function stairFloor(z) {
+export function stairFloor(z) {
   const S = AREAS.stairs, LD = AREAS.landing, S2 = AREAS.stairs2;
   if (z <= S.z0) return S.yTop;
   if (z <= S.z1) return S.yTop + (S.yBottom - S.yTop) * (z - S.z0) / (S.z1 - S.z0);
   if (z <= LD.z1) return LD.y;
   if (z <= S2.z1) return S2.yTop + (S2.yBottom - S2.yTop) * (z - S2.z0) / (S2.z1 - S2.z0);
   return AREAS.platform.y;
+}
+
+// ════════════════════════════════════════════
+// 승강장 블록: 위 계단 · 계단참(체인) · 아래 계단 · 승강장 · 선로 · 양 끝 터널 (예전 buildWorld §3·§4를 그대로 옮김)
+// 1장은 buildWorld 안에서 같은 자리·같은 순서로 불러 예전과 똑같이 짓고, 2장(js/ch2/train.js)은 kit.solo 안에서 불러
+// 따로 움직이는 그룹으로 쓴다(열차가 떠나면 블록이 -x로 흘러감).
+//   o = { walkable: false        2장처럼 승강장을 걷는 장: 기둥·벤치·계단 벽 충돌을 kit.colliders 대신 돌려주는 cols에(장이 넣고 뺌),
+//                                위 계단 꼭대기에 내려진 셔터, 승강장 천장 얼룩
+//         parent: kit.root       따로 만드는 메시(손잡이·체인)를 붙일 곳
+//         zones: { stairs, platform }   구역 이름(1장 = 'stairs'·'platform', 2장 = 둘 다 'platform')
+//         chain: 'hung'|'fallen' 계단참 체인(1장 = 걸려 있음 + shake, 2장 = 바닥에 풀려 있음, 충돌 없음)
+//         tunnelEnds: true }     양 끝 터널 막음 면(x -20·60). 2장은 터널이 계속 이어지므로 false
+// → { chain, tick(dt), cols }   tick = world.update에서 매 프레임(체인 흔들림)
+export function buildPlatformBlock(kit, o = {}) {
+  const { root, zmat, face, box, plate, quad, halo, colliders } = kit;
+  const P = o.parent || root, ZS = (o.zones && o.zones.stairs) || 'stairs';
+  const WT = 'wallTile', cols = [];
+  // ── 계단 · 계단참 · 아래 계단 ──
+  const SX0 = STAIR.x0, SX1 = STAIR.x1;
+  function steps(z0, z1, y0, y1, n) {
+    const run = (z1 - z0) / n, rise = (y0 - y1) / n;
+    for (let i = 0; i < n; i++) {
+      const za = z0 + i * run, zb = za + run, yt = y0 - (i + 1) * rise, yr = y0 - i * rise;
+      quad([[SX0, yt, zb], [SX1, yt, zb], [SX1, yt, za], [SX0, yt, za]], [[0, 1], [4, 1], [4, 0], [0, 0]], 'stepTread');
+      quad([[SX1, yt, za], [SX0, yt, za], [SX0, yr, za], [SX1, yr, za]], [[0, 0], [4, 0], [4, 1], [0, 1]], 'stepRiser');
+    }
+  }
+  steps(16, 21, 0, -3, 20);
+  box(SX0, -3, 21, SX1, -3, 23, { top: 'floorStone' });
+  steps(23, 26, -3, -6, 18);
+  // 옆벽(경사를 따라 띠가 내려감)과 천장
+  const SZ = [16, 21, 23, 26];
+  for (let i = 0; i + 1 < SZ.length; i++) {
+    const za = SZ[i], zb = SZ[i + 1], fa = stairFloor(za), fb = stairFloor(zb);
+    const uv = (z, y, f) => [z / 4, (y - f) / 3];
+    // 서쪽 벽 안쪽(+x): 오른쪽 = -z
+    quad([[SX0, fb - 0.3, zb], [SX0, fa - 0.3, za], [SX0, fa + 3, za], [SX0, fb + 3, zb]], [uv(-zb, fb - 0.3, fb), uv(-za, fa - 0.3, fa), uv(-za, fa + 3, fa), uv(-zb, fb + 3, fb)], WT);
+    quad([[SX1, fa - 0.3, za], [SX1, fb - 0.3, zb], [SX1, fb + 3, zb], [SX1, fa + 3, za]], [uv(za, fa - 0.3, fa), uv(zb, fb - 0.3, fb), uv(zb, fb + 3, fb), uv(za, fa + 3, fa)], WT);
+    quad([[SX0, fa + 3, za], [SX1, fa + 3, za], [SX1, fb + 3, zb], [SX0, fb + 3, zb]], [[SX0 / 2.4, za / 2.4], [SX1 / 2.4, za / 2.4], [SX1 / 2.4, zb / 2.4], [SX0 / 2.4, zb / 2.4]], 'ceilPanel');
+  }
+  (o.walkable ? cols : colliders).push({ x0: SX0 - 0.2, z0: 16, x1: SX0, z1: 26 }, { x0: SX1, z0: 16, x1: SX1 + 0.2, z1: 26 });
+  // 손잡이(벽 따라 경사)
+  const railMat = zmat(ZS, 0, 'metal');
+  for (let i = 0; i + 1 < SZ.length; i++) for (const x of [SX0 + 0.07, SX1 - 0.07]) {
+    const za = SZ[i] + (i === 0 ? 0.3 : 0), zb = SZ[i + 1], ya = stairFloor(za) + 0.88, yb = stairFloor(zb) + 0.88;
+    const len = Math.hypot(zb - za, yb - ya), m = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, len), railMat);
+    m.position.set(x, (ya + yb) / 2, (za + zb) / 2); m.rotation.x = Math.atan2(ya - yb, zb - za); m.castShadow = m.receiveShadow = true; P.add(m);
+  }
+  // 체인 + '야간 출입 통제' 판
+  const chain = new THREE.Group(); chain.name = 'chain';
+  if (o.chain === 'fallen') fallenChain(kit, SX0, SX1);
+  else { const linkMat = zmat(ZS, 0, 'metal'), n = 26, y0 = -3 + 0.95, sag = 0.28;
+    const lg = new THREE.BoxGeometry(4 / n * 1.2, 0.05, 0.018);
+    for (let i = 0; i < n; i++) {
+      const t = (i + 0.5) / n, x = SX0 + t * (SX1 - SX0), y = y0 - sag * (1 - (2 * t - 1) ** 2);
+      const m = new THREE.Mesh(lg, linkMat); m.position.set(x, y, CHAIN_Z);
+      m.rotation.z = Math.atan(sag * (2 * t - 1)); m.rotation.x = i % 2 ? Math.PI / 2 : 0;
+      m.castShadow = true; chain.add(m);
+    }
+    for (const x of [SX0 + 0.02, SX1 - 0.02]) { const e = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.08, 0.05), linkMat); e.position.set(x, y0, CHAIN_Z); chain.add(e); }
+    const sg = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.4), zmat(ZS, 0, 'chainSign'));
+    sg.material.side = THREE.DoubleSide;
+    sg.position.set(16, y0 - sag - 0.23, CHAIN_Z - 0.01); sg.rotation.y = Math.PI; sg.castShadow = true; sg.receiveShadow = true;
+    const wire = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.05, 0.005), linkMat); wire.position.set(16, y0 - sag - 0.02, CHAIN_Z);
+    chain.add(sg, wire);
+  }
+  P.add(chain);
+  // chain.shake(strength=1): 누가 잡아당긴 듯 체인이 흔들리다 1.5초에 걸쳐 멈춤(가운데가 가장 크게, 양 끝 고리는 고정, 판은 따라 흔들림).
+  // world.update(게임이 매 프레임 부름)가 진행. update가 안 불리는 곳(테스트 페이지 등)에서 부르면 자체 타이머(rAF)로.
+  const CHAIN_SHAKE = { dur: 1.5, amp: 0.1, hz: 1.7 };
+  const chainParts = chain.children.map(m => {
+    const b = m.position.clone(), t = (b.x - SX0) / (SX1 - SX0);
+    const w = m === chain.children[chain.children.length - 1] || m.geometry.type === 'PlaneGeometry' ? 1 : Math.max(0, 1 - (2 * t - 1) ** 2);
+    return { m, base: b, rx: m.rotation.x, w };
+  });
+  const cshake = { t: 0, on: false, s: 1, self: false, last: 0 };
+  let lastWorldUpd = -1e9;
+  function chainTick(dt) {
+    if (!cshake.on) return;
+    cshake.t += dt;
+    const done = cshake.t >= CHAIN_SHAKE.dur, k = done ? 0 : 1 - cshake.t / CHAIN_SHAKE.dur, env = k * k;
+    const ph = cshake.t * Math.PI * 2 * CHAIN_SHAKE.hz, sw = CHAIN_SHAKE.amp * cshake.s * env * Math.sin(ph);
+    const jit = 0.012 * cshake.s * env * Math.sin(ph * 2.7 + 1.3);
+    const bob = 0.022 * cshake.s * env * Math.sin(ph * 2 + 0.4), roll = 0.16 * cshake.s * env * Math.sin(ph * 1.3 + 0.7);
+    for (const p of chainParts) {
+      p.m.position.z = p.base.z + (sw + jit * (1 - p.w)) * p.w;
+      p.m.position.y = p.base.y + (Math.abs(sw) * 0.18 + bob) * p.w;   // 흔들리면 가운데가 들썩임(정면에서 봐도 읽히게)
+      if (p.m.geometry.type === 'PlaneGeometry') { p.m.rotation.x = -sw * 2.2; p.m.rotation.z = roll; }   // 판이 앞뒤로 젖혀지고 좌우로 기우뚱
+    }
+    if (done) cshake.on = false;
+  }
+  chain.shake = (strength = 1) => {
+    cshake.s = Math.max(0, Math.min(2, +strength || 0)); cshake.t = 0; cshake.on = cshake.s > 0;
+    // 최근 0.25초 안에 world.update가 불렸으면 그쪽이 진행, 아니면 자체 타이머
+    cshake.self = performance.now() - lastWorldUpd > 250;
+    if (cshake.on && cshake.self && typeof requestAnimationFrame === 'function') {
+      let prev = performance.now();
+      const loop = now => { if (!cshake.on || !cshake.self) return; chainTick(Math.min(0.1, (now - prev) / 1000)); prev = now; if (cshake.on) requestAnimationFrame(loop); };
+      requestAnimationFrame(loop);
+    }
+    return true;
+  };
+  chain.isShaking = () => cshake.on;
+
+  // ── 승강장 · 선로 · 터널 ──
+  const PY = -6, PT = PLATFORM_CEIL, TY = AREAS.tracks.y;    // 바닥, 천장, 선로 바닥
+  box(0, PY, 26, 40, PY, 31.7, { top: 'floorStone' });
+  box(0, PY, 31.7, 40, PY, 32, { top: 'edge' });
+  plate('py', 20, PY + 0.004, 31.15, 40, 0.3, 'tactile');
+  face('pz', [0, TY, 32], [40, PY, 32], 'concrete');
+  box(-20, TY, 32, 60, TY, 36, { top: 'track' });
+  for (const rz of [34 - 0.72, 34 + 0.72]) box(-20, TY, rz - 0.035, 60, TY + 0.15, rz + 0.035, { top: 'rail', side: 'rail' }, { occl: false });
+  box(-20, -2.92, 33.99, 60, -2.9, 34.01, 'darkMetal', { occl: false });           // 전차선
+  box(0, PT, 26, 40, PT, 36, { bot: 'ceilPanel' });
+  // 건너편 벽(z 36)
+  face('nz', [0, TY, 36], [40, PY, 36], 'concrete');
+  face('nz', [0, PY, 36], [40, -3, 36], { t: WT, yb: PY });
+  face('nz', [0, -3, 36], [40, PT, 36], 'tileUpper');
+  // 뒷벽(z 26) — 계단 입구 x 14..18
+  for (const [a, b] of [[0, SX0], [SX1, 40]]) { face('pz', [a, PY, 26], [b, -3, 26], { t: WT, yb: PY }); face('pz', [a, -3, 26], [b, PT, 26], 'tileUpper'); }
+  box(SX0, -3, 25.8, SX1, PT, 26, { pz: 'tileUpper', bot: 'metal' });
+  // 양 끝 벽 + 터널 입구
+  for (const [x, k] of [[0, 'px'], [40, 'nx']]) {
+    face(k, [x, PY, 26], [x, -3, 32], { t: WT, yb: PY });
+    face(k, [x, -3, 26], [x, PT, 32], 'tileUpper');
+    face(k, [x, -3.2, 32], [x, PT, 36], 'concrete');
+  }
+  for (const [x0, x1, endK, endX] of [[-20, 0, 'px', -20], [40, 60, 'nx', 60]]) {
+    face('pz', [x0, TY, 32], [x1, -3.2, 32], 'tunnel');
+    face('nz', [x0, TY, 36], [x1, -3.2, 36], 'tunnel');
+    face('ny', [x0, -3.2, 32], [x1, -3.2, 36], 'tunnel');
+    if (o.tunnelEnds !== false) face(endK, [endX, TY, 32], [endX, -3.2, 36], 'darkMetal');
+  }
+  // 터널 깊이 빨간 신호등 (발광)
+  plate('nx', 57, -5.4, 35.9, 0.12, 0.12, { t: 'signal', basic: true }); plate('pz', 56.8, -5.4, 32.05, 0.12, 0.12, { t: 'signal', basic: true });
+  plate('px', -17, -5.4, 35.9, 0.12, 0.12, { t: 'signal', basic: true });
+  // 기둥
+  for (const x of [4, 10, 22, 28, 34]) { box(x - 0.3, PY, 27.3, x + 0.3, -3, 27.9, { side: { t: WT, yb: PY } }, { col: false }); box(x - 0.3, -3, 27.3, x + 0.3, PT, 27.9, { side: 'tileUpper' }); }
+  // 벤치
+  for (const x of [7, 25, 31]) { box(x - 0.9, PY + 0.42, 26.2, x + 0.9, PY + 0.46, 26.65, { top: 'benchSeat', side: 'metal' }); box(x - 0.9, PY + 0.5, 26.05, x + 0.9, PY + 0.88, 26.1, 'benchSeat'); for (const bx of [x - 0.8, x + 0.8]) box(bx - 0.03, PY, 26.25, bx + 0.03, PY + 0.42, 26.6, 'darkMetal', { occl: false }); }
+  // 역명판·광고·표지
+  for (const x of [8, 20, 32]) plate('nz', x, -4.35, 35.98, 2.4, 0.9, 'stationSign');
+  for (const x of [5, 30]) plate('pz', x, -4.35, 26.02, 2.4, 0.9, 'stationSign');
+  box(25.5, -5.3, 35.9, 26.5, -3.86, 36, { nz: null, side: 'lightbox', top: 'lightbox', bot: 'lightbox' }, { occl: false });
+  plate('nz', 26.0, -4.58, 35.898, 0.92, 1.29, 'adAcademy');
+  plate('pz', 16, -2.6, 26.005, 2.0, 0.4, 'guideYellow');
+  plate('pz', 12.6, -5.55, 26.012, 0.5, 0.19, { t: 'exitGuide', basic: true });
+  halo('pz', 12.6, -5.55, 26.012, GUIDE_HALO.w, GUIDE_HALO.h, PALETTE.sign, GUIDE_HALO.kWall); halo('py', 12.6, -6.0, 26.2, GUIDE_HALO.w, GUIDE_HALO.h, PALETTE.sign, GUIDE_HALO.kFloor);
+  // 승강장 끝 난간
+  for (const x of [0.7, 39.3]) {
+    face('px', [x, PY, 26.2], [x, PY + 1.05, 31.5], 'railing', { occl: false });
+    face('nx', [x, PY, 26.2], [x, PY + 1.05, 31.5], 'railing', { occl: false });
+    for (let z = 26.2; z <= 31.51; z += 1.06) box(x - 0.025, PY, z - 0.025, x + 0.025, PY + 1.07, z + 0.025, 'metal', { occl: false });
+  }
+
+  if (o.walkable) {
+    // 기둥·벤치는 1장에선 충돌이 없었음(승강장을 못 걸음) → 걷는 장에서만
+    for (const x of [4, 10, 22, 28, 34]) cols.push({ x0: x - 0.3, z0: 27.3, x1: x + 0.3, z1: 27.9 });
+    for (const x of [7, 25, 31]) cols.push({ x0: x - 0.9, z0: 26.0, x1: x + 0.9, z1: 26.68 });
+    // 위 계단 꼭대기(유료 구역 입구): 내려진 셔터 + 인방
+    box(SX0, 2.5, 15.9, SX1, 3.0, 16.1, { pz: WT, bot: 'metal', top: null });
+    face('pz', [SX0, 0, 16.0], [SX1, 2.5, 16.0], 'shutter');
+    box(SX0, 0, 15.98, SX1, 0.06, 16.06, 'darkMetal', { occl: false });
+    // 승강장 천장 얼룩(1장은 §2에서 붙임)
+    for (const [x, z, k, w] of [[6.0, 29.0, 'ceilStain', 1.3], [20.6, 30.6, 'ceilHole', 0.6], [33.0, 27.6, 'ceilStain', 1.1], [12.0, 34.0, 'ceilStain', 1.4]])
+      plate('ny', x, PT - 0.004, z, w, w * (k === 'ceilHole' ? 1 : 0.8), k);
+  }
+  return {
+    chain, cols,
+    tick(dt) { lastWorldUpd = performance.now(); if (cshake.on) { cshake.self = false; chainTick(dt); } },
+  };
+}
+// 2장: 계단참 체인이 바닥에 풀려 있음(면 병합 — 메시를 따로 만들지 않음). 양 끝 고리는 벽에 남고 고리 하나씩 늘어짐
+function fallenChain(kit, SX0, SX1) {
+  const { box, plate } = kit;
+  const y = -3, n = 30;
+  let s = 7; const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < n; i++) {
+    const t = (i + 0.5) / n, x = SX0 + 0.3 + t * (SX1 - SX0 - 0.6), z = CHAIN_Z + 0.12 * Math.sin(t * 7.1) + (r() - 0.5) * 0.05;
+    const w = 0.07, flat = i % 2 === 0;
+    box(x - w, y, z - (flat ? 0.018 : 0.006), x + w, y + (flat ? 0.012 : 0.03), z + (flat ? 0.018 : 0.006), 'metal', { occl: false });
+  }
+  for (const [x, d] of [[SX0 + 0.02, 1], [SX1 - 0.02, -1]]) {
+    box(x - 0.02, y + 0.91, CHAIN_Z - 0.025, x + 0.02, y + 0.99, CHAIN_Z + 0.025, 'metal', { occl: false });              // 벽 고리
+    box(x + d * 0.005 - 0.008, y + 0.6, CHAIN_Z - 0.008, x + d * 0.005 + 0.008, y + 0.92, CHAIN_Z + 0.008, 'metal', { occl: false });   // 늘어진 고리
+  }
+  plate('py', 16.35, y + 0.008, CHAIN_Z + 0.32, 0.8, 0.4, { t: 'chainSign', rot: 0 });   // '야간 출입 통제' 판이 바닥에 엎어지지 않고 누워 있음
 }
 
 export function buildWorld(scene) {
@@ -383,145 +579,11 @@ export function buildWorld(scene) {
     plate('ny', x, -2.2 - 0.004, z, w, w * (k === 'ceilHole' ? 1 : 0.8), k);
 
   // ════════════════════════════════════════════
-  // 3. 계단 · 계단참 · 아래 계단
+  // 3·4. 승강장 블록: 계단 · 계단참 · 아래 계단 · 승강장 · 선로 · 터널 (buildPlatformBlock — 2장 열차도 같이 씀)
   // ════════════════════════════════════════════
-  const SX0 = STAIR.x0, SX1 = STAIR.x1;
-  function steps(z0, z1, y0, y1, n) {
-    const run = (z1 - z0) / n, rise = (y0 - y1) / n;
-    for (let i = 0; i < n; i++) {
-      const za = z0 + i * run, zb = za + run, yt = y0 - (i + 1) * rise, yr = y0 - i * rise;
-      quad([[SX0, yt, zb], [SX1, yt, zb], [SX1, yt, za], [SX0, yt, za]], [[0, 1], [4, 1], [4, 0], [0, 0]], 'stepTread');
-      quad([[SX1, yt, za], [SX0, yt, za], [SX0, yr, za], [SX1, yr, za]], [[0, 0], [4, 0], [4, 1], [0, 1]], 'stepRiser');
-    }
-  }
-  steps(16, 21, 0, -3, 20);
-  box(SX0, -3, 21, SX1, -3, 23, { top: 'floorStone' });
-  steps(23, 26, -3, -6, 18);
-  // 옆벽(경사를 따라 띠가 내려감)과 천장
-  const SZ = [16, 21, 23, 26];
-  for (let i = 0; i + 1 < SZ.length; i++) {
-    const za = SZ[i], zb = SZ[i + 1], fa = stairFloor(za), fb = stairFloor(zb);
-    const uv = (z, y, f) => [z / 4, (y - f) / 3];
-    // 서쪽 벽 안쪽(+x): 오른쪽 = -z
-    quad([[SX0, fb - 0.3, zb], [SX0, fa - 0.3, za], [SX0, fa + 3, za], [SX0, fb + 3, zb]], [uv(-zb, fb - 0.3, fb), uv(-za, fa - 0.3, fa), uv(-za, fa + 3, fa), uv(-zb, fb + 3, fb)], WT);
-    quad([[SX1, fa - 0.3, za], [SX1, fb - 0.3, zb], [SX1, fb + 3, zb], [SX1, fa + 3, za]], [uv(za, fa - 0.3, fa), uv(zb, fb - 0.3, fb), uv(zb, fb + 3, fb), uv(za, fa + 3, fa)], WT);
-    quad([[SX0, fa + 3, za], [SX1, fa + 3, za], [SX1, fb + 3, zb], [SX0, fb + 3, zb]], [[SX0 / 2.4, za / 2.4], [SX1 / 2.4, za / 2.4], [SX1 / 2.4, zb / 2.4], [SX0 / 2.4, zb / 2.4]], 'ceilPanel');
-  }
-  colliders.push({ x0: SX0 - 0.2, z0: 16, x1: SX0, z1: 26 }, { x0: SX1, z0: 16, x1: SX1 + 0.2, z1: 26 });
-  // 손잡이(벽 따라 경사)
-  const railMat = zmat('stairs', 0, 'metal');
-  for (let i = 0; i + 1 < SZ.length; i++) for (const x of [SX0 + 0.07, SX1 - 0.07]) {
-    const za = SZ[i] + (i === 0 ? 0.3 : 0), zb = SZ[i + 1], ya = stairFloor(za) + 0.88, yb = stairFloor(zb) + 0.88;
-    const len = Math.hypot(zb - za, yb - ya), m = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, len), railMat);
-    m.position.set(x, (ya + yb) / 2, (za + zb) / 2); m.rotation.x = Math.atan2(ya - yb, zb - za); m.castShadow = m.receiveShadow = true; root.add(m);
-  }
-  // 체인 + '야간 출입 통제' 판
-  const chain = new THREE.Group(); chain.name = 'chain';
-  { const linkMat = zmat('stairs', 0, 'metal'), n = 26, y0 = -3 + 0.95, sag = 0.28;
-    const lg = new THREE.BoxGeometry(4 / n * 1.2, 0.05, 0.018);
-    for (let i = 0; i < n; i++) {
-      const t = (i + 0.5) / n, x = SX0 + t * (SX1 - SX0), y = y0 - sag * (1 - (2 * t - 1) ** 2);
-      const m = new THREE.Mesh(lg, linkMat); m.position.set(x, y, CHAIN_Z);
-      m.rotation.z = Math.atan(sag * (2 * t - 1)); m.rotation.x = i % 2 ? Math.PI / 2 : 0;
-      m.castShadow = true; chain.add(m);
-    }
-    for (const x of [SX0 + 0.02, SX1 - 0.02]) { const e = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.08, 0.05), linkMat); e.position.set(x, y0, CHAIN_Z); chain.add(e); }
-    const sg = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.4), zmat('stairs', 0, 'chainSign'));
-    sg.material.side = THREE.DoubleSide;
-    sg.position.set(16, y0 - sag - 0.23, CHAIN_Z - 0.01); sg.rotation.y = Math.PI; sg.castShadow = true; sg.receiveShadow = true;
-    const wire = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.05, 0.005), linkMat); wire.position.set(16, y0 - sag - 0.02, CHAIN_Z);
-    chain.add(sg, wire);
-  }
-  root.add(chain);
-  // chain.shake(strength=1): 누가 잡아당긴 듯 체인이 흔들리다 1.5초에 걸쳐 멈춤(가운데가 가장 크게, 양 끝 고리는 고정, 판은 따라 흔들림).
-  // world.update(게임이 매 프레임 부름)가 진행. update가 안 불리는 곳(테스트 페이지 등)에서 부르면 자체 타이머(rAF)로.
-  const CHAIN_SHAKE = { dur: 1.5, amp: 0.1, hz: 1.7 };
-  const chainParts = chain.children.map(m => {
-    const b = m.position.clone(), t = (b.x - SX0) / (SX1 - SX0);
-    const w = m === chain.children[chain.children.length - 1] || m.geometry.type === 'PlaneGeometry' ? 1 : Math.max(0, 1 - (2 * t - 1) ** 2);
-    return { m, base: b, rx: m.rotation.x, w };
-  });
-  const cshake = { t: 0, on: false, s: 1, self: false, last: 0 };
-  let lastWorldUpd = -1e9;
-  function chainTick(dt) {
-    if (!cshake.on) return;
-    cshake.t += dt;
-    const done = cshake.t >= CHAIN_SHAKE.dur, k = done ? 0 : 1 - cshake.t / CHAIN_SHAKE.dur, env = k * k;
-    const ph = cshake.t * Math.PI * 2 * CHAIN_SHAKE.hz, sw = CHAIN_SHAKE.amp * cshake.s * env * Math.sin(ph);
-    const jit = 0.012 * cshake.s * env * Math.sin(ph * 2.7 + 1.3);
-    const bob = 0.022 * cshake.s * env * Math.sin(ph * 2 + 0.4), roll = 0.16 * cshake.s * env * Math.sin(ph * 1.3 + 0.7);
-    for (const p of chainParts) {
-      p.m.position.z = p.base.z + (sw + jit * (1 - p.w)) * p.w;
-      p.m.position.y = p.base.y + (Math.abs(sw) * 0.18 + bob) * p.w;   // 흔들리면 가운데가 들썩임(정면에서 봐도 읽히게)
-      if (p.m.geometry.type === 'PlaneGeometry') { p.m.rotation.x = -sw * 2.2; p.m.rotation.z = roll; }   // 판이 앞뒤로 젖혀지고 좌우로 기우뚱
-    }
-    if (done) cshake.on = false;
-  }
-  chain.shake = (strength = 1) => {
-    cshake.s = Math.max(0, Math.min(2, +strength || 0)); cshake.t = 0; cshake.on = cshake.s > 0;
-    // 최근 0.25초 안에 world.update가 불렸으면 그쪽이 진행, 아니면 자체 타이머
-    cshake.self = performance.now() - lastWorldUpd > 250;
-    if (cshake.on && cshake.self && typeof requestAnimationFrame === 'function') {
-      let prev = performance.now();
-      const loop = now => { if (!cshake.on || !cshake.self) return; chainTick(Math.min(0.1, (now - prev) / 1000)); prev = now; if (cshake.on) requestAnimationFrame(loop); };
-      requestAnimationFrame(loop);
-    }
-    return true;
-  };
-  chain.isShaking = () => cshake.on;
-
-  // ════════════════════════════════════════════
-  // 4. 승강장 · 선로 · 터널
-  // ════════════════════════════════════════════
-  const PY = -6, PT = -2.2, TY = AREAS.tracks.y;    // 바닥, 천장, 선로 바닥
-  box(0, PY, 26, 40, PY, 31.7, { top: 'floorStone' });
-  box(0, PY, 31.7, 40, PY, 32, { top: 'edge' });
-  plate('py', 20, PY + 0.004, 31.15, 40, 0.3, 'tactile');
-  face('pz', [0, TY, 32], [40, PY, 32], 'concrete');
-  box(-20, TY, 32, 60, TY, 36, { top: 'track' });
-  for (const rz of [34 - 0.72, 34 + 0.72]) box(-20, TY, rz - 0.035, 60, TY + 0.15, rz + 0.035, { top: 'rail', side: 'rail' }, { occl: false });
-  box(-20, -2.92, 33.99, 60, -2.9, 34.01, 'darkMetal', { occl: false });           // 전차선
-  box(0, PT, 26, 40, PT, 36, { bot: 'ceilPanel' });
-  // 건너편 벽(z 36)
-  face('nz', [0, TY, 36], [40, PY, 36], 'concrete');
-  face('nz', [0, PY, 36], [40, -3, 36], { t: WT, yb: PY });
-  face('nz', [0, -3, 36], [40, PT, 36], 'tileUpper');
-  // 뒷벽(z 26) — 계단 입구 x 14..18
-  for (const [a, b] of [[0, SX0], [SX1, 40]]) { face('pz', [a, PY, 26], [b, -3, 26], { t: WT, yb: PY }); face('pz', [a, -3, 26], [b, PT, 26], 'tileUpper'); }
-  box(SX0, -3, 25.8, SX1, PT, 26, { pz: 'tileUpper', bot: 'metal' });
-  // 양 끝 벽 + 터널 입구
-  for (const [x, k] of [[0, 'px'], [40, 'nx']]) {
-    face(k, [x, PY, 26], [x, -3, 32], { t: WT, yb: PY });
-    face(k, [x, -3, 26], [x, PT, 32], 'tileUpper');
-    face(k, [x, -3.2, 32], [x, PT, 36], 'concrete');
-  }
-  for (const [x0, x1, endK, endX] of [[-20, 0, 'px', -20], [40, 60, 'nx', 60]]) {
-    face('pz', [x0, TY, 32], [x1, -3.2, 32], 'tunnel');
-    face('nz', [x0, TY, 36], [x1, -3.2, 36], 'tunnel');
-    face('ny', [x0, -3.2, 32], [x1, -3.2, 36], 'tunnel');
-    face(endK, [endX, TY, 32], [endX, -3.2, 36], 'darkMetal');
-  }
-  // 터널 깊이 빨간 신호등 (발광)
-  plate('nx', 57, -5.4, 35.9, 0.12, 0.12, { t: 'signal', basic: true }); plate('pz', 56.8, -5.4, 32.05, 0.12, 0.12, { t: 'signal', basic: true });
-  plate('px', -17, -5.4, 35.9, 0.12, 0.12, { t: 'signal', basic: true });
-  // 기둥
-  for (const x of [4, 10, 22, 28, 34]) { box(x - 0.3, PY, 27.3, x + 0.3, -3, 27.9, { side: { t: WT, yb: PY } }, { col: false }); box(x - 0.3, -3, 27.3, x + 0.3, PT, 27.9, { side: 'tileUpper' }); }
-  // 벤치
-  for (const x of [7, 25, 31]) { box(x - 0.9, PY + 0.42, 26.2, x + 0.9, PY + 0.46, 26.65, { top: 'benchSeat', side: 'metal' }); box(x - 0.9, PY + 0.5, 26.05, x + 0.9, PY + 0.88, 26.1, 'benchSeat'); for (const bx of [x - 0.8, x + 0.8]) box(bx - 0.03, PY, 26.25, bx + 0.03, PY + 0.42, 26.6, 'darkMetal', { occl: false }); }
-  // 역명판·광고·표지
-  for (const x of [8, 20, 32]) plate('nz', x, -4.35, 35.98, 2.4, 0.9, 'stationSign');
-  for (const x of [5, 30]) plate('pz', x, -4.35, 26.02, 2.4, 0.9, 'stationSign');
-  box(25.5, -5.3, 35.9, 26.5, -3.86, 36, { nz: null, side: 'lightbox', top: 'lightbox', bot: 'lightbox' }, { occl: false });
-  plate('nz', 26.0, -4.58, 35.898, 0.92, 1.29, 'adAcademy');
-  plate('pz', 16, -2.6, 26.005, 2.0, 0.4, 'guideYellow');
-  plate('pz', 12.6, -5.55, 26.012, 0.5, 0.19, { t: 'exitGuide', basic: true });
-  halo('pz', 12.6, -5.55, 26.012, GUIDE_HALO.w, GUIDE_HALO.h, PALETTE.sign, GUIDE_HALO.kWall); halo('py', 12.6, -6.0, 26.2, GUIDE_HALO.w, GUIDE_HALO.h, PALETTE.sign, GUIDE_HALO.kFloor);
-  // 승강장 끝 난간
-  for (const x of [0.7, 39.3]) {
-    face('px', [x, PY, 26.2], [x, PY + 1.05, 31.5], 'railing', { occl: false });
-    face('nx', [x, PY, 26.2], [x, PY + 1.05, 31.5], 'railing', { occl: false });
-    for (let z = 26.2; z <= 31.51; z += 1.06) box(x - 0.025, PY, z - 0.025, x + 0.025, PY + 1.07, z + 0.025, 'metal', { occl: false });
-  }
+  const SX0 = STAIR.x0, SX1 = STAIR.x1, PT = PLATFORM_CEIL;
+  const block = buildPlatformBlock(kit);
+  const chain = block.chain;
 
   // ════════════════════════════════════════════
   // 5. CCTV 카메라(실물)
@@ -550,10 +612,7 @@ export function buildWorld(scene) {
   for (const z of [9.3, 11.1]) fx('concourse', 27.0, CH - 0.045, z, false, 1, 0, z < 10);
   for (let x = 8.6; x < 23.6; x += 2.4) fx('gates', x, CH - 0.045, GATES.z);
   for (const z of [11.4, 14.4]) for (let x = 8.6; x < 23.6; x += 2.4) fx('paid', x, CH - 0.045, z);
-  const sl = Math.atan(0.6);
-  for (const z of [17.2, 19.2]) fx('stairs', 16, stairFloor(z) + 3 - 0.04, z, true, 0, sl);
-  fx('stairs', 16, -0.035, 22.0); fx('stairs', 16, stairFloor(24.6) + 3 - 0.05, 24.6, true, 0, Math.PI / 4);
-  for (const z of [28.0, 30.4]) for (let x = 2.0; x < 39; x += 2.4) fx('platform', x, PT - 0.045, z);
+  platformFixtures(fx);
   // 고장 난 관은 대합실·유료 구역·승강장에만(씨앗 5)
   kit.buildTubes({ dead: ['concourse', 'paid', 'platform'], seed: 5 });
   // 구역 라이트: [위치, 세기, 거리, 감쇠, 채움]. 천장에서 0.7m 아래(2.3): 천장 바로 밑(2.55)이면 천장에 하얀(비상 땐 붉은) 얼룩이 맺힘
@@ -591,8 +650,7 @@ export function buildWorld(scene) {
   // ───────── 매 프레임 ─────────
   function update(dt = 1 / 60) {
     dt = Math.min(Math.max(dt || 0, 0), 0.1);
-    lastWorldUpd = performance.now();
-    if (cshake.on) { cshake.self = false; chainTick(dt); }
+    block.tick(dt);   // 체인 흔들림
     updateZones(dt);   // 형광등 깜빡임·고장 난 관(부품의 자체 시계)
     const step = (cur, tgt, sp) => { const d = tgt - cur; return Math.abs(d) < 1e-3 ? tgt : cur + d * Math.min(1, dt * sp); };
     door.ang = step(door.ang, door.target, 7); doorPivot.rotation.y = door.ang; doorGap.visible = door.target !== 0;
