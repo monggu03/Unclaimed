@@ -23,7 +23,7 @@ const SPEAKER_LABEL = { concourse: '대합실', platform: '승강장', tunnel: '
 //   step(dt) · onState(mode, prev) · onBegin() · onReset() · why(cause, 기본 사인) · roomName() · exitZone() · onWin(info)
 //   core는 g.hunt.core(아래 api)로 받음
 export function rig(g, K, opts = {}) {
-  const O = { autoWake: true, events: true, radio: true, items: true, ...opts };
+  const O = { autoWake: true, events: true, radio: true, items: true, clock: true, ...opts };   // clock: false면 오른쪽 위 시계를 안 띄움
   const { THREE, world, audio, ui, renderer, player, state, input } = g;
   const D = g.data, NOISE = D.NOISE, PL = D.PLAYER_H, IT = D.IT;
   const has = (o, k) => !!o && typeof o[k] === 'function';
@@ -659,7 +659,7 @@ export function rig(g, K, opts = {}) {
     stepMonsterFx(dt);
     stepCctv(dt);
     const c = clockNow();
-    if (c !== clockShown) { clockShown = c; ui.clock(c); }
+    if (O.clock && c !== clockShown) { clockShown = c; ui.clock(c); }   // escape: 화면 시계 없음(벽시계 퍼즐과 헷갈리지 않게)
   }
 
   // ── 판 새로 ──

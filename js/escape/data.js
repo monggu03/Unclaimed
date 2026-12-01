@@ -8,7 +8,7 @@ import * as EL from './layout.js';
 export const ANCHORS = { ...HD.ANCHORS, ...(EL.ANCHORS || {}) };
 export const NAV_BOUNDS = EL.NAV_BOUNDS || HD.NAV_BOUNDS;
 export const BEATS = ['intro', 'escape', 'end'];
-export const CLOCK = { intro: '01:12', escape: '01:12', end: '' };
+export const CLOCK = { intro: '', escape: '', end: '' };   // 화면 시계 없음(벽시계 퍼즐과 헷갈리지 않게)
 export const PROGRESS_KEY = 'unclaimed.escape';
 
 // 그것: 평소 잠듦. 실수하면 깨어나 쫓고, 놓치면 사라짐 — hunt보다 덜 잡히게
@@ -75,7 +75,7 @@ export const SCRAP_AT = { 1: 'desk', 2: 'restroom', 3: 'concourseAd', 4: 'landin
 
 // ── 숨은 단서(메모) — NOTE_SPOTS 순서: 책상 · 숙직실 탁자 · 셋째 대피소 · 창고 책상 · 빈터역 책상 · 휴게실 탁자 ──
 export const NOTES = [
-  { title: '선임 쪽지', font: 'pen', body: '먼저 간다. 문은 잠가 뒀어. 위험해서.\n열쇠는 벽 열쇠함에 — 번호는 저 시계가 멈춘 시각.\n\n새벽에 전화 와도 받지 마.\n뛰지 마.' },
+  { title: '선임 쪽지', font: 'pen', body: '먼저 간다. 문은 잠가 뒀어. 위험해서.\n열쇠는 벽 열쇠함에.\n번호는 역무실 벽시계가 멈춘 시각이야.\n(3시 15분이면 0315)\n\n새벽에 전화 와도 받지 마.\n뛰지 마.' },
   { title: '근무일지 (찢김)', font: 'print', body: '02:10 화장실 칸 안에서 노크. 열지 않음.\n02:40 환승통로가 끝나지 않음.\n      표지판 숫자를 셀 것. 다섯.\n\n이름 칸이 다 차 있다. 전부 같은 글씨.' },
   { title: '선임 휴대폰 (보내지 못한 문자)', font: 'print', body: '지우 씨 터널에서 내 목소리 들려도\n대답하지 마요\n대피소에 숨어서 숨 참아요\n그거 그냥 지나가요' },
   { title: '창고 물품 대장', font: 'print', body: '홍보용 마네킹 ......... 4\n방수포 ................ 5\n\n(연필로) 4개인데 왜 다섯이지' },
