@@ -190,7 +190,7 @@ export function rig(g, K) {
     E.keypad = which;
     C.sfx('switch', { volume: 0.25 });
     const at = V3(keypadPos(which));
-    ui.keypad({ open: true, title: which === 'keybox' ? S.keyboxTitle : S.hoistTitle, style: which === 'keybox' ? 'keybox' : 'hoist', digits: 4,
+    ui.keypad({ open: true, title: which === 'keybox' ? S.keyboxTitle : S.hoistTitle, hint: which === 'keybox' ? S.keyboxHint : S.hoistHint, style: which === 'keybox' ? 'keybox' : 'hoist', digits: 4,
       onEnter: code => enterCode(which, String(code)), onClose: () => { E.keypad = null; g.input.lock(); },
       onPress: () => C.sfx('keypadBeep', { pos: at, volume: 0.6 }) });
     g.input.unlock();   // 숫자판을 마우스로도 누르게(멈춤 메뉴는 안 뜸 — lockFree). 닫으면 다시 잡음
@@ -518,6 +518,7 @@ export function rig(g, K) {
     }
     if (id.startsWith('tank:')) {
       const x = id.slice(5);
+      call(world.stallTanks && world.stallTanks[x], 'open', true);   // 뚜껑을 엶(물탱크 안이 보임)
       if (x === E.tank && !E.fuse) {
         E.fuse = true;
         C.sfx('pickup', { kind: 'metal' }); C.noise(pp(), D.NOISE.pickup, 'pickup', { player: true });

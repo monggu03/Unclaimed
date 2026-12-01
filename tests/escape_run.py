@@ -46,11 +46,13 @@ async def main():
           const P = p => Array.isArray(p) ? {{x:p[0],y:p[1],z:p[2]}} : p;
           const test = (n, p) => {{ if (!p) {{ bad.push(n + '(없음)'); return; }} const q = P(p); if (!isFinite(nav.pathDist(s.x, s.z, q.x, q.z, 800, s.y, q.y))) bad.push(n); }};
           const L = w.loop || {{}};
-          test('loop.start', L.start); test('loop.farEnd', L.farEnd); test('loop.exit', L.exit);
+          test('loop.exit', L.exit);
+          // 환승통로는 순간이동으로만 들어가는 따로 떨어진 곳 — 통로 처음에서 잼
+          if (L.start && L.farEnd) {{ const a = P(L.start), f = P(L.farEnd); if (!isFinite(nav.pathDist(a.x, a.z, f.x, f.z, 200))) bad.push('loop.start→farEnd'); }} else bad.push('loop(없음)');
           for (const [i, sl] of ((w.storage && w.storage.slots) || []).entries()) test('slot' + i, sl);
           test('shelf', w.storage && (w.storage.shelf && (w.storage.shelf.pos || w.storage.shelf)));
           const tc = w.tunnelCall; if (tc) {{ test('call.from', tc.from); test('call.to', tc.to); }}
-          for (const k of Object.keys(w.wakePoints || {{}})) {{ const v = w.wakePoints[k]; test('wake:' + k, v && (v.pos || v)); }}
+          for (const k of Object.keys(w.wakePoints || {{}})) {{ if (k === 'loop') continue; const v = w.wakePoints[k]; test('wake:' + k, v && (v.pos || v)); }}
           return bad; }})()''')
         check('방탈출 자리 전부 걸어서 감', not reach, json.dumps(reach, ensure_ascii=False))
 

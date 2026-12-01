@@ -93,7 +93,7 @@ export const NAV_BOUNDS = { x0: H.BOUNDS.x0, x1: H.BOUNDS.x1, z0: -5.5, z1: H.BO
 export const ANCHORS = Object.assign({}, H.ANCHORS, {
   playerStart: [1.5, 0, 9.4],
   escapeStart: [1.5, 0, 9.4],
-  escapeLook: [2.2, 1.3, 6.3],
+  escapeLook: [0.7, 1.25, 6.15],   // 숙직실 문 쪽 — 코트 걸이는 손전등 원 밖 오른쪽 어둠에(비추면 rig가 쓰러뜨림)
   loopStart: [LOOP.start.x, 0, LOOP.start.z],
   loopExit: [LOOP.exit.x, 0, LOOP.exit.z],
   stairsGate: [16.0, 0, 15.6],

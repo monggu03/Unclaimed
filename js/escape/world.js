@@ -303,16 +303,16 @@ function buildEscape(c) {
   function exitSign(name, red, sgn) {
     const k = sgn > 0 ? 'px' : 'nx', X = v => sgn * v;
     return solo(name, () => {
-      box(Math.min(0, X(0.1)), DH + 0.16, ZC - 0.3, Math.max(0, X(0.1)), DH + 0.4, ZC + 0.3, { [k]: { t: red ? 'exitSignRed' : 'exitSign', basic: true }, side: 'darkMetal', top: 'darkMetal', bot: 'darkMetal' });
-      halo(k, X(0.1), DH + 0.28, ZC, 1.1, 0.7, red ? 0xd0302a : 0x2f9e57, 0.32);
+      box(Math.min(0, X(0.1)), 2.42, ZC - 0.32, Math.max(0, X(0.1)), 2.66, ZC + 0.32, { [k]: { t: red ? 'exitSignRed' : 'exitSign', basic: true }, side: 'darkMetal', top: 'darkMetal', bot: 'darkMetal' });
+      halo(k, X(0.1), 2.54, ZC, 1.2, 0.7, red ? 0xd0302a : 0x2f9e57, 0.32);
     }, { zone: ['loop', 0] });
   }
   const farG = new THREE.Group(); farG.name = 'loopFar'; farG.position.x = ux(LEN);
   farG.add(solo('loopFarWall', () => face('nx', [0, 0, Z0], [0, CHL, Z1], 'loopWall'), { zone: ['loop', 0] }));
   const fwdDoorG = fireDoorSet('loopFwdDoor', -1); farG.add(fwdDoorG);
   const fwdSignG = exitSign('loopFwdSign', false, -1), fwdSignR = exitSign('loopFwdSignRed', true, -1); fwdSignR.visible = false; farG.add(fwdSignG, fwdSignR);
-  farG.add(solo('loopDoorNum', () => { box(-0.02, DH + 0.075, ZC - 0.1, 0, DH + 0.15, ZC + 0.1, 'darkMetal'); }, { zone: ['loop', 0] }));
-  const numPlate = solo('loopDoorNumFace', () => plate('nx', -0.022, DH + 0.112, ZC, 0.14, 0.14, { t: 'loopDoorNum', glow: 0.35 }), { zone: ['loop', 0] });
+  farG.add(solo('loopDoorNum', () => { box(-0.025, 2.14, ZC - 0.14, 0, 2.4, ZC + 0.14, 'darkMetal'); }, { zone: ['loop', 0] }));   // 문 위 숫자판(보통 = 처음 표지판 숫자)
+  const numPlate = solo('loopDoorNumFace', () => plate('nx', -0.027, 2.27, ZC, 0.24, 0.24, { t: 'loopDoorNum', glow: 0.35 }), { zone: ['loop', 0] });
   farG.add(numPlate);
   add(farG); interact(fwdDoorG, 'loop:fwd', '앞 비상문');
   const backG = new THREE.Group(); backG.name = 'loopBack'; backG.position.x = X0;
@@ -453,7 +453,7 @@ function buildEscape(c) {
   def('posterSame', () => { for (const p of posters) { p.a.visible = false; p.b.visible = true; } for (const I of irises) I.g.visible = false; },
     () => { for (const p of posters) { p.a.visible = true; p.b.visible = false; } for (const I of irises) I.g.visible = true; });
   def('clockBack', () => { ck.back = true; }, () => { ck.back = false; });
-  def('lightOut', () => { const t = dimTube(); if (t) t.dead = true; zones.loopDim.setLevel(0.2); zones.loopDimE.setLevel(0.58); },
+  def('lightOut', () => { const t = dimTube(); if (t) t.dead = true; zones.loopDim.setLevel(0.3); zones.loopDimE.setLevel(0.68); },
     () => { const t = dimTube(); if (t) t.dead = false; zones.loopDim.setLevel(1); zones.loopDimE.setLevel(1); });
   def('signRed', () => { fwdSignG.visible = false; fwdSignR.visible = true; }, () => { fwdSignG.visible = true; fwdSignR.visible = false; });
   def('figure', () => { figG.visible = true; }, () => { figG.visible = false; });
@@ -483,7 +483,7 @@ function buildEscape(c) {
     speaker: { x: ux(LP.speaker.u), y: CHL - 0.05, z: ZC },
     bounds: { x0: X0, x1: ux(LEN), x1Long: ux(LENL), z0: Z0, z1: Z1 },
     zones: ESC_ZONES.slice(),
-    setLevel(v) { for (const z of ESC_ZONES) zones[z].setLevel(z === 'loop' || !flag.lightOut ? v : v * (z === 'loopDim' ? 0.2 : 0.58)); },
+    setLevel(v) { for (const z of ESC_ZONES) zones[z].setLevel(z === 'loop' || !flag.lightOut ? v : v * (z === 'loopDim' ? 0.3 : 0.68)); },
     isLong: () => longOn,
   };
   for (const k in AN) flag[k] = false;
@@ -515,17 +515,16 @@ function buildEscape(c) {
     lock(b) { sg.locked = !!b; }, isLocked: () => sg.locked,
     progress: () => sg.f, passable: () => sg.f >= SG.passAt,
   };
-  // 선로 출입문(승강장 동쪽 끝 벽 x 40 통로): 철망 여닫이 + 틀 + '관계자외 출입금지'
+  // 선로 출입문(승강장 동쪽 끝 벽 x 40 통로 — 벽의 '관계자외 출입금지'·'선로 출입 주의' 판은 hunt 것): 철망 여닫이 + 틀 + '선로 출입문' 표
   const TG = E.TRACK_GATE;
   const trackGate = makeDoor('trackGate', { hinge: TG.hinge, along: TG.along, len: TG.len, swing: TG.swing, open: TG.open, inside: 'tunnel', tex: ['meshGate', 'meshGate'], h: TG.h, thin: TG.thin });
   const tgFrame = solo('trackGateFrame', () => {
     const M = Fz('darkMetal', 'platform'), t = TG.thin / 2 + 0.008, L = TG.len;
     for (const [a, b] of [[0.01, 0.06], [L - 0.06, L - 0.01], [L / 2 - 0.025, L / 2 + 0.025]]) box(a, 0, -t, b, TG.h - 0.02, t, M);
     for (const [y0, y1] of [[0, 0.05], [TG.h - 0.07, TG.h - 0.02], [0.95, 0.99]]) box(0.01, y0, -t, L - 0.01, y1, t, M);
-    for (const k of ['pz', 'nz']) plate(k, L * 0.27, 1.32, k === 'pz' ? t + 0.002 : -t - 0.002, 0.52, 0.16, Fz(plateTex('noEntry', '관계자외 출입금지', { bg: '#e6e2d4', fg: '#a8281f', w: 64 }), 'platform'));
+    for (const k of ['pz', 'nz']) plate(k, L * 0.27, 1.32, k === 'pz' ? t + 0.002 : -t - 0.002, 0.46, 0.14, Fz(plateTex('trackGateTag', '선로 출입문', { bg: '#e6e2d4', fg: '#a8281f' }), 'platform'));
   }, { zone: ['platform', 0] });
   trackGate.mesh.add(tgFrame); tgFrame.traverse(o => { o.userData.interact = trackGate.mesh.userData.interact; });
-  plate('nx', 39.985, -3.1, (TG.hinge[1] + TG.hinge[1] + TG.len) / 2, 1.0, 0.3, Fz(plateTex('trackGate', '선로 출입문'), 'platform'));
   // 창고: 휴게실 틈 막기(상자) · 안쪽 선반(열쇠 자리) · 형체 자리 충돌
   const SO = E.STORAGE;
   { const zn = 'storage', y = -6, CB = Fz('cardboard', zn), GB = SO.gapBlock;

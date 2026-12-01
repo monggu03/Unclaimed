@@ -40,7 +40,7 @@ export const ROOM_OF = {
 
 // ── 퍼즐 ──
 export const PUZZLE = {
-  clockHours: [1, 11], clockMinStep: 5,        // 멈춘 벽시계: 1~11시, 5분 단위(저해상도에서도 읽히게)
+  clockHours: [1, 12], clockMinStep: 15,       // 멈춘 벽시계: 1~12시, 15분 단위(정각·15·30·45 — 저해상도 바늘로도 읽히게)
   phoneAt: [55, 95], phoneRing: 18, phoneEvery: 2.4,
   knockEvery: [5.5, 8.5],
   dryer: 4,
@@ -92,6 +92,7 @@ export const SCRIPT = {
   lockedPower: '잠겨 있다 — 전원이 없다',
   lockedKey: '잠겨 있다 — 열쇠가 필요하다',
   keyboxTitle: '열쇠함', hoistTitle: '공사 리프트',
+  keyboxHint: '시·분', hoistHint: '월·일',   // 숫자판 아래 마스킹테이프 메모(자리 형식만 — 어디서 찾는지는 메모가 말함)
   keyboxOk: '역무실 문 열쇠를 챙겼다',
   wrong1: '(벽 너머에서 뭔가 뒤척인다)',
   phoneVoice: { s: 'guest', src: 'phone', t: '김지우 씨.' },

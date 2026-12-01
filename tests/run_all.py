@@ -5,7 +5,7 @@
   python3 tests/run_all.py --quick    # playthrough(가장 오래 걸림) 빼고
 
 순서: UI 페이지 검사 → 소리 페이지 검사 → 1장 게임 로직(실제 render·world·props) → 1장 스모크 → 2장 로직 → 2장 스모크 →
-막차 이후(길찾기·그것 AI·실제 페이지 한 판) → 실제 페이지 처음부터 끝까지(1장).
+막차 이후(길찾기·그것 AI·hunt 한 판·방탈출판 한 판) → 실제 페이지 처음부터 끝까지(1장).
 하나라도 실패하면 exit 1.
 """
 import asyncio, os, socket, subprocess, sys, time, urllib.request
@@ -84,7 +84,9 @@ def main():
         ok, msg, _ = run(['node', 'tests/hunt_ai.mjs'])
         results.append(('막차 이후: 그것 AI', ok, msg))
         ok, msg, _ = run([sys.executable, 'tests/hunt_run.py', f'{BASE}/?ch=hunt'])
-        results.append(('막차 이후: 실제 페이지 한 판', ok, msg))
+        results.append(('막차 이후(hunt): 실제 페이지 한 판', ok, msg))
+        ok, msg, _ = run([sys.executable, 'tests/escape_run.py', f'{BASE}/?ch=escape'])
+        results.append(('방탈출판: 방 ①~⑥ 한 판', ok, msg))
         if '--quick' not in sys.argv:
             ok, msg, _ = run([sys.executable, 'tests/playthrough.py', f'{BASE}/?ch=1'])
             results.append(('처음부터 끝까지', ok, msg))
