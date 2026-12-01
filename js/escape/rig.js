@@ -188,10 +188,13 @@ export function rig(g, K) {
     if (which === 'hoist' && E.hoist) return;
     E.keypad = which;
     C.sfx('switch', { volume: 0.25 });
+    const at = V3(keypadPos(which));
     ui.keypad({ open: true, title: which === 'keybox' ? S.keyboxTitle : S.hoistTitle, style: which === 'keybox' ? 'keybox' : 'hoist', digits: 4,
-      onEnter: code => enterCode(which, String(code)), onClose: () => { E.keypad = null; } });
+      onEnter: code => enterCode(which, String(code)), onClose: () => { E.keypad = null; g.input.lock(); },
+      onPress: () => C.sfx('keypadBeep', { pos: at, volume: 0.6 }) });
+    g.input.unlock();   // 숫자판을 마우스로도 누르게(멈춤 메뉴는 안 뜸 — lockFree). 닫으면 다시 잡음
   }
-  function closeKeypad() { E.keypad = null; call(ui, 'keypad', { open: false }); }
+  function closeKeypad() { const was = !!E.keypad; E.keypad = null; call(ui, 'keypad', { open: false }); if (was) g.input.lock(); }
   function keypadPos(which) { return posOf(world.keypads && world.keypads[which]) || pp(); }
   function enterCode(which, code) {
     if (E.keypad !== which) return;
@@ -549,5 +552,6 @@ export function rig(g, K) {
   hooks.api = { ...hooks.api, escape: dbg };
   const basePrompt = hooks.promptOverride;
   hooks.promptOverride = () => (E.keypad ? null : basePrompt());
+  hooks.lockFree = () => !!E.keypad;
   return hooks;
 }

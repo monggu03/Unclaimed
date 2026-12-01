@@ -2358,7 +2358,7 @@ export const ui = {
     // 셋째 칸: 챙긴 것(hunt). 방탈출판은 room('② 화장실에서')을 주면 그것 — got도 주면 뒤에 붙임
     const all = (Array.isArray(runs) ? runs : []).map(r => {
       const room = r?.room ? String(r.room) : '';
-      const got = room ? (r?.got != null && r.got !== '' ? gotText(r.got) : '') : gotText(r?.got);
+      const got = room ? (gotText(r?.got) === '빈손' ? '' : gotText(r.got)) : gotText(r?.got);   // 방이 있으면 빈손은 안 씀
       return { name: String(r?.name ?? '김지우'), from: String(r?.from ?? ''), to: String(r?.to ?? ''), room, got, note: [room, got].filter(Boolean).join(', '), cause: r?.cause ? String(r.cause) : '' };
     });
     const nD = Number.isFinite(+deaths) && deaths !== null ? Math.max(0, Math.floor(+deaths)) : all.length;

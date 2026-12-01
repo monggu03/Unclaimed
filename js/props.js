@@ -10,6 +10,8 @@
 //   모든 인물: userData.setLayer(n)(반사 전용 = MIRROR_LAYER 3), userData.dispose().
 // 「막차 이후」(hunt, 파일 아래쪽 'hunt' 절): makeFigure('it') = '그것'(손님 몸·매끈한 얼굴, setWalk·setRun·setListen·setSheen·headAt, 모델/대체 모두 뼈대),
 //   makeItem(kind, opts) = 작은 물건(fuse·key·card·can·bottle·note·scrap, 원점 = 놓인 면), ITEM_KINDS.
+// 「막차 이후」 방탈출(escape, 파일 아래쪽 'escape' 절): makeFigure('mannequin', { covered, seed }) · makeFigure('it', { covered: true, seed })(setBreath·uncover) ·
+//   makeFigure('coat', { stand, hat })(fall) · makeItem('trackKey'|'log') · breathLevel(phase)·BREATH_PHASE(천 숨 곡선 — audio itSleepBreath phase()와 같은 약속).
 import * as THREE from 'three';
 import { clothTex, faceTex, tex, figureTex } from './textures.js';
 import { EYE } from './const.js';
@@ -1833,17 +1835,18 @@ function itMotion(R, g, body) {
     // 귀 기울임: 가슴 조금 → 목 → 고개 순서로 옆으로 꺾임(합 약 0.61rad = 35°), 앞으로 숙이며 귀가 위로
     const l = st.listen, sd = st.side;
     if (l > 0) { add('chest', 0, 0, 0.05 * sd * l); add('neck', -0.08 * l, 0.04 * sd * l, 0.2 * sd * l); add('head', -0.12 * l, 0.1 * sd * l, 0.36 * sd * l); }
-    // 웅크림(escape: 천 밑): 허리·가슴을 숙이고 고개를 떨굼, 무릎을 굽혀 키 약 1.76m — 천이 벗겨지며 1 → 0으로 일어섬
+    // 웅크림(escape: 천 밑): 무릎을 조금 굽히고 고개를 떨굼(몸통은 곧게 — 숙이면 머리가 천 밖으로 나옴). 나머지 높이는 coverIt이 몸을 눌러 맞춤
+    // → 천이 벗겨지며 1 → 0으로 일어섬(눌린 몸이 펴지며 키 1.96m까지)
     const hu = st.hunch;
     if (hu > 0) {
-      add('spine', -0.2 * hu); add('chest', -0.26 * hu); add('neck', -0.3 * hu); add('head', -0.25 * hu);
-      for (const [side, sx] of [['L', -1], ['R', 1]]) { add('upperarm.' + side, 0.46 * hu, 0, sx * 0.04 * hu); add('forearm.' + side, 0.12 * hu); }
-      for (const side of ['L', 'R']) { add('thigh.' + side, 0.5 * hu); add('shin.' + side, -1.0 * hu); add('foot.' + side, 0.5 * hu); }
-      drop += Lg * (1 - Math.cos(0.5 * hu));
+      add('chest', -0.05 * hu); add('neck', -0.25 * hu); add('head', -0.2 * hu);
+      for (const [side, sx] of [['L', -1], ['R', 1]]) { add('upperarm.' + side, 0.06 * hu, 0, -sx * 0.2 * hu); add('forearm.' + side, 0.02 * hu); }
+      for (const side of ['L', 'R']) { add('thigh.' + side, 0.25 * hu); add('shin.' + side, -0.5 * hu); add('foot.' + side, 0.25 * hu); }
+      drop += Lg * (1 - Math.cos(0.25 * hu));
     }
     R.bones.hips.position.set(hip0.x, hip0.y - drop, hip0.z);
     hc.copy(R.V.headC).multiply(R.bones.head.scale).applyQuaternion(mq(R.bones.head)).add(mp(R.bones.head));
-    Object.assign(g.userData, { headY: hc.y * IT.sy, headFwd: -hc.z * IT.sx, headSide: hc.x * IT.sx, walking: w, running: st.runT >= 0.5, listening: l });
+    Object.assign(g.userData, { headY: hc.y * body.scale.y, headFwd: -hc.z * body.scale.z, headSide: hc.x * body.scale.x, walking: w, running: st.runT >= 0.5, listening: l });
   };
   g.userData.setWalk = ph => { st.phase = ph == null || !isFinite(ph) ? null : +ph; pose(); };
   g.userData.setRun = (on, blend = 0.2) => { st.runT = typeof on === 'number' ? clamp01(on) : on ? 1 : 0; st.tau = Math.max(0, +blend || 0); pose(); };
@@ -1877,7 +1880,7 @@ function itFigure(V, opts = {}) {
 // opts: { lying }(can·bottle을 눕힘, 길이 방향 x), { seed }(캔 찌그러짐 0·1·2).
 // userData: kind, height, size [x, y, z](놓인 모습의 상자), center(판정점, 로컬 [x, y, z]), lying, glint, dispose()
 // 지오메트리·재질·텍스처는 종류마다 한 번 만들어 공용(dispose에서 안 지움). 반짝임 점만 물건마다(dispose에서 지움)
-export const ITEM_KINDS = ['fuse', 'key', 'card', 'can', 'bottle', 'note', 'scrap'];
+export const ITEM_KINDS = ['fuse', 'key', 'card', 'can', 'bottle', 'note', 'scrap', 'trackKey', 'log'];   // trackKey·log = escape(아래 escape 절)
 const _itemTex = new Map(), _itemGeo = new Map();
 function itemTex(name, w, h, draw) {
   let t = _itemTex.get(name); if (t) return t;
@@ -2026,7 +2029,7 @@ function scrapItem() {
   }) });
   return { parts: [[[g], paper]], size: [W, 0.014, D] };
 }
-const ITEM_MAKERS = { fuse: fuseItem, key: keyItem, card: cardItem, can: canItem, bottle: bottleItem, note: noteItem, scrap: scrapItem };
+const ITEM_MAKERS = { fuse: fuseItem, key: keyItem, card: cardItem, can: canItem, bottle: bottleItem, note: noteItem, scrap: scrapItem, trackKey: trackKeyItem, log: logItem };
 // 손전등 반짝임: 1픽셀 고정 크기 점. 손전등 원뿔 안 + 8m 안(2.5m 안은 다 켜짐)일 때만, 손전등 세기(떨림·dip)를 따라감
 function itemGlint(parent, at) {
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
@@ -2079,6 +2082,360 @@ export function makeItem(kind, opts = {}) {
   return g;
 }
 
+// ═════════════════════════════════════════════════════════════
+// 「막차 이후」 방탈출(escape) — 천 덮인 형체(마네킹 / 그것) · 마네킹 · 코트 · 물건(trackKey·log)
+// ═════════════════════════════════════════════════════════════
+// 천(먼지 낀 공사용 덮개천): 서 있는 사람 위에 뒤집어씌운 모양(머리 → 어깨 모서리 → 허리께 조금 좁아짐 → 밑단이 바닥에서 벌어짐). 마네킹과 '그것'이 같은 지오메트리·같은 재질이라 seed가 같으면 한 치도 다르지 않다
+//   (seed 0·1·2 = 주름·밑단만 다른 세 가지 — 다섯 형체가 복사본처럼 안 보이게 rig가 골라 씀).
+//   원점 = 바닥 가운데, 앞 -z, 꼭대기 1.82m, 밑단은 바닥 위 1~5cm(발·받침이 안 보임). 모프 타깃 둘(상대값):
+//   [0] 숨: 가슴 앞이 최대 1.6cm 부풀고 어깨·머리가 0.3cm 들림(3m에선 1픽셀 아래 — 윤곽만 가끔, 1m 손전등에선 가슴이 3픽셀쯤 움직이고 그늘이 바뀜)
+//   [1] 벗겨짐: 천이 발밑 둘레로 흘러내려 구겨져 쌓임. 덮인 동안 안쪽 몸(마네킹·그것)은 숨김(천을 뚫고 나오지 않게)
+// 숨 한 주기(0..1) 약속 — audio itSleepBreath 핸들의 phase()와 같음: 들숨 0 → 0.42, 멈춤 → 0.48, 날숨 → 0.92, 쉼 → 1
+export const BREATH_PHASE = { inhale: 0.42, top: 0.48, exhale: 0.92 };
+export function breathLevel(p) {
+  p = ((+p || 0) % 1 + 1) % 1;
+  const e = x => x * x * (3 - 2 * x), B = BREATH_PHASE;
+  return p < B.inhale ? e(p / B.inhale) : p < B.top ? 1 : p < B.exhale ? 1 - e((p - B.top) / (B.exhale - B.top)) : 0;
+}
+const DRAPE_PROFILE = [   // [y, 반지름 x(어깨 쪽), 반지름 z(앞뒤)] 위 → 아래: 머리(턱까지 감쌈) → 어깨로 꺾여 내려감 → 어깨 모서리 → 거의 곧게 늘어짐
+  [1.82, 0, 0], [1.815, 0.035, 0.04], [1.79, 0.068, 0.076], [1.745, 0.093, 0.102], [1.69, 0.1, 0.108], [1.635, 0.097, 0.105],
+  [1.595, 0.108, 0.106], [1.56, 0.155, 0.115], [1.525, 0.21, 0.132], [1.495, 0.245, 0.145], [1.46, 0.258, 0.152], [1.39, 0.262, 0.156],
+  [1.2, 0.252, 0.158], [1.0, 0.242, 0.16], [0.8, 0.238, 0.165], [0.55, 0.246, 0.178], [0.3, 0.262, 0.195], [0.12, 0.282, 0.212], [0.04, 0.295, 0.225], [0.015, 0.3, 0.23]];
+const _drape = new Map();
+// 고리 모양 격자(행 = 높이, 열 = 둘레) → 법선. 이음매(첫 열 = 끝 열)와 꼭대기(한 점에 모인 열)는 법선을 평균해 줄이 안 생기게
+function ringNormals(geo, rows, C) {
+  geo.computeVertexNormals();
+  const n = geo.attributes.normal, a = new THREE.Vector3(), b = new THREE.Vector3();
+  for (let j = 0; j < rows; j++) { const i0 = j * (C + 1), i1 = i0 + C; a.fromBufferAttribute(n, i0).add(b.fromBufferAttribute(n, i1)).normalize(); n.setXYZ(i0, a.x, a.y, a.z); n.setXYZ(i1, a.x, a.y, a.z); }
+  a.set(0, 0, 0); for (let i = 0; i <= C; i++) a.add(b.fromBufferAttribute(n, i)); a.normalize(); for (let i = 0; i <= C; i++) n.setXYZ(i, a.x, a.y, a.z);
+  return Float32Array.from(n.array);
+}
+// 격자 지오메트리 + 상대 모프 타깃(위치 델타 목록) → 모프 법선까지
+function latticeGeo(P, UV, rows, C, deltas) {
+  const idx = [];
+  for (let j = 0; j < rows - 1; j++) for (let i = 0; i < C; i++) { const a = j * (C + 1) + i, b = a + 1, c = a + C + 1, d = c + 1; idx.push(a, b, c, b, d, c); }
+  const mk = pos => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); return g; };
+  const geo = mk(P); geo.setAttribute('uv', new THREE.Float32BufferAttribute(UV, 2));
+  let n0 = ringNormals(geo, rows, C);
+  // 바깥을 향하는지 확인(가운데 줄의 법선 · 바깥 방향) — 아니면 감김 순서를 뒤집음
+  { const m = Math.floor(rows / 2) * (C + 1); let s = 0; for (let i = 0; i < C; i++) { const k = (m + i) * 3; s += n0[k] * P[k] + n0[k + 2] * P[k + 2]; }
+    if (s < 0) { for (let t = 0; t < idx.length; t += 3) { const x = idx[t + 1]; idx[t + 1] = idx[t + 2]; idx[t + 2] = x; } geo.setIndex(idx); n0 = ringNormals(geo, rows, C); } }
+  geo.morphAttributes.position = []; geo.morphAttributes.normal = [];
+  for (const D of deltas) {
+    const pos = P.map((v, i) => v + D[i]), g2 = mk(pos), n1 = ringNormals(g2, rows, C);
+    geo.morphAttributes.position.push(new THREE.Float32BufferAttribute(D, 3));
+    geo.morphAttributes.normal.push(new THREE.Float32BufferAttribute(n1.map((v, i) => v - n0[i]), 3));
+    g2.dispose();
+  }
+  geo.morphTargetsRelative = true;
+  geo.computeBoundingSphere();
+  geo.userData.shared = true;
+  return geo;
+}
+function drapeGeo(seed = 0) {
+  const key = ((seed | 0) % 3 + 3) % 3; if (_drape.has(key)) return _drape.get(key);
+  const R = lcgP(4100 + key * 17), ph = [0, 0, 0, 0, 0].map(() => R() * Math.PI * 2), C = 24, rows = DRAPE_PROFILE.length;
+  const P = [], UV = [], Bd = [], Qd = [];
+  for (let j = 0; j < rows; j++) {
+    const [y, rx, rz] = DRAPE_PROFILE[j], s = 1 - j / (rows - 1);   // s: 밑단 0 → 꼭대기 1
+    for (let i = 0; i <= C; i++) {
+      const a = i / C * Math.PI * 2, dx = Math.sin(a), dz = -Math.cos(a);   // a 0 = 앞(-z)
+      const f = smooth(1.46, 0.3, y);                                        // 어깨 아래로 갈수록 주름이 깊어짐
+      const k = 1 + 0.075 * f * (0.6 * Math.sin(7 * a + ph[0]) + 0.4 * Math.sin(11 * a + ph[1]) + 0.3 * Math.sin(3 * a + ph[2])) + (j > 0 ? 0.02 * (1 - f) * Math.sin(5 * a + ph[3]) : 0);
+      let yy = y;
+      if (j === rows - 1) yy = 0.012 + 0.035 * (0.5 + 0.5 * Math.sin(2 * a + ph[4]));   // 밑단: 바닥에 닿았다 떴다
+      else if (j === rows - 2) yy = y + 0.015 * Math.sin(2 * a + ph[4]);
+      const zc = j <= 6 ? -0.025 : 0, x = rx * k * dx, z = rz * k * dz + zc;   // 머리는 조금 앞으로
+      P.push(x, yy, z); UV.push(i / C * 2, (1.82 - yy) / 1.82 * 2.2);
+      // [0] 숨: 가슴 높이(1.28m) 둘레를 바깥으로(앞이 더), 어깨 위는 위로
+      const wb = Math.exp(-(((y - 1.28) / 0.17) ** 2)), fr = 0.5 + 0.5 * Math.max(0, -dz), lift = j < rows - 2 ? 0.003 * smooth(1.25, 1.5, y) : 0;
+      Bd.push(dx * 0.016 * wb * fr, lift, dz * 0.016 * wb * fr);
+      // [1] 벗겨짐: 발밑 둘레(밑단 반지름 + 위쪽 천일수록 멀리)에 구겨져 쌓임
+      const rHem = 1 / Math.sqrt((dx / 0.3) ** 2 + (dz / 0.23) ** 2), rho = rHem * 1.08 + s * 0.42 * (0.85 + 0.3 * Math.sin(3 * a + ph[2]));
+      const ty = 0.012 + 0.055 * s * (0.5 + 0.5 * Math.sin(4 * a + 9 * s + ph[1])) * (1 - 0.4 * s);
+      Qd.push(dx * rho - x, ty - yy, dz * rho - z);
+    }
+  }
+  const geo = latticeGeo(P, UV, rows, C, [Bd, Qd]);
+  _drape.set(key, geo);
+  return geo;
+}
+const DRAPE_M = () => phong('drape', () => {
+  const t = itemTex('drape', 32, 32, (x, w, h, rnd) => {
+    x.fillStyle = '#a39c8a'; x.fillRect(0, 0, w, h);
+    speck(x, w, h, 220, ['#9a937f', '#aaa391', '#9e9784', '#b0aa98'], rnd);
+    for (let i = 0; i < 14; i++) { const X = rnd() * w | 0, Y = rnd() * h | 0, L = 5 + (rnd() * 12 | 0); x.fillStyle = rnd() < 0.5 ? 'rgba(80,72,58,.22)' : 'rgba(205,200,186,.22)'; x.fillRect(X, Y, 1, L); }   // 세로로 흘러내린 먼지·얼룩
+    x.fillStyle = 'rgba(214,210,196,.4)'; x.fillRect(5, 9, 3, 2); x.fillRect(22, 24, 2, 2);   // 페인트 튄 자국(작게)
+    x.fillStyle = 'rgba(88,78,60,.2)'; x.fillRect(16, 3, 6, 6); x.fillRect(2, 20, 4, 7);      // 얼룩
+  });
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return new THREE.MeshPhongMaterial({ map: t, side: THREE.DoubleSide, shininess: 0, specular: 0x000000 });
+});
+// 천 씌우기: holder에 천을 달고 content(몸·받침)는 덮인 동안 숨김.
+//   userData.covered · uncovered · cloth(천 메시) · drapeSeed · uncover({ dur = 1.1 }) → 걸리는 초(시각 기준으로 스스로 진행 — 화면에 그려질 때마다) ·
+//   setUncover(k 0..1)(직접) · cover()(다시 덮음). 다 벗겨진 천(k = 1)은 인물의 부모(월드)로 옮겨 그 자리에 남음(그것이 걸어가도) — dispose()가 치움
+function attachDrape(g, holder, content, o = {}) {
+  const cloth = new THREE.Mesh(drapeGeo(o.seed | 0), DRAPE_M()); cloth.name = 'drape';
+  cloth.castShadow = true; cloth.receiveShadow = true; cloth.frustumCulled = false;   // 벗겨지며 경계구 밖으로 퍼짐
+  holder.add(cloth);
+  const st = { k: 0, t0: null, dur: 1.1, onK: null };
+  const set = k => {
+    k = Math.min(1, Math.max(0, +k || 0)); st.k = k;
+    cloth.morphTargetInfluences[1] = Math.pow(k, 1.5);
+    if (k > 0) cloth.morphTargetInfluences[0] = 0;
+    content.visible = k > 0;
+    g.userData.covered = k <= 0; g.userData.uncovered = k >= 1;
+    if (st.onK) st.onK(k);
+    if (k >= 1 && cloth.parent === holder && g.parent) g.parent.attach(cloth);
+    if (k < 1 && cloth.parent !== holder) { holder.add(cloth); cloth.position.set(0, 0, 0); cloth.quaternion.identity(); cloth.scale.set(1, 1, 1); }
+  };
+  cloth.onBeforeRender = () => { if (st.t0 == null) return; const k = (performance.now() / 1000 - st.t0) / st.dur; if (k >= 1) st.t0 = null; set(k); };
+  Object.assign(g.userData, {
+    cloth, drapeSeed: ((o.seed | 0) % 3 + 3) % 3,
+    uncover: (o2 = {}) => { st.dur = Math.max(0.2, +o2.dur || 1.1); st.t0 = performance.now() / 1000; set(0.0001); return st.dur; },
+    setUncover: k => { st.t0 = null; set(k); },
+    cover: () => { st.t0 = null; set(0); },
+  });
+  set(0);
+  return { cloth, st };
+}
+// 천을 쓴 '그것': 천 밑에선 웅크리고 눌려 머리가 천 머리 자리에(몸은 숨김). setBreath(phase 0..1)로 천이 숨 쉬듯 들썩임(breathLevel 곡선).
+// uncover()면 천이 발밑으로 흘러내리며 몸이 웅크림 → 1.96m로 일어섬(시작 0.15부터 끝까지)
+function coverIt(g, body, opts) {
+  const D = attachDrape(g, g, body, opts);
+  D.st.onK = k => { const h = 1 - smooth(0.15, 1.0, k); body.scale.set(IT.sx * (1 - 0.3 * h), IT.sy * (1 - 0.09 * h), IT.sx * (1 - 0.3 * h)); g.userData.setHunch(h); };   // 웅크린 동안 가늘고 낮게 눌림(천 밖으로 안 나오게) → 벗겨지며 펴짐
+  D.st.onK(0);
+  g.userData.setBreath = p => { const v = D.st.k > 0 ? 0 : breathLevel(p); D.cloth.morphTargetInfluences[0] = v; g.userData.breath = v; };
+  g.userData.setBreath(0);
+}
+
+// ── 마네킹: 사람 크기 가게 마네킹(1.75m) — 매끈한 달걀 머리, 빛바랜 흰 플라스틱(살짝 윤), 관절 이음매(어두운 고리: 목·허리·어깨 아래·손목·허벅지 위·발목),
+//    둥근 쇠 받침 + 종아리로 가는 막대. { covered, seed } = 천을 뒤집어씀(위 천). 넘어짐: fall({ dir, dur }) / setFall(k, dir)
+//    (dir = 넘어가는 쪽, 인물 기준 라디안: 0 = 앞(-z), π/2 = +x). 받침 가장자리를 축으로 넘어가 몸(손·얼굴·머리)이 바닥에 닿는 각도(모양으로 잼, 85~96°)에서
+//    0.55초에 멈추고 작게 튕김 —
+//    audio 'mannequinFall'(쿵이 +0.55초)과 같은 순간에 부르면 맞음.
+const MANNEQUIN = { standH: 0.014, baseR: 0.19, fallDur: 0.62, impact: 0.55 / 0.62 };
+const MANNEQUIN_M = () => phong('mannequinPlastic', () => new THREE.MeshPhongMaterial({ color: 0xcdc7bb, shininess: 28, specular: 0x3a3936 }));
+const SEAM_M = () => phong('mannequinSeam', () => new THREE.MeshPhongMaterial({ color: 0x34312d, shininess: 0, specular: 0x000000 }));
+POSES.mannequin = R => {   // 가게 진열 자세: 곧게 서서 한 팔은 조금 굽히고 한쪽 무릎을 살짝 뺌 — 사람보다 조금 더 굳음
+  rot(R, 'spine', 0.02); rot(R, 'neck', -0.04); rot(R, 'head', 0.02, 0.05, 0);
+  rot(R, 'upperarm.L', 0.05, 0, -0.12); rot(R, 'forearm.L', 0.32); rot(R, 'hand.L', 0, 0.3, 0);
+  rot(R, 'upperarm.R', 0.02, 0, 0.1); rot(R, 'forearm.R', 0.08);
+  rot(R, 'thigh.L', 0.06, 0, -0.03); rot(R, 'shin.L', -0.1); rot(R, 'foot.L', 0.04);
+};
+// 이음매 고리: 뼈 a→b 축의 f 지점에서 쉼 자세 몸 단면(타원)을 재서 조금 큰 어두운 띠를 뼈에 붙임
+function seamRingsMH(R) {
+  const V = R.V, P = V.meta.pivots, pos = V.geo.attributes.position, dom = domBones(V), v3 = n => new THREE.Vector3(...P[n]);
+  const SE = [['neck', 'neck', 'head', 0.35], ['spine', 'spine', 'chest', 0.5], ['upperarm.L', 'upperarm.L', 'forearm.L', 0.16], ['upperarm.R', 'upperarm.R', 'forearm.R', 0.16],
+    ['hand.L', 'hand.L', 'fingers.L', 0.08], ['hand.R', 'hand.R', 'fingers.R', 0.08], ['thigh.L', 'thigh.L', 'shin.L', 0.1], ['thigh.R', 'thigh.R', 'shin.R', 0.1],
+    ['shin.L', 'shin.L', 'foot.L', 0.9], ['shin.R', 'shin.R', 'foot.R', 0.9]];
+  const near = { neck: ['neck', 'head', 'chest'], spine: ['spine', 'chest', 'hips'] };
+  let n = 0;
+  for (const [bone, a, b, f] of SE) {
+    const A = v3(a), Bp = v3(b), ax = Bp.clone().sub(A), L = ax.length(); ax.normalize();
+    const X = A.clone().addScaledVector(ax, f * L), e1 = new THREE.Vector3(1, 0, 0).addScaledVector(ax, -ax.x).normalize(), e2 = new THREE.Vector3().crossVectors(ax, e1);
+    const ok = new Set(near[bone] || [bone, a, b, bone.replace(/^hand/, 'forearm'), bone.replace(/^shin/, 'foot')]);
+    const xs = [], zs = [], w = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      if (!ok.has(dom[i])) continue;
+      w.fromBufferAttribute(pos, i).sub(X); const along = w.dot(ax);
+      if (Math.abs(along) > 0.012) continue;
+      w.addScaledVector(ax, -along); xs.push(Math.abs(w.dot(e1))); zs.push(Math.abs(w.dot(e2)));
+    }
+    if (xs.length < 4) continue;
+    xs.sort((p, q) => p - q); zs.sort((p, q) => p - q);
+    const rx = xs[Math.floor(xs.length * 0.9)] * 1.05 + 0.002, rz = zs[Math.floor(zs.length * 0.9)] * 1.05 + 0.002;
+    const ring = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.008, 14, 1, true).scale(rx, 1, rz), SEAM_M()); ring.name = 'seam';
+    ring.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(e1, ax, e2));
+    ring.position.copy(X).sub(v3(bone));
+    R.bones[bone].add(ring); n++;
+  }
+  return n;
+}
+function mannequinStand() {
+  const M = MANNEQUIN, g = new THREE.Group(); g.name = 'mannequinStand';
+  const metal = plainM(0x4a4b4d);
+  g.add(new THREE.Mesh(merge([new THREE.CylinderGeometry(M.baseR, M.baseR, M.standH, 16).translate(0, M.standH / 2, 0),
+    limb(V(0.05, M.standH, 0.1), V(0.06, 0.34, 0.05), 0.008, 0.008, 6)]), metal));
+  return g;
+}
+function mannequinMH(opts = {}) {
+  const V = eggManVariant(), R = makeRig(V, MANNEQUIN_M());
+  const content = new THREE.Group(); content.name = 'mannequinBody';
+  content.add(R.mesh);
+  const g = new THREE.Group(); g.name = 'mannequin';
+  resetRig(R); POSES.mannequin(R); settle(R, g, 'mannequin', null);
+  R.bones.hips.position.y += MANNEQUIN.standH; R.mesh.updateMatrixWorld(true);
+  const seams = seamRingsMH(R);
+  content.add(mannequinStand());
+  return finishMannequin(g, content, opts, { headY: g.userData.headY + MANNEQUIN.standH, height: skinnedBox(R).max.y, seams, rig: R, face: R.bones.head });
+}
+function mannequinProc(opts = {}) {
+  const dims = { hipY: 0.92, shW: 0.185, chestR: 0.18, waistR: 0.13, headR: 0.1 }, pose = { headRx: 0.02, arms: [{ rx: 0.02, rz: 0.1, eb: 0.06 }, { rx: 0.05, rz: 0.12, eb: 0.32 }], knee: 0.03 };
+  const M = MANNEQUIN_M(), body = person('mannequin', { dims, pose, mats: { top: M, bottom: M, skin: M, shoes: M, head: M }, headOpt: { ws: 10, hs: 8, sx: 0.9, sy: 1.3, sz: 1.0 } });
+  const d = Object.assign({}, ADULT, dims), J = standJoints(d, pose), seam = [];
+  const ring = (a, b, f, r) => { const A = a.clone(), ax = b.clone().sub(a); const L = ax.length(); ax.normalize(); const X = A.addScaledVector(ax, f * L); seam.push(limb(X.clone().addScaledVector(ax, -0.004), X.clone().addScaledVector(ax, 0.004), r, r, 12)); };
+  ring(J.chest, J.neckTop, 0.4, 0.05); ring(J.pel, J.chest, 0.4, d.waistR * 1.08);
+  for (const A of J.arms) { ring(A.sh, A.el, 0.15, d.armR * 1.15); ring(A.wr, A.tip, 0.05, 0.03); }
+  for (const Lg of J.legs) { ring(Lg.hip, Lg.kn, 0.12, d.thighR * 1.1); ring(Lg.kn, Lg.an, 0.92, d.shinR * 0.95); }
+  body.add(new THREE.Mesh(merge(seam), SEAM_M()));
+  body.position.y = MANNEQUIN.standH;
+  const content = new THREE.Group(); content.name = 'mannequinBody'; content.add(body, mannequinStand());
+  return finishMannequin(new THREE.Group(), content, opts, { headY: body.userData.headY + MANNEQUIN.standH, height: body.userData.height + MANNEQUIN.standH, seams: 10, face: body.userData.face, procedural: true });
+}
+function finishMannequin(g, content, opts, info) {
+  g.name = 'mannequin';
+  const pivot = new THREE.Group(); pivot.name = 'fallPivot';
+  const inner = new THREE.Group(); inner.name = 'fallInner';
+  g.add(pivot); pivot.add(inner); inner.add(content);
+  Object.assign(g.userData, info, { hasEyes: false });
+  if (opts && opts.covered) attachDrape(g, inner, content, opts);
+  else g.userData.covered = false;
+  // 넘어짐: 받침 가장자리(넘어가는 쪽)를 축으로. 닿는 각도 = 몸 표본 점(쉼 자세, 천은 0.35m 위만 — 밑단은 구겨짐)이 처음 바닥에 닿는 각
+  const M = MANNEQUIN, fs = { t0: null, dur: M.fallDur, dir: 0 }, axis = new THREE.Vector3(), pts = [], w = new THREE.Vector3(), tilt = new Map();
+  g.updateMatrixWorld(true);
+  g.traverse(c => {
+    if (!c.isMesh) return;
+    const p = c.geometry.attributes.position, step = Math.max(1, Math.ceil(p.count / 160)), drape = c.name === 'drape';
+    for (let i = 0; i < p.count; i += step) {
+      if (c.isSkinnedMesh) c.getVertexPosition(i, w); else w.fromBufferAttribute(p, i);
+      c.localToWorld(w); g.worldToLocal(w);
+      if (drape && w.y < 0.35) continue;
+      pts.push(w.x, w.y, w.z);
+    }
+  });
+  const tiltFor = dir => {
+    const key = Math.round(dir * 100); if (tilt.has(key)) return tilt.get(key);
+    const fx = Math.sin(dir), fz = -Math.cos(dir); let th = Math.PI * 0.6;
+    for (let i = 0; i < pts.length; i += 3) if (pts[i + 1] > 0.05) th = Math.min(th, Math.atan2(pts[i + 1], pts[i] * fx + pts[i + 2] * fz - M.baseR));
+    tilt.set(key, th); return th;
+  };
+  const setFall = (k, dir = fs.dir) => {
+    k = Math.min(1, Math.max(0, +k || 0)); fs.dir = +dir || 0;
+    const ex = Math.sin(fs.dir) * M.baseR, ez = -Math.cos(fs.dir) * M.baseR, ki = M.impact, mt = tiltFor(fs.dir);
+    const th = k < ki ? mt * (k / ki) ** 2 : mt - 0.07 * Math.sin(Math.PI * (k - ki) / (1 - ki));
+    pivot.position.set(ex, 0, ez); inner.position.set(-ex, 0, -ez);
+    pivot.quaternion.setFromAxisAngle(axis.set(Math.cos(fs.dir), 0, Math.sin(fs.dir)), -th);
+    g.userData.fall_k = k; g.userData.fallen = k >= 1;
+  };
+  const tick = () => { if (fs.t0 == null) return; const k = (performance.now() / 1000 - fs.t0) / fs.dur; if (k >= 1) fs.t0 = null; setFall(k); };
+  g.traverse(c => { if (c.isMesh && !c.onBeforeRender.__fall) { const prev = c.onBeforeRender; c.onBeforeRender = function (...a) { tick(); return prev.apply(this, a); }; c.onBeforeRender.__fall = true; } });
+  Object.assign(g.userData, {
+    setFall, fallImpact: M.impact * M.fallDur,
+    fall: (o = {}) => { fs.dur = Math.max(0.2, +o.dur || M.fallDur); fs.dir = o.dir != null ? +o.dir : fs.dir; fs.t0 = performance.now() / 1000; setFall(0); return fs.dur; },
+  });
+  setFall(0);
+  shadeAll(g);
+  return g;
+}
+
+// ── 코트: 걸이에 걸린 긴 겨울 코트(무릎 아래까지) + 중절모 — 어둠 속에선 모자 쓴 사람이 서 있는 모양. 손전등을 받으면 단추·깃·옷걸이가 보여 '코트'로 읽힘.
+//    원점 = 바닥(받침 가운데), 앞 -z. opts: { stand = true(가는 검은 나무 기둥 + 세 발), hat = true }. 걸이 고리 1.86m, 코트 1.8 → 0.4m, 모자 1.89~1.98m.
+//    fall({ dur = 0.7 }) / setFall(k): 코트가 걸이에서 미끄러져 발밑에 무너지고 모자가 떨어짐(기둥은 그대로) — audio 'coatFall'과 같이(털썩 +0.5초)
+const COAT_PROFILE = [[1.80, 0.055, 0.05], [1.775, 0.085, 0.07], [1.75, 0.15, 0.092], [1.705, 0.215, 0.11], [1.66, 0.232, 0.118], [1.5, 0.216, 0.12], [1.3, 0.204, 0.12],
+  [1.1, 0.198, 0.119], [0.9, 0.212, 0.124], [0.7, 0.23, 0.132], [0.5, 0.246, 0.14], [0.4, 0.252, 0.143]];
+let COAT_GEO = null;
+function coatGeo() {
+  if (COAT_GEO) return COAT_GEO;
+  const C = 18, rows = COAT_PROFILE.length, P = [], UV = [], Qd = [];
+  const pile = (x, y, z, a) => [x * 1.7 + 0.04 * Math.sin(5 * a), 0.012 + 0.1 * Math.max(0, (y - 0.4) / 1.4) * (0.5 + 0.5 * Math.sin(3 * a + 7 * y)), z * 1.6 + 0.06];
+  for (let j = 0; j < rows; j++) {
+    const [y, rx, rz] = COAT_PROFILE[j];
+    for (let i = 0; i <= C; i++) {
+      const u = i / C, a = u * Math.PI * 2, dx = -Math.sin(a), dz = Math.cos(a);   // u 0.5 = 앞(-z): 단추 줄이 텍스처 가운데
+      const k = 1 + 0.035 * smooth(1.3, 0.55, y) * Math.sin(6 * a + 1.3);
+      const x = rx * k * dx, z = rz * k * dz;
+      P.push(x, y, z); UV.push(u, (1.8 - y) / 1.4);
+      const q = pile(x, y, z, a); Qd.push(q[0] - x, q[1] - y, q[2] - z);
+    }
+  }
+  COAT_GEO = latticeGeo(P, UV, rows, C, [Qd]);
+  return COAT_GEO;
+}
+const COAT_M = () => phong('coatWool', () => new THREE.MeshPhongMaterial({ side: THREE.DoubleSide, shininess: 0, specular: 0x000000, map: itemTex('coat', 16, 24, (x, w, h, rnd) => {
+  x.fillStyle = '#2e2d2b'; x.fillRect(0, 0, w, h); speck(x, w, h, 70, ['#292826', '#353331', '#2b2a28'], rnd);
+  x.fillStyle = '#1d1c1b'; x.fillRect(8, 2, 1, h - 2);                                       // 앞여밈
+  x.fillStyle = '#3a3835'; x.fillRect(4, 0, 9, 2); x.fillRect(5, 2, 2, 3); x.fillRect(10, 2, 2, 3);   // 깃(접힌 옷깃)
+  x.fillStyle = '#8c7a46'; for (const y of [5, 9, 13]) x.fillRect(7, y, 1, 1);               // 놋쇠 단추
+  x.fillStyle = '#242322'; x.fillRect(3, 12, 3, 1); x.fillRect(11, 12, 3, 1);                 // 주머니
+}) }));
+function coatFigure(opts = {}) {
+  const g = new THREE.Group(); g.name = 'coat';
+  const coat = new THREE.Mesh(coatGeo(), COAT_M()); coat.name = 'coatBody'; coat.frustumCulled = false; g.add(coat);
+  const wool = COAT_M(), sleeves = [];
+  for (const s of [-1, 1]) sleeves.push(limb(V(s * 0.205, 1.69, 0.0), V(s * 0.218, 1.04, -0.025), 0.06, 0.05, 7), limb(V(s * 0.218, 1.06, -0.024), V(s * 0.219, 1.02, -0.026), 0.054, 0.054, 7));
+  const sl = new THREE.Mesh(merge(sleeves), wool); sl.name = 'sleeves'; g.add(sl);
+  const hanger = new THREE.Mesh(merge([new THREE.TorusGeometry(0.02, 0.0025, 4, 10, Math.PI * 1.25).rotateZ(-0.2).translate(0.012, 1.85, 0),
+    limb(V(0, 1.795, 0), V(0, 1.835, 0), 0.0025, 0.0025, 4)]), plainM(0x6e6f70)); hanger.name = 'hanger'; g.add(hanger);
+  let hat = null;
+  if (opts.hat !== false) {
+    hat = new THREE.Group(); hat.name = 'hat';
+    hat.add(new THREE.Mesh(merge([new THREE.CylinderGeometry(0.08, 0.098, 0.09, 12).translate(0, 0.052, 0), new THREE.CylinderGeometry(0.19, 0.185, 0.008, 14).translate(0, 0.006, 0)]), plainM(0x2b2622)));
+    hat.add(new THREE.Mesh(new THREE.CylinderGeometry(0.099, 0.099, 0.018, 12, 1, true).translate(0, 0.02, 0), plainM(0x15120f)));
+    hat.position.set(0, 1.885, 0); hat.rotation.z = 0.05; g.add(hat);
+  }
+  if (opts.stand !== false) {
+    const wood = plainM(0x241a12), parts = [limb(V(0, 0.03, 0), V(0, 1.9, 0), 0.013, 0.012, 6), new THREE.SphereGeometry(0.024, 8, 6).translate(0, 1.905, 0)];
+    for (let i = 0; i < 3; i++) { const a = i / 3 * Math.PI * 2 + 0.4; parts.push(limb(V(0, 0.07, 0), V(Math.sin(a) * 0.24, 0.01, Math.cos(a) * 0.24), 0.011, 0.009, 5)); }
+    const st = new THREE.Mesh(merge(parts), wood); st.name = 'coatStand'; g.add(st);
+  }
+  // 넘어짐(무너짐)
+  const fs = { t0: null, dur: 0.7 };
+  const hat0 = hat ? hat.position.clone() : null, hatEnd = new THREE.Vector3(0.24, 0.01, -0.18);
+  const setFall = k => {
+    k = Math.min(1, Math.max(0, +k || 0));
+    const e = Math.min(1, (k / 0.72) ** 2);   // 0.72(약 0.5초)에 바닥
+    coat.morphTargetInfluences[0] = e;
+    sl.position.set(0, -1.0 * e, 0.06 * e); sl.scale.set(1 + 0.4 * e, 1 - 0.85 * e, 1 + 0.3 * e); sl.visible = e < 0.98;
+    hanger.position.set(0.03 * e, -0.06 * e, 0); hanger.rotation.z = 0.5 * e;
+    if (hat) { const h = Math.min(1, (k / 0.8) ** 2); hat.position.lerpVectors(hat0, hatEnd, h); hat.position.y = hat0.y + (hatEnd.y - hat0.y) * h + 0.05 * Math.sin(Math.PI * Math.min(1, k / 0.8)) * (1 - h); hat.rotation.set(1.35 * h, 0.4 * h, 0.05 + 0.3 * h); }
+    g.userData.fall_k = k; g.userData.fallen = k >= 1;
+  };
+  coat.onBeforeRender = () => { if (fs.t0 == null) return; const k = (performance.now() / 1000 - fs.t0) / fs.dur; if (k >= 1) fs.t0 = null; setFall(k); };
+  Object.assign(g.userData, { headY: 1.9, height: 2.0, hasEyes: false, face: hat || coat, setFall, fallImpact: 0.5,
+    fall: (o = {}) => { fs.dur = Math.max(0.2, +o.dur || 0.7); fs.t0 = performance.now() / 1000; setFall(0); return fs.dur; } });
+  setFall(0);
+  shadeAll(g);
+  return g;
+}
+
+// ── escape 물건: 선로 출입문 열쇠 · 공사 일지 ──
+// trackKey: 크고 오래된 놋쇠 열쇠(옛 자물쇠용 막대 열쇠, 길이 약 15cm) + 빨간 꼬리표(흰 이름표). 손전등에 걸리는 색 = 빨간 꼬리표, 놋쇠 반짝임
+function trackKeyItem() {
+  const brass = itemM('brass', { color: 0xc99d3a, shininess: 40, specular: 0x6a5420 }), y = 0.0062;
+  const bow = new THREE.TorusGeometry(0.021, 0.0055, 6, 14).rotateX(Math.PI / 2).translate(-0.052, 0.0055, 0);
+  const shaft = new THREE.CylinderGeometry(0.0058, 0.0058, 0.094, 8).rotateZ(Math.PI / 2).translate(0.016, y, 0);
+  const collar = new THREE.CylinderGeometry(0.0085, 0.0085, 0.008, 8).rotateZ(Math.PI / 2).translate(-0.026, 0.0085, 0);
+  const bit = [boxAt(V(0.052, 0.0055, 0.014), 0.022, 0.011, 0.02), boxAt(V(0.057, 0.0055, 0.026), 0.012, 0.011, 0.01)];
+  const notch = boxAt(V(0.049, 0.0055, 0.019), 0.004, 0.0115, 0.008);
+  const string = new THREE.TorusGeometry(0.03, 0.0012, 3, 10, Math.PI).rotateX(Math.PI / 2).translate(-0.095, 0.0012, 0);
+  const tag = new THREE.BoxGeometry(0.068, 0.0035, 0.038).rotateY(-0.25).translate(-0.152, 0.00175, 0.012);
+  const tagM = itemM('trackTag', { map: itemTex('trackTag', 16, 10, (x, w, h, rnd) => {
+    x.fillStyle = '#b0231b'; x.fillRect(0, 0, w, h); speck(x, w, h, 14, ['#9c1d16', '#c22d24'], rnd);
+    x.fillStyle = '#ece6d6'; x.fillRect(4, 2, 11, 6);                                   // 흰 이름표
+    x.fillStyle = '#2b2824'; x.fillRect(5, 3, 3, 1); x.fillRect(5, 5, 4, 1); x.fillRect(10, 3, 4, 1); x.fillRect(10, 5, 3, 1);   // 글씨(읽히지 않는 획)
+    x.fillStyle = '#6e1410'; x.fillRect(1, 4, 2, 2);                                   // 끈 구멍
+  }) });
+  return { parts: [[[bow, shaft, collar, ...bit], brass], [[notch], ITEM_M.dark()], [[string], itemM('string', { color: 0x8a7f66 })], [[tag], tagM]],
+    size: [0.25, 0.012, 0.07], glint: [0.01, 0.0125, 0] };
+}
+// log: 공사 일지(닫힌 하드커버 장부, A4보다 조금 작게): 회녹색 천 표지 + 흰 제목 딱지 + 빨간 책등 띠(손전등에 걸리는 색). 날짜는 rig·UI가(종이 읽기)
+function logItem() {
+  const W = 0.2, D = 0.28;
+  const cover = new THREE.BoxGeometry(W, 0.0025, D).translate(0, 0.0195, 0);
+  const back = new THREE.BoxGeometry(W, 0.0025, D).translate(0, 0.00125, 0);
+  const pages = new THREE.BoxGeometry(W - 0.008, 0.016, D - 0.008).translate(0.003, 0.0105, 0);
+  const spine = new THREE.BoxGeometry(0.014, 0.0215, D + 0.002).translate(-W / 2 + 0.005, 0.01075, 0);
+  const coverM = itemM('logCover', { map: itemTex('logCover', 20, 28, (x, w, h, rnd) => {
+    x.fillStyle = '#4a5847'; x.fillRect(0, 0, w, h); speck(x, w, h, 60, ['#435141', '#526150', '#3f4c3d'], rnd);
+    x.fillStyle = '#e3dccb'; x.fillRect(5, 5, 12, 8);                                   // 제목 딱지
+    x.fillStyle = '#2d2a25'; x.fillRect(7, 7, 8, 1); x.fillRect(8, 9, 6, 1); x.fillRect(7, 11, 4, 1);
+    x.fillStyle = 'rgba(30,28,24,.35)'; x.fillRect(12, 18, 5, 4); x.fillRect(3, 22, 3, 3);   // 손때·커피 자국
+  }) });
+  return { parts: [[[cover], coverM], [[back], itemM('logBack', { color: 0x46523f })], [[pages], itemM('logPages', { color: 0xd8d0ba })], [[spine], itemM('logSpine', { color: 0x9a2620 })]],
+    size: [W, 0.021, D + 0.002] };
+}
+
 const MAKERS = { senior, drunk, faceless, guest, extinguisher, blob, seated, shadow, passenger, crew, crowdSeated, lostItem, phone, it: o => itFigure(procItVariant(), o),
   mannequin: o => mannequinProc(o), coat: o => coatFigure(o) };
 export const FIGURE_KINDS = Object.keys(MAKERS);
@@ -2119,6 +2476,8 @@ function adoptLayer(g, obj) {
 // 이 인물만의 자원만 해제: 스켈레톤(뼈 텍스처), 이 인물을 위해 만든 지오메트리(모자·눈·절차적 몸), userData.own 재질.
 // 공용(체형 지오메트리·베이크한 그림자·캐시한 재질/텍스처)은 절대 안 지움. 두 번 불러도 안전.
 function disposeFigure(o) {
+  const cl = o.userData && o.userData.cloth;   // escape: 다 벗겨져 월드로 옮겨진 천
+  if (cl && cl.parent) { let p = cl.parent, inside = false; while (p) { if (p === o) { inside = true; break; } p = p.parent; } if (!inside) cl.parent.remove(cl); }
   o.traverse(c => {
     if (c.isInstancedMesh) c.dispose();   // 군중: 인스턴스 행렬·색 버퍼
     if (c.isSkinnedMesh && c.skeleton) c.skeleton.dispose();

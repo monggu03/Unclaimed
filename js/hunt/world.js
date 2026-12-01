@@ -88,8 +88,18 @@ const CLIP = {
 };
 const BEACON = { pos: [29.88, 2.72, 7.42], color: 0xff5a1e, I: 6, dist: 14 };
 
-export function buildWorld(scene) {
-  const kit = createKit(scene, { zones: ZONE_NAMES, zoneOf, splitX: SPLIT_X, splitZ: SPLIT_Z, em: { fill: EM.fill, k: EM.k }, chunk });
+// hunt 지도. 다른 모드(escape)는 buildHuntWorld(scene, X)로 같은 지도에 더 얹음 — X 없이 부르면 hunt 그대로(해시 비교로 확인)
+export function buildWorld(scene) { return buildHuntWorld(scene); }
+// X(전부 선택) = { zones: [더할 구역], zoneOf(x,y,z) → [구역, 반쪽] | null(먼저 봄), chunk(x,y,z) → 자리 | null, pvs: { 자리: '보이는 자리 …' },
+//   lights: { 구역: [위치|null, 세기, 거리, 감쇠, 채움] }, clip: { 구역: [[min,max]…] }, station: buildStation에 더할 o,
+//   storage: 'escape'(창고 선반·드럼·통을 비움), stalls: 'walkIn'(칸 안으로 들어감: 칸막이만 충돌, 물탱크는 장이), binteoBackGaps: [[x0, x1, h]](빈터 뒷벽 구멍),
+//   navBounds, regionOf, build(ctx) → ext = { api, update(dt), fixtures(fx), afterFinish(), pvsSkip: [물체], pvsExtra(cell, x, z, out) } }
+export function buildHuntWorld(scene, X = {}) {
+  const zOf = X.zoneOf ? (x, y, z) => X.zoneOf(x, y, z) || zoneOf(x, y, z) : zoneOf;
+  const chk = X.chunk ? (x, y, z) => X.chunk(x, y, z) || chunk(x, y, z) : chunk;
+  const PVSS = X.pvs ? Object.assign({}, PVS_SETS, Object.fromEntries(Object.entries(X.pvs).map(([k, v]) => [k, new Set(v.split(' '))]))) : PVS_SETS;
+  const extraFloors = [];                                                     // 다른 모드가 더한 바닥(먼저 봄): { x0,x1,z0,z1, y: 숫자 | (x, z, nav) → 높이|null }
+  const kit = createKit(scene, { zones: X.zones ? [...ZONE_NAMES, ...X.zones] : ZONE_NAMES, zoneOf: zOf, splitX: SPLIT_X, splitZ: SPLIT_Z, em: { fill: EM.fill, k: EM.k }, chunk: chk });
   const { root, Z, zmat, face, box, wall, plate, quad, solo, interact, hitBox, halo, occluders, colliders, dynamicCols, interactables, seg, updateZones } = kit;
   const Fz = (t, zone, o) => Object.assign({ t, zone, part: 0 }, o || {});   // 구역을 정해 둔 면
   const sh = { f: 0, beacon: false, bt: 0 };                                  // 셔터 상태(floorAt이 처음부터 봄)
@@ -98,11 +108,11 @@ export function buildWorld(scene) {
   // ════════════════════════════════════════════
   // 1. 지하 1층: 1장 솔고개역(buildStation) + 숙직실 문 자리·셔터·화장실 입구·뜯은 개찰구·열린 비상게이트
   // ════════════════════════════════════════════
-  const st = buildStation(kit, {
+  const st = buildStation(kit, Object.assign({
     dormDoor: Object.assign({ wall: PL }, L.DORM_DOOR), lockers: false, shutter: 'moving',
     toiletOpen: Object.assign({ wall: 'tileWhite' }, L.TOILET_OPEN), gateGone: L.GATE_GONE, gateFixed: true,
     noInteract: ['clipboard', 'journal', 'radio', 'gateButton'],
-  });
+  }, X.station));
 
   // ════════════════════════════════════════════
   // 2. 승강장 블록(계단 끝까지 걸음, 체인은 바닥에) — 뒷벽에 지하 2층 문 셋, 양 끝 벽에 통로
@@ -157,7 +167,7 @@ export function buildWorld(scene) {
     const fy = floorAt(cx, cz) ?? 0;
     // 문짝 로컬 +z 쪽 = 월드 (sin th0, cos th0). 여는 쪽(방 안) = swing -1이면 +z, +1이면 -z
     const nx = Math.sin(th0), nz = Math.cos(th0);
-    const zP = zoneOf(cx + nx * 0.4, fy + 1, cz + nz * 0.4)[0], zN = zoneOf(cx - nx * 0.4, fy + 1, cz - nz * 0.4)[0];
+    const zP = zOf(cx + nx * 0.4, fy + 1, cz + nz * 0.4)[0], zN = zOf(cx - nx * 0.4, fy + 1, cz - nz * 0.4)[0];
     const [tA, tB] = D.tex;
     const pivot = new THREE.Group(); pivot.name = 'doorPivot:' + id;
     pivot.position.set(hx, fy, hz); pivot.rotation.y = th0;
@@ -192,7 +202,7 @@ export function buildWorld(scene) {
   // ── 공용: 숨는 사물함(문짝이 열리는 함). 로컬 틀: 앞면 z 0(문, -z로 열림), 깊이 +z, 폭 x -w/2..w/2 ──
   const lockerList = [];
   function makeLocker(H) {
-    const S = H.locker, zn = zoneOf(H.at[0], (floorAt(H.at[0], H.at[1]) ?? 0) + 1, H.at[1])[0];
+    const S = H.locker, zn = zOf(H.at[0], (floorAt(H.at[0], H.at[1]) ?? 0) + 1, H.at[1])[0];
     const fy = floorAt(H.at[0], H.at[1]) ?? 0;
     const hgt = S.h || 1.85;
     let w, d, pos, rotY;
@@ -344,10 +354,15 @@ export function buildWorld(scene) {
     for (const cx of [27.97, 29.32]) {
       box(cx - 0.19, 0, 15.45, cx + 0.19, 0.42, 15.98, { all: Fz('ceramic', zn) });
       box(cx - 0.21, 0.42, 15.4, cx + 0.21, 0.45, 15.98, Fz('ceramic', zn));
-      box(cx - 0.2, 0.45, 15.85, cx + 0.2, 0.95, 15.99, Fz('ceramic', zn));   // 물통
+      if (X.stalls !== 'walkIn') box(cx - 0.2, 0.45, 15.85, cx + 0.2, 0.95, 15.99, Fz('ceramic', zn));   // 물통(walkIn이면 장이 여닫는 것으로)
       box(cx + 0.28, 0.75, 15.98, cx + 0.42, 0.88, 16.0, Fz('metal', zn), { occl: false });   // 휴지걸이
     }
-    colliders.push({ x0: 27.28, z0: 14.46, x1: 30.0, z1: 16.0 });
+    if (X.stalls !== 'walkIn') colliders.push({ x0: 27.28, z0: 14.46, x1: 30.0, z1: 16.0 });
+    else {   // 칸 안으로 들어감: 칸막이·앞판 기둥·변기만 충돌
+      for (const x of [27.3, 28.65]) colliders.push({ x0: x - 0.02, z0: 14.5, x1: x + 0.02, z1: 16.0 });
+      for (const [a, b] of [[27.3, 27.45], [28.5, 28.8], [29.85, 30.0]]) colliders.push({ x0: a, z0: 14.48, x1: b, z1: 14.52 });
+      for (const cx of [27.97, 29.32]) colliders.push({ x0: cx - 0.21, z0: 15.4, x1: cx + 0.21, z1: 16.0 });
+    }
     // 대걸레 양동이 · 휴지통
     blk(29.45, 0, 12.4, 29.85, 0.35, 12.8, 'bin', zn, { col: true, occl: false });
     box(24.9, 0, 15.0, 25.25, 0.5, 15.35, Fz('bin', zn), { col: true, occl: false });
@@ -555,15 +570,17 @@ export function buildWorld(scene) {
       for (const yy of [0.16, 0.86, 1.54]) for (let x = x0 + 0.1; x < x1 - 0.5; x += 0.55 + r() * 0.3) { if (r() < 0.25) continue; const hh = 0.25 + r() * 0.3, ww = 0.35 + r() * 0.15; box(x, y + yy, z0 + 0.05, x + ww, y + yy + hh, z1 - 0.05, { all: Fz('cardboard', zn), bot: null }); }
       colliders.push({ x0, z0, x1, z1 });
     };
-    rack(30.6, 35.0, 18.9, 19.5); rack(30.6, 35.0, 21.8, 22.4); rack(36.6, 38.4, 22.4, 23.0);
+    if (X.storage !== 'escape') { rack(30.6, 35.0, 18.9, 19.5); rack(30.6, 35.0, 21.8, 22.4); rack(36.6, 38.4, 22.4, 23.0); }   // escape: 형체 사이로 지나가는 길(선반은 장이)
     // 상자 더미(북동쪽 구석, 동쪽 벽과 사이 1m 틈 = 숨는 곳)
     for (const [x0, z0, x1, z1, h] of [[36.9, 18.05, 38.0, 18.95, 1.05], [36.95, 18.95, 37.95, 19.9, 0.8], [37.0, 18.15, 37.9, 18.9, 1.65]]) box(x0, y + (h > 1.5 ? 1.05 : 0), z0, x1, y + h, z1, { all: Fz('cardboard', zn), bot: null });
     colliders.push({ x0: 36.9, z0: 18.0, x1: 38.0, z1: 19.9 });
     // 레일 토막 · 케이블 드럼 · 청소 수레
     for (let k = 0; k < 3; k++) box(31.0, y + k * 0.16, 24.75 + k * 0.05, 34.8, y + 0.15 + k * 0.16, 24.9 + k * 0.05, Fz('metal', zn), { occl: false });
     colliders.push({ x0: 31.0, z0: 24.7, x1: 34.8, z1: 25.05 });
-    box(37.6, y, 24.4, 38.8, y + 0.9, 25.6, { all: Fz('pipePaint', zn), bot: null }, { col: true });
-    blk(33.2, y, 20.4, 33.9, y + 0.8, 20.9, 'bin', zn, { col: true, occl: false });
+    if (X.storage !== 'escape') {
+      box(37.6, y, 24.4, 38.8, y + 0.9, 25.6, { all: Fz('pipePaint', zn), bot: null }, { col: true });
+      blk(33.2, y, 20.4, 33.9, y + 0.8, 20.9, 'bin', zn, { col: true, occl: false });
+    }
     // 책상(서쪽 벽 북쪽, 신문 복사본) + 의자
     box(29.6, y + 0.72, 24.9, 30.95, y + 0.76, 25.75, { top: Fz('deskTop', zn), side: Fz('deskSide', zn), bot: Fz('deskSide', zn) });
     for (const [lx, lz] of [[29.63, 24.93], [30.88, 24.93], [29.63, 25.68], [30.88, 25.68]]) box(lx, y, lz, lx + 0.04, y + 0.72, lz + 0.04, Fz('darkMetal', zn), { occl: false });
@@ -734,9 +751,11 @@ export function buildWorld(scene) {
     face('px', [185, TC, 30.3], [185, PT, 36.7], RW);
     colliders.push({ x0: 184.8, z0: 26, x1: 185, z1: 30.3 });
     // 뒷벽(z 26): 역무실 문 · 막힌 계단 입구
-    for (const [a, b] of [[185, BD.x0], [BD.x1, 216], [220, 230]]) face('pz', [a, BY, 26], [b, PT, 26], RW);
+    const BG = X.binteoBackGaps || [], cutG = sp => { let out = sp; for (const [g0, g1] of BG) out = out.flatMap(([p, q]) => g1 <= p || g0 >= q ? [[p, q]] : [[p, g0], [g1, q]].filter(([u, v]) => v - u > 1e-3)); return out; };
+    for (const [a, b] of cutG([[185, BD.x0], [BD.x1, 216], [220, 230]])) face('pz', [a, BY, 26], [b, PT, 26], RW);
+    for (const [g0, g1, h] of BG) face('pz', [g0, BY + h, 26], [g1, PT, 26], RW);
     face('pz', [BD.x0, BY + L.DOOR_H, 26], [BD.x1, PT, 26], RW);
-    for (const [a, b] of [[185, 199.8], [212.2, 215.8], [220.2, 230]]) colliders.push({ x0: a, z0: 25.8, x1: b, z1: 26.0 });
+    for (const [a, b] of cutG([[185, 199.8], [212.2, 215.8], [220.2, 230]])) colliders.push({ x0: a, z0: 25.8, x1: b, z1: 26.0 });
     // 기둥(마감 안 됨, 몇 개는 철근이 삐죽)
     for (const x of [191, 197, 203, 209, 215, 221, 227]) {
       box(x - 0.3, BY, 28.6, x + 0.3, PT, 29.2, { side: RW, top: null, bot: null }, { col: true });
@@ -829,7 +848,7 @@ export function buildWorld(scene) {
   for (const c of L.CCTV) {
     const p = new THREE.Vector3(...c.pos), t = new THREE.Vector3(...c.target), dir = t.clone().sub(p).normalize();
     const g = new THREE.Group(); g.name = 'cctv' + c.ch;
-    const [zn, part] = zoneOf(p.x, p.y - 1, p.z);
+    const [zn, part] = zOf(p.x, p.y - 1, p.z);
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.09, 0.22), [0, 1, 2, 3, 4].map(() => zmat(zn, part, 'cctvBody')).concat([zmat(zn, part, 'cctvLens')]));
     body.position.copy(p).addScaledVector(dir, -0.16);
     body.lookAt(body.position.clone().sub(dir));
@@ -842,13 +861,16 @@ export function buildWorld(scene) {
   const speakers = {};
   for (const k in L.SPEAKERS) {
     const [x, y, z] = L.SPEAKERS[k]; speakers[k] = { x, y, z };
-    const ceil = y > -1 ? CH : x > 40 && x < 185 ? TC : PT, zn = zoneOf(x, y - 0.5, z);
+    const ceil = y > -1 ? CH : x > 40 && x < 185 ? TC : PT, zn = zOf(x, y - 0.5, z);
     const spk = solo('speaker:' + k, () => {
       box(x - 0.015, y + 0.12, z - 0.015, x + 0.015, ceil, z + 0.015, Fz('darkMetal', zn[0], { part: zn[1] }));
       box(x - 0.13, y - 0.1, z - 0.13, x + 0.13, y + 0.12, z + 0.13, { side: Fz('ceramic', zn[0], { part: zn[1] }), top: Fz('ceramic', zn[0], { part: zn[1] }), bot: Fz('phone', zn[0], { part: zn[1] }) });
     }, { zone: [zn[0], zn[1]] });
     root.add(spk);
   }
+
+  // ── 다른 모드가 얹는 것(escape): 정적 면·문·장치. 형광등·라이트·마무리 전에(X.build 없으면 아무것도 안 함) ──
+  const ext = X.build ? (X.build({ kit, THREE, L, Fz, blk, roomShell, makeDoor, doors, doorList, floorAt, addFloor: f => extraFloors.push(f), zoneOf: zOf, st, block, stairY, step, clamp, hideSpots, sh, scene }) || {}) : {};
 
   // ════════════════════════════════════════════
   // 13. 형광등 · 구역 라이트 · 터널 비상등 번짐
@@ -876,6 +898,7 @@ export function buildWorld(scene) {
   fx('tunnel', -16, -4.32, 35.9, true, 0, 0, true);
   for (let x = 188.5; x < 229; x += 6) fx('binteo', x, PT - 0.55, 29.0, true, 0, ((x * 13) % 7 - 3) * 0.025, x < 200);
   for (const x of [203.5, 208.5]) fx('binteo', x, B2C - 0.045, 22.4, true, 0, 0, x < 205);
+  if (ext.fixtures) ext.fixtures(fx);
   kit.buildTubes({ dead: ['concourse', 'paid', 'platform', 'machine', 'storage', 'binteo'], seed: 5 });
   // 터널 비상등 번짐(관 하나마다 벽·바닥): 구역 밝기·비상(붉은빛)에 맞춰 update가 색을 바꿈
   const tunGlow = solo('tunnelGlow', () => {
@@ -889,7 +912,7 @@ export function buildWorld(scene) {
   const binGlowMesh = binGlow.children.find(m => m.isMesh); binGlowMesh.material = binGlowMesh.material.clone(); binGlowMesh.material.name = 'binteoGlow';
   root.add(binGlow);
 
-  kit.zoneLights(LIGHTS);
+  kit.zoneLights(X.lights ? Object.assign({}, LIGHTS, X.lights) : LIGHTS);
   Z.concourse.halfPos = new THREE.Vector3(13.0, 2.3, 3.8);
   Z.concourse.emPos = new THREE.Vector3(...EM.pos); Z.concourse.emDist = EM.dist;
 
@@ -898,9 +921,10 @@ export function buildWorld(scene) {
   // 바깥 계단 재질: 구역(대합실 동쪽) 채움을 받지 않음(손전등·가로등 번짐만)
   for (const t of ['screed', 'stepTread', 'stepRiser', 'outWall']) { const m = zmat('concourse', 1, t); m.userData.fillK = 0; }
   Z.concourse.apply();
+  if (ext.afterFinish) ext.afterFinish();
   // 방 상자 덧대기(라이트가 벽 너머로 새지 않게)
-  const clipLights = [];
-  for (const zn in CLIP) { const l = zn === 'beacon' ? beaconLight : Z[zn] && Z[zn].light; if (l) clipLights.push({ l, boxes: CLIP[zn] }); }
+  const clipLights = [], CLIPS = X.clip ? Object.assign({}, CLIP, X.clip) : CLIP;
+  for (const zn in CLIPS) { const l = zn === 'beacon' ? beaconLight : Z[zn] && Z[zn].light; if (l) clipLights.push({ l, boxes: CLIPS[zn] }); }
   const rclip = installRoomClip(root, clipLights);
 
   // ════════════════════════════════════════════
@@ -925,7 +949,7 @@ export function buildWorld(scene) {
 
   // ── 자리별 숨기기(PVS): 그리기(render) 한 번마다 카메라 자리에서 안 보이는 자리의 면·물건을 잠깐 숨겼다가 끝나면 되돌림.
   //    렌더 밖(상호작용·손전등 가림 레이캐스트)에서는 늘 전부 보임. 버킷은 worldkit chunk 키(|@자리), 따로 만든 물건은 경계 상자 가운데로
-  const pvsList = new Map(), pvsSkip = new Set([tunGlow, binGlow, lampGlow, beaconGlow, ...doorList.map(d => d.pivot)]);   // 문짝은 양쪽에서 보이므로 늘 그림
+  const pvsList = new Map(), pvsSkip = new Set([tunGlow, binGlow, lampGlow, beaconGlow, ...doorList.map(d => d.pivot), ...(ext.pvsSkip || [])]);   // 문짝은 양쪽에서 보이므로 늘 그림
   { const bb = new THREE.Box3(), bc = new THREE.Vector3();
     const add = (ck, o) => { if (!pvsList.has(ck)) pvsList.set(ck, []); pvsList.get(ck).push(o); };
     for (const o of root.children) {
@@ -935,7 +959,7 @@ export function buildWorld(scene) {
       if (/^(tubes:|fixtures:|halos|hit:)/.test(o.name)) continue;
       if (o.isMesh && o.material && o.material.visible === false) continue;
       bb.setFromObject(o); if (bb.isEmpty()) continue; bb.getCenter(bc);
-      add(chunk(bc.x, bc.y, bc.z), o);
+      add(chk(bc.x, bc.y, bc.z), o);
     } }
   const pvs = { on: true, hidden: [], last: null, extra: new Set() };
   const _cp = new THREE.Vector3();
@@ -950,6 +974,7 @@ export function buildWorld(scene) {
     if ((cell === 'rm' && mOpen) || (cell === 'rl' && lOpen)) for (const k of ['s', 'p', 'w', 't0']) out.add(k);
     if (cell === 'rm' && mOpen && lOpen) out.add('rl');
     if (cell === 'rl' && lOpen && mOpen) out.add('rm');
+    if (ext.pvsExtra) ext.pvsExtra(cell, x, z, out);
     return out;
   }
   const prevBefore = scene.onBeforeRender, prevAfter = scene.onAfterRender;
@@ -957,8 +982,8 @@ export function buildWorld(scene) {
     if (prevBefore) prevBefore.call(this, r, s, camera, rt);
     if (!pvs.on || !camera) return;
     camera.getWorldPosition(_cp);
-    const cell = chunk(_cp.x, _cp.y, _cp.z);
-    const vis = PVS_SETS[cell], ex = pvsExtra(cell, _cp.x, _cp.z, pvs.extra);
+    const cell = chk(_cp.x, _cp.y, _cp.z);
+    const vis = PVSS[cell], ex = pvsExtra(cell, _cp.x, _cp.z, pvs.extra);
     pvs.last = cell;
     if (!vis) return;
     for (const [ck, list] of pvsList) if (!vis.has(ck) && !ex.has(ck)) for (const o of list) if (o.visible) { o.visible = false; pvs.hidden.push(o); }
@@ -1000,6 +1025,7 @@ export function buildWorld(scene) {
     const bz = Z.binteo, bb = kit.zones.binteo.bright();
     binGlowMesh.material.color.copy(bz.em ? RED : WARM).multiplyScalar(bb * (bz.em ? 0.7 : 1));
     binGlow.visible = bb > 0.01;
+    if (ext.update) ext.update(dt);
     rclip.sync();
   }
 
@@ -1027,7 +1053,7 @@ export function buildWorld(scene) {
   return kit.makeWorld({
     anchors, update, monitorMesh: st.monitorMesh, setClock: st.setClock, wallClock: { set: st.setClock, group: st.clock },
     officeDoor: st.officeDoor, emergencyGate: st.emergencyGate, chain: block.chain,
-    navFree, regionOf: L.regionOf, zoneAt: (x, y, z) => zoneOf(x, y, z)[0], zoneOf,
+    navFree, regionOf: X.regionOf || L.regionOf, zoneAt: (x, y, z) => zOf(x, y, z)[0], zoneOf: zOf,
     doors, hideSpots,
     itemSpots: L.ITEM_SPOTS.map(s => ({ id: s.id, region: s.region, far: s.far, b2: s.b2, pos: P3(s.pos) })),
     throwSpots: L.THROW_SPOTS.map(s => ({ id: s.id, region: L.regionOf(s.pos[0], s.pos[2]), pos: P3(s.pos) })),
@@ -1035,10 +1061,11 @@ export function buildWorld(scene) {
     scrapSpots: L.SCRAP_SPOTS.map(s => ({ id: s.id, region: s.region, pos: P3(s.pos) })),
     exitPanel, shutter, paPanel, speakers, lair,
     exitZone: Object.assign({}, L.EXIT_ZONE),
-    bounds: Object.assign({}, L.BOUNDS), navBounds: Object.assign({}, L.BOUNDS), floors: L.FLOORS,
+    bounds: Object.assign({}, X.navBounds || L.BOUNDS), navBounds: Object.assign({}, X.navBounds || L.BOUNDS), floors: extraFloors.length ? [...extraFloors, ...L.FLOORS] : L.FLOORS,
     beaconLight,
     // 자리별 숨기기(성능): pvs.setOn(false)로 끔(검사·디버그), cellOf(x,y,z) = 그 점의 자리 이름
-    pvs: { setOn(b) { pvs.on = !!b; }, isOn: () => pvs.on, cellOf: chunk, last: () => pvs.last, cells: () => [...pvsList.keys()] },
+    pvs: { setOn(b) { pvs.on = !!b; }, isOn: () => pvs.on, cellOf: chk, last: () => pvs.last, cells: () => [...pvsList.keys()] },
+    ...(ext.api || {}),
   });
 
   // ── 바닥 높이 ──
@@ -1053,7 +1080,12 @@ export function buildWorld(scene) {
     }
     return null;
   }
-  function floorAtImpl(x, z, gate) {
+  function floorAtImpl(x, z, gate, nav) {
+    for (const f of extraFloors) {
+      if (x < f.x0 || x > f.x1 || z < f.z0 || z > f.z1) continue;
+      const y = typeof f.y === 'function' ? f.y(x, z, nav) : f.y;
+      if (y != null) return y;
+    }
     for (const f of L.FLOORS) {
       if (x < f.x0 || x > f.x1 || z < f.z0 || z > f.z1) continue;
       if (f.gated && !gate) continue;
@@ -1062,7 +1094,7 @@ export function buildWorld(scene) {
     return null;
   }
   function floorAt(x, z) { return floorAtImpl(x, z, sh.f >= L.SHUTTER.passAt); }
-  function floorAtNav(x, z) { return floorAtImpl(x, z, false); }
+  function floorAtNav(x, z) { return floorAtImpl(x, z, false, true); }
 }
 
 // ── 방 상자 덧대기: 재질마다(MeshPhong) 점광원별로 '비추는 상자' 밖이면 그 빛을 0으로 (0.5m에 걸쳐 부드럽게) ──

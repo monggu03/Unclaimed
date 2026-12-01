@@ -15,7 +15,7 @@
 //   ?procedural = 모델(figures.glb)을 안 불러옴(대체 모델만).
 // 조작: window.T — view(name, o), checks(), tris(), anim(on). tests/hunt_assets.py가 이걸로 스크린샷을 찍음.
 import * as THREE from 'three';
-import { makeFigure, makeItem, ITEM_KINDS, triCount, loadFigureAssets } from '../js/props.js';
+import { makeFigure, makeItem, ITEM_KINDS, triCount, loadFigureAssets, breathLevel } from '../js/props.js';
 
 const Q = new URLSearchParams(location.search);
 const USE_R = Q.has('render'), PROC = Q.has('procedural');
@@ -110,19 +110,74 @@ const views = {
   // 물건: 바닥에 한 줄(위에서 비스듬히) / 멀리
   items(o) {
     lights(o.light || 'dark'); flash(true);
-    const xs = ITEM_KINDS.map((k, i) => -0.51 + i * 0.17);
+    const xs = ITEM_KINDS.map((k, i) => -0.68 + i * 0.17);
     ITEM_KINDS.forEach((k, i) => put(makeItem(k), xs[i], -0.95, o.yaw ?? 0));
     if (o.lying) { put(makeItem('can', { lying: true, seed: 1 }), -0.3, -0.62, 20); put(makeItem('bottle', { lying: true }), 0.3, -0.62, -30); }
     look(0, o.h ?? 0.75, o.camZ ?? 0, 0, o.pitch ?? -38);
   },
+  // ── escape ── 천 덮인 형체 다섯(넷은 마네킹, itIndex번째가 그것) — 같은 거리에서 구별이 안 되어야 함
+  covered(o) {
+    lights(o.light || 'dim'); flash(o.flash ?? true);
+    const it = o.itIndex ?? 2, seeds = o.seeds || [0, 1, 2, 1, 0], n = o.n ?? 5, gap = o.gap ?? 1.0;
+    for (let i = 0; i < n; i++) {
+      const f = i === it ? makeFigure('it', { covered: true, seed: seeds[i] }) : makeFigure('mannequin', { covered: true, seed: seeds[i] });
+      put(f, (i - (n - 1) / 2) * gap, -(o.dist ?? 3), 180 + (o.yaws ? o.yaws[i] : 0));
+      if (i === it && o.breath != null) f.userData.setBreath(o.breath);
+      if (o.fall && i === o.fall[0]) f.userData.setFall(o.fall[1], o.fall[2] ?? Math.PI / 2);
+    }
+    look(o.camX ?? 0, o.eye ?? 1.6, 0, 0, o.pitch ?? -6);
+  },
+  // 하나만(비교용): kind 'it'|'mannequin', 덮임, 거리, 숨
+  single(o) {
+    lights(o.light || 'dim'); flash(true);
+    const f = makeFigure(o.kind || 'mannequin', { covered: o.covered !== false, seed: o.seed ?? 1 });
+    put(f, 0, -(o.dist ?? 3), 180 + (o.yaw ?? 0));
+    if (o.breath != null && f.userData.setBreath) f.userData.setBreath(o.breath);
+    look(0, o.eye ?? 1.6, 0, 0, o.pitch ?? (o.dist <= 1.2 ? -12 : -6));
+  },
+  // 마네킹(벗긴 것): 모델·대체·넘어진 것·덮인 것
+  mannequins(o) {
+    lights(o.light || 'bright'); flash(o.flash ?? false);
+    put(makeFigure('mannequin'), -1.5, -1.5, 180); put(makeFigure('mannequin', { procedural: true }), -0.5, -1.5, 180);
+    const f = put(makeFigure('mannequin'), 0.6, -1.8, 200); f.userData.setFall(1, Math.PI / 2);
+    put(makeFigure('mannequin', { covered: true }), 1.9, -1.5, 180);
+    look(0, 1.25, 3.0, 0, -6);
+  },
+  // 천이 벗겨지는 그것(k 0..1) / 넘어지는 덮인 마네킹
+  uncover(o) {
+    lights(o.light || 'dim'); flash(true);
+    const f = put(makeFigure('it', { covered: true, seed: 1 }), 0, -(o.dist ?? 2.6), 180 + (o.yaw ?? 0)); f.userData.setUncover(o.k ?? 0.5);
+    look(0, 1.5, 0, 0, -5);
+  },
+  coat(o) {
+    lights(o.light || 'dark'); flash(o.flash ?? true);
+    const f = put(makeFigure('coat'), o.x ?? 0.3, -(o.dist ?? 3.5), 180 + (o.yaw ?? 15)); if (o.fall != null) f.userData.setFall(o.fall);
+    look(0, 1.6, 0, 0, o.pitch ?? -3);
+  },
   itemsFar(o) {
     lights(o.light || 'dark'); flash(true);
-    ITEM_KINDS.forEach((k, i) => put(makeItem(k), -0.75 + i * 0.25, -(o.dist ?? 2.5), 0));
+    ITEM_KINDS.forEach((k, i) => put(makeItem(k), -1.0 + i * 0.25, -(o.dist ?? 2.5), 0));
     look(0, 1.6, 0, 0, o.pitch ?? -30);
   },
 };
+let paused = false;
+function frame(n = 8) { if (R) R.snap(); for (let i = 0; i < n; i++) { if (R) R.render(1 / 60, 1.0); else renderer.render(scene, cam); } }   // 같은 시각(필름 잡음 같음)
+function grab() { const gl = renderer.getContext(), w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, px = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); return { w, h, px }; }
 window.T = {
   THREE, scene, cam, R, figs, loaded, ready: true,
+  // 두 장면을 같은 시각으로 그려 화소를 비교: 다른 화소 수(최대 채널 차 > thr), 최대 차, 바뀐 곳 상자, 두 장의 PNG(base64)
+  diff(a, b, o = {}) {
+    paused = true; const thr = o.thr ?? 6, shots = [];
+    for (const [v, opts] of [a, b]) { T.view(v, opts || {}); frame(); const g = grab(); g.url = o.png ? renderer.domElement.toDataURL('image/png') : null; shots.push(g); }
+    const [A, B] = shots; let n = 0, mx = 0, x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+    for (let i = 0; i < A.px.length; i += 4) {
+      const d = Math.max(Math.abs(A.px[i] - B.px[i]), Math.abs(A.px[i + 1] - B.px[i + 1]), Math.abs(A.px[i + 2] - B.px[i + 2]));
+      if (d > mx) mx = d;
+      if (d > thr) { n++; const p = i / 4, x = p % A.w, y = (p / A.w) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    }
+    paused = false;
+    return { n, max: mx, box: n ? [x0, A.h - 1 - y1, x1, A.h - 1 - y0] : null, w: A.w, h: A.h, a: shots[0].url, b: shots[1].url };
+  },
   view(name, o = {}) {
     clear(); animFig = null; backAt(name === 'far' ? -12 : -4); views[name](o || {});
     if (o && o.grey) for (const f of figs) f.traverse(c => { if (c.isSkinnedMesh) c.material = new THREE.MeshPhongMaterial({ color: 0x9a9a9a, shininess: 0 }); });   // 모양 확인용 회색
@@ -132,7 +187,8 @@ window.T = {
   // 걷기·달리기 애니메이션(스크린샷 연속용): phase를 t초로 진행
   anim(run = false, speed = 1.1) { clear(); lights('dim'); flash(true); animFig = put(makeFigure('it'), 0, -3, 180); animFig.userData.setRun(run, 0); animOn = { run, speed, ph: 0 }; look(0, 1.6, 0, 0, -4); return 'anim'; },
   step(sec) { if (!animFig) return; const a = animOn; const st = animFig.userData.stride[a.run ? 'run' : 'walk']; a.ph += a.speed * sec / st * Math.PI * 2; animFig.userData.setWalk(a.ph); return +a.ph.toFixed(3); },
-  tris() { const o = {}; o.guest = Math.round(triCount(makeFigure('guest'))); o.it = Math.round(triCount(makeFigure('it'))); o.itProc = Math.round(triCount(makeFigure('it', { procedural: true }))); for (const k of ITEM_KINDS) o[k] = Math.round(triCount(makeItem(k))); return o; },
+  tris() { const o = {}; o.guest = Math.round(triCount(makeFigure('guest'))); o.it = Math.round(triCount(makeFigure('it'))); o.itProc = Math.round(triCount(makeFigure('it', { procedural: true })));
+    o.mannequin = Math.round(triCount(makeFigure('mannequin'))); o.mannequinCovered = Math.round(triCount(makeFigure('mannequin', { covered: true }))); o.itCovered = Math.round(triCount(makeFigure('it', { covered: true }))); o.coat = Math.round(triCount(makeFigure('coat'))); for (const k of ITEM_KINDS) o[k] = Math.round(triCount(makeItem(k))); return o; },
   // 자동 검사: 계약(이름·자세 함수·headY 변화·dispose), 물건(원점이 바닥, 크기, 반짝임), NaN 없음
   checks() {
     const out = [], ok = (name, cond, extra) => out.push({ name, ok: !!cond, extra });
@@ -175,6 +231,43 @@ window.T = {
         o.userData.dispose(); o.userData.dispose();
       }
     }
+    // escape: 천 덮인 형체·마네킹·코트
+    ok('breathLevel 0/0.42/0.7/0.95', breathLevel(0) === 0 && Math.abs(breathLevel(0.45) - 1) < 1e-9 && breathLevel(0.7) > 0 && breathLevel(0.7) < 1 && breathLevel(0.95) === 0);
+    for (const proc of [false, true]) {
+      const tag = proc ? '대체' : (loaded ? '모델' : '대체(모델 없음)');
+      const m = makeFigure('mannequin', { procedural: proc }), u = m.userData;
+      ok(`${tag} mannequin: kind/dispose/setFall/fall`, u.kind === 'mannequin' && typeof u.dispose === 'function' && typeof u.setFall === 'function' && typeof u.fall === 'function' && u.covered === false);
+      ok(`${tag} mannequin: height 1.6~1.85 (${(+u.height).toFixed(3)}), headY ${(+u.headY).toFixed(3)}`, u.height > 1.6 && u.height < 1.85 && u.headY > 1.45 && u.headY < 1.8);
+      ok(`${tag} mannequin: seams ${u.seams} (≥ 8)`, u.seams >= 8);
+      const b0 = new THREE.Box3().setFromObject(m, true); u.setFall(1, 0); m.updateMatrixWorld(true); const b1 = new THREE.Box3().setFromObject(m, true);   // precise: 정점으로(돌린 경계 상자 모서리가 아니라)
+      ok(`${tag} mannequin: fall lies down (top ${b1.max.y.toFixed(2)} from ${b0.max.y.toFixed(2)}, min y ${b1.min.y.toFixed(3)})`, b1.max.y < 0.5 && b1.min.y > -0.03 && u.fallen === true);
+      u.setFall(1, Math.PI * 0.75); m.updateMatrixWorld(true); const b2 = new THREE.Box3().setFromObject(m, true);
+      ok(`${tag} mannequin: fall toward +x/back (top ${b2.max.y.toFixed(2)}, min y ${b2.min.y.toFixed(3)})`, b2.max.y < 0.7 && b2.min.y > -0.03);   // (팔이 먼저 닿으면 몸이 조금 받쳐짐 — 굳은 마네킹)
+      u.setFall(0); u.dispose(); u.dispose();
+    }
+    for (const seed of [0, 1, 2]) {
+      const m = makeFigure('mannequin', { covered: true, seed }), t = makeFigure('it', { covered: true, seed });
+      const vis = o => { const b = new THREE.Box3(); o.updateMatrixWorld(true); o.traverse(c => { if (c.isMesh) { let v = true, p = c; while (p) { if (!p.visible) v = false; p = p.parent; } if (v) b.expandByObject(c); } }); return b; };
+      const bm = vis(m), bt = vis(t);
+      ok(`covered seed ${seed}: same cloth geometry & material`, m.userData.cloth.geometry === t.userData.cloth.geometry && m.userData.cloth.material === t.userData.cloth.material);
+      ok(`covered seed ${seed}: only the cloth shows (bodies hidden) — visible boxes equal`, bm.min.distanceTo(bt.min) < 1e-6 && bm.max.distanceTo(bt.max) < 1e-6 && Math.abs(bm.max.y - 1.82) < 0.02);
+      ok(`covered seed ${seed}: it has setBreath/uncover/setUncover/cover, mannequin has no setBreath`, ['setBreath', 'uncover', 'setUncover', 'cover'].every(k => typeof t.userData[k] === 'function') && !m.userData.setBreath && typeof m.userData.uncover === 'function');
+      t.userData.setBreath(0.42); const inf = t.userData.cloth.morphTargetInfluences[0];
+      ok(`covered seed ${seed}: setBreath(0.42) → breath morph ${inf}`, inf > 0.99);
+      const hb = t.getObjectByName('itBody'), hu = t.userData.headY;
+      t.userData.setUncover(1); const up = t.userData.headY;
+      ok(`covered it: body hidden while covered, shown after uncover; crouched head ${hu.toFixed(2)} → standing ${up.toFixed(2)}`, hb.visible === true && hu < 1.72 && hu > 1.45 && up > 1.75 && t.userData.uncovered === true && t.userData.cloth.morphTargetInfluences[0] === 0);
+      t.userData.cover(); ok('covered it: cover() hides body again', hb.visible === false && t.userData.covered === true);
+      m.userData.dispose(); t.userData.dispose();
+    }
+    { const sc = new THREE.Scene(), t = makeFigure('it', { covered: true }); sc.add(t); t.userData.setUncover(1); const cl = t.userData.cloth;
+      ok('uncovered cloth stays in the world (moved to parent)', cl.parent === sc); t.userData.dispose(); ok('dispose removes the dropped cloth', !cl.parent); }
+    { const c = makeFigure('coat'), u = c.userData;
+      ok('coat: kind/fall/setFall, headY ~1.9', u.kind === 'coat' && typeof u.fall === 'function' && typeof u.setFall === 'function' && u.headY > 1.8);
+      u.setFall(1); c.updateMatrixWorld(true); const hat = c.getObjectByName('hat'), hp = new THREE.Vector3(); hat.getWorldPosition(hp);
+      ok(`coat: fallen — hat on the floor (${hp.y.toFixed(3)}), coat morph ${c.getObjectByName('coatBody').morphTargetInfluences[0]}`, hp.y < 0.05 && u.fallen && c.getObjectByName('coatBody').morphTargetInfluences[0] > 0.99);
+      const n = makeFigure('coat', { stand: false, hat: false }); ok('coat {stand:false, hat:false}', !n.getObjectByName('coatStand') && !n.getObjectByName('hat'));
+      u.dispose(); n.userData.dispose(); }
     ok('glint on metal items', ['fuse', 'key', 'card', 'can', 'bottle'].every(k => makeItem(k).userData.glint));
     let threw = false; try { makeItem('nope'); } catch (e) { threw = true; } ok('unknown item throws', threw);
     const items2 = makeItem('can'); const geoA = items2.children[0].children[0].geometry; items2.userData.dispose(); ok('item geometry shared survives', makeItem('can').children[0].children[0].geometry === geoA);
@@ -185,7 +278,7 @@ window.T = {
 let last = performance.now();
 function loop(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
-  if (R) R.render(dt, now / 1000); else renderer.render(scene, cam);
+  if (!paused) { if (R) R.render(dt, now / 1000); else renderer.render(scene, cam); }
   const i = renderer.info; info.textContent = `${loaded ? 'model' : 'procedural'} · calls ${i.render.calls} tris ${i.render.triangles}`;
   requestAnimationFrame(loop);
 }
