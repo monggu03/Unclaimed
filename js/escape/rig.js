@@ -24,7 +24,7 @@ export function rig(g, K) {
   const pp = () => ({ x: player.pos.x, y: player.pos.y, z: player.pos.z });
 
   const hooks = huntRig(g, K, {
-    autoWake: false, events: false, radio: false, items: false,
+    autoWake: false, events: false, radio: false, items: false, clock: false,
     spawn: core => { C = core; spawn(); },
     interact, label, step, onState, onBegin: begin, onReset: reset, onNoise, why, roomName, exitZone, gotList, onWin,
   });
@@ -128,7 +128,8 @@ export function rig(g, K) {
   // ── 판 시작·끝 ──
   function begin() {
     for (const k of ['officeDoor', 'loopDoor', 'stairsGate', 'trackGate']) setLock(k, true);
-    call(world.wallClock, 'set', E.clock); call(world, 'setClock', E.clock);
+    call(world.wallClock, 'set', E.clock, { snap: true }); call(world, 'setClock', E.clock, { snap: true });
+    ui.clock('');   // 화면 시계 없음 — 이 방의 '시계'는 멈춘 벽시계 하나뿐
     call(world.constructionLog, 'setDate', E.date);
     call(world.shutterGhost, 'set', true);
     call(world.fusePanel, 'setFuse', false);

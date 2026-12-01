@@ -452,11 +452,21 @@ export function buildStation(kit, o = {}) {
   clock.add(hourHand, minHand);
   clock.position.set(WC[0] + 0.0175, WC[1], WC[2]);
   root.add(clock);
-  function setClock(text) {
+  // o.snap: 시침을 정확히 그 시 눈금에(분만큼 안 넘어감) — 방탈출판 열쇠함 번호(멈춘 시계를 읽는 퍼즐)가 저해상도에서 헷갈리지 않게
+  //   이때 읽기 쉽게 한 번 모양도 바꿈: 시계 1.5배, 시침은 짧고 굵게, 분침은 길고 빨갛게(일직선이 돼도 어느 쪽이 시침인지 보이게)
+  let puzzleLook = false;
+  function setClock(text, o = {}) {
     const m = /^(\d{1,2}):(\d{2})/.exec(String(text || '')); if (!m) return;
     const h = +m[1] % 12, mi = +m[2];
+    if (o && o.snap && !puzzleLook) {
+      puzzleLook = true;
+      clock.scale.setScalar(1.5);
+      hourHand.scale.set(1, 0.85, 2.6);
+      minHand.scale.set(1, 1.22, 1.15);
+      minHand.material = new THREE.MeshPhongMaterial({ color: 0xa81c1c, emissive: 0x2a0505, shininess: 4 });
+    }
     minHand.rotation.x = -mi / 60 * Math.PI * 2;
-    hourHand.rotation.x = -(h + mi / 60) / 12 * Math.PI * 2;
+    hourHand.rotation.x = -(h + (o && o.snap ? 0 : mi / 60)) / 12 * Math.PI * 2;
   }
   setClock('00:30');
 
