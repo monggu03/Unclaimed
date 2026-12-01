@@ -1194,8 +1194,8 @@ export function setLiveTex(name, v) {
 def('loopWall', 64, 72, { rep: [2.4, 2.7] }, (x, W, H) => {
   F(x, 0, 0, W, H, '#d9d7ce');
   for (let j = 0; j < H; j += 4) for (let i = 0; i < W; i += 4) F(x, i, j, 3, 3, sh('#dcdad1', 1 + R(-0.025, 0.025)));
-  for (let j = 3; j < H; j += 4) F(x, 0, j, W, 1, '#b8b5aa');
-  for (let i = 3; i < W; i += 4) F(x, i, 0, 1, H, '#bdbaaf');
+  for (let j = 3; j < H; j += 4) F(x, 0, j, W, 1, '#c9c6bb');
+  for (let i = 3; i < W; i += 4) F(x, i, 0, 1, H, '#cdcabf');
   F(x, 0, 42, W, 3, LINE0); F(x, 0, 42, W, 1, '#8c9c62'); F(x, 0, 44, W, 1, LINE0D);
   F(x, 0, 69, W, 3, '#4a4a46'); F(x, 0, 68, W, 1, '#6a6a64');
   for (let i = 0; i < 40; i++) P(x, rnd() * W, R(60, 68), sh('#a49f8e', 1, 0.6));
@@ -1216,7 +1216,6 @@ def('loopLine', 16, 8, { rep: [0.6, 0.15] }, (x, W, H) => {
   for (let k = 0; k < 3; k++) { P(x, 6 + k, 2 + k, '#e6e4d6'); P(x, 6 + k, 5 - k, '#e6e4d6'); }
 });
 // 광고 포스터(1.0 × 1.4m 틀 안): 눈 클로즈업(안과) — 흰자만 그림, 눈동자는 world가 따로(움직임) · 남자(보험) · 여자(영어) · 백자(전시, 얼굴 없음)
-function adFrame(x, W, H, bg) { F(x, 0, 0, W, H, bg); }
 def('loopAdEye', 48, 64, { text: true }, (x, W, H) => {
   for (let j = 0; j < H; j++) F(x, 0, j, W, 1, mixc('#c9d9e3', '#9fb9c9', j / H));
   // 눈 두 개(눈썹·눈두덩·흰자). 흰자 가운데: (14, 22) · (34, 22), 반폭 8, 반높이 3.5

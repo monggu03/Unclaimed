@@ -79,7 +79,7 @@ function buildEscape(c) {
     box(KB.x0, KB.y0, 0, KB.x1, KB.y0 + 0.02, KB.d, G); box(KB.x0, KB.y1 - 0.02, 0, KB.x1, KB.y1, KB.d, G);
   }, { zone: ['office', 0] }));
   const kbPivot = new THREE.Group(); kbPivot.name = 'keyboxDoor'; kbPivot.position.set(KB.x0, KB.y0, KB.d);
-  kbPivot.add(solo('keyboxLeaf', () => box(0.003, 0.003, 0, kbW - 0.003, kbH - 0.003, 0.016, { pz: Fz('keyCabDoor', 'office'), nz: OPz('boxGreen', 'office'), side: OPz('boxGreen', 'office') }), { zone: ['office', 0] }));
+  kbPivot.add(solo('keyboxLeaf', () => box(0.003, 0.003, 0, kbW - 0.003, kbH - 0.003, 0.016, { pz: Fz('keyCabDoor', 'office'), all: OPz('boxGreen', 'office') }), { zone: ['office', 0] }));
   keyboxG.add(kbPivot);
   hitIn(keyboxG, (KB.x0 + KB.x1) / 2, (KB.y0 + KB.y1) / 2, KB.d / 2 + 0.03, kbW + 0.12, kbH + 0.12, KB.d + 0.1);
   add(keyboxG); interact(keyboxG, 'keypad:keybox', '열쇠함');
@@ -198,7 +198,7 @@ function buildEscape(c) {
     box(ldc + 0.66, FP.y1, 0.0, FP.x0 + 0.06, FP.y1 + 0.03, 0.03, Fz('metal', zn), { occl: false });   // 배선 몰딩(문 쪽으로)
   }, { zone: ['concourse', 0] }));
   const fpDoor = new THREE.Group(); fpDoor.position.set(FP.x1, FP.y0, FP.d); fpDoor.rotation.y = 1.95;
-  fpDoor.add(solo('fuseDoor', () => box(-fw, 0, 0, 0, fhh, 0.02, { pz: Fz('elecPanel', 'concourse'), nz: Fz('darkMetal', 'concourse'), side: Fz('darkMetal', 'concourse') }), { zone: ['concourse', 0] }));
+  fpDoor.add(solo('fuseDoor', () => box(-fw, 0, 0, 0, fhh, 0.02, { pz: Fz('elecPanel', 'concourse'), all: Fz('darkMetal', 'concourse') }), { zone: ['concourse', 0] }));
   fuseG.add(fpDoor);
   const fuseAt = [FP.x0 + 0.02 + (fw - 0.04) * FUSE_SLOT.u, FP.y1 - 0.02 - (fhh - 0.04) * FUSE_SLOT.v, 0.06];
   const fuseMesh = new THREE.Group(); fuseMesh.name = 'fuse'; fuseMesh.position.set(...fuseAt);
@@ -372,14 +372,17 @@ function buildEscape(c) {
   const hand = (w, len, d, mat, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, len, d).translate(0, len / 2 - 0.03, 0), mat); m.position.z = z; clockG.add(m); return m; };
   const hH = hand(0.016, 0.13, 0.008, zmat(ckZone, 0, 'phone'), -0.03), hM = hand(0.012, 0.19, 0.006, zmat(ckZone, 0, 'phone'), -0.036), hS = hand(0.008, 0.21, 0.004, zmat(ckZone, 0, 'extBody'), -0.042);
   add(clockG);
-  const ck = { t: 0, back: false };
   const [ckh, ckm] = CK.time.split(':').map(Number);
+  const ck = { acc: 0, sec: 0, mins: ckm, back: false };   // 초침은 1초마다 한 칸(거꾸로면 반대로), 분침은 따라서 천천히
   function clockPose() {
-    const sec = Math.floor(ck.t) % 60, dir = ck.back ? -1 : 1;
-    const mins = ckm + dir * ck.t / 60, hrs = ckh + mins / 60;
-    hS.rotation.z = dir * sec / 60 * Math.PI * 2; hM.rotation.z = mins / 60 * Math.PI * 2; hH.rotation.z = hrs / 12 * Math.PI * 2;
+    hS.rotation.z = ck.sec / 60 * Math.PI * 2; hM.rotation.z = ck.mins / 60 * Math.PI * 2; hH.rotation.z = (ckh + ck.mins / 60) / 12 * Math.PI * 2;
   }
-  upd.push(dt => { ck.t += dt; clockPose(); });
+  upd.push(dt => {
+    const dir = ck.back ? -1 : 1;
+    ck.acc += dt; ck.mins += dir * dt / 60;
+    while (ck.acc >= 1) { ck.acc -= 1; ck.sec = (ck.sec + dir + 60) % 60; }
+    clockPose();
+  });
   // 소화기(오른쪽 벽 아래) + '소화기' 판. 'twoExt'면 옆에 하나 더
   function extinguisher(x, u) {
     box(x - 0.12, 0, Z1 - 0.3, x + 0.12, 0.05, Z1 - 0.06, S('darkMetal', u));
@@ -446,7 +449,7 @@ function buildEscape(c) {
   const AN = {};
   const flag = { };
   const def = (name, on, off) => { AN[name] = { id: ANOMALY_IDS[name], name, set(b) { b = !!b; if (flag[name] === b) return; flag[name] = b; (b ? on : off)(); }, isOn: () => !!flag[name] }; };
-  def('posterEyes', () => { eyesOn = true; }, () => { eyesOn = false; eyesRest(); });
+  def('posterEyes', () => { eyesOn = true; for (const I of irises) { I.g.position.set(I.cx, I.cy, I.z); I.g.updateMatrixWorld(true); } }, () => { eyesOn = false; eyesRest(); });   // 켜면 일단 정면, 그리기마다 카메라 쪽
   def('posterSame', () => { for (const p of posters) { p.a.visible = false; p.b.visible = true; } for (const I of irises) I.g.visible = false; },
     () => { for (const p of posters) { p.a.visible = true; p.b.visible = false; } for (const I of irises) I.g.visible = true; });
   def('clockBack', () => { ck.back = true; }, () => { ck.back = false; });
@@ -473,6 +476,8 @@ function buildEscape(c) {
     start: Object.assign({}, LP.start), exit: Object.assign({}, LP.exit), farEnd,
     fwdDoor: { id: 'loop:fwd', mesh: fwdDoorG, pos: fwdPos }, backDoor: { id: 'loop:back', mesh: backDoorG, pos: backPos },
     sign: { set(n) { signN = Math.max(0, Math.min(9, n | 0)); applyNums(); }, get: () => signN },
+    doorNumber: () => wrongOn ? wrongOf(signN) : signN,                         // 끝 비상문 위 숫자(보통 = sign)
+    clock: { group: clockG, hands: () => ({ h: hH.rotation.z, m: hM.rotation.z, s: hS.rotation.z }), isBack: () => ck.back },
     anomalies,
     reset() { for (const k in AN) AN[k].set(false); },
     speaker: { x: ux(LP.speaker.u), y: CHL - 0.05, z: ZC },
@@ -513,12 +518,13 @@ function buildEscape(c) {
   // 선로 출입문(승강장 동쪽 끝 벽 x 40 통로): 철망 여닫이 + 틀 + '관계자외 출입금지'
   const TG = E.TRACK_GATE;
   const trackGate = makeDoor('trackGate', { hinge: TG.hinge, along: TG.along, len: TG.len, swing: TG.swing, open: TG.open, inside: 'tunnel', tex: ['meshGate', 'meshGate'], h: TG.h, thin: TG.thin });
-  trackGate.mesh.add(solo('trackGateFrame', () => {
+  const tgFrame = solo('trackGateFrame', () => {
     const M = Fz('darkMetal', 'platform'), t = TG.thin / 2 + 0.008, L = TG.len;
     for (const [a, b] of [[0.01, 0.06], [L - 0.06, L - 0.01], [L / 2 - 0.025, L / 2 + 0.025]]) box(a, 0, -t, b, TG.h - 0.02, t, M);
     for (const [y0, y1] of [[0, 0.05], [TG.h - 0.07, TG.h - 0.02], [0.95, 0.99]]) box(0.01, y0, -t, L - 0.01, y1, t, M);
     for (const k of ['pz', 'nz']) plate(k, L * 0.27, 1.32, k === 'pz' ? t + 0.002 : -t - 0.002, 0.52, 0.16, Fz(plateTex('noEntry', '관계자외 출입금지', { bg: '#e6e2d4', fg: '#a8281f', w: 64 }), 'platform'));
-  }, { zone: ['platform', 0] }));
+  }, { zone: ['platform', 0] });
+  trackGate.mesh.add(tgFrame); tgFrame.traverse(o => { o.userData.interact = trackGate.mesh.userData.interact; });
   plate('nx', 39.985, -3.1, (TG.hinge[1] + TG.hinge[1] + TG.len) / 2, 1.0, 0.3, Fz(plateTex('trackGate', '선로 출입문'), 'platform'));
   // 창고: 휴게실 틈 막기(상자) · 안쪽 선반(열쇠 자리) · 형체 자리 충돌
   const SO = E.STORAGE;
@@ -610,9 +616,8 @@ function buildEscape(c) {
   const cageY = () => hs.u > 0 ? HO.y0 + HO.H * hs.u : HO.y0 + HO.H * (1 - hs.f);
   addFloor({ x0: HO.x0, x1: HO.x1, z0: HO.z0, z1: 25.99, y: (x, z, nav) => nav ? HO.y0 : cageY() });
   dynamicCols.push(() => hs.gate > 0.9 ? null : seg(HO.x0 + (HO.x1 - HO.x0) * hs.gate, 25.93, HO.x1, 25.93, 0.06));
-  const hoistPose = () => { cage.position.y = cageY() - HO.y0; hGate.position.x = (HO.x1 - HO.x0 - 0.05) * hs.gate; };
+  const hoistPose = () => { cage.position.y = cageY(); hGate.position.x = (HO.x1 - HO.x0 - 0.05) * hs.gate; };
   upd.push(dt => { const tgt = hs.f >= 0.999 && hs.u <= 0.001 ? 1 : 0; if (hs.gate !== tgt) hs.gate = approach(hs.gate, tgt, dt / 0.9); hoistPose(); });
-  cage.position.y = 0;   // 바구니 기하는 y0 기준으로 지었음(로컬 0 = 바닥 판 윗면 = HO.y0 + 위치)
   const exitZone = { x0: CX0 + 0.2, x1: CX1 - 0.2, z0: CZ0 + 0.2, z1: CZ1 - 0.45 };
   const hoist = {
     mesh: cage, cage, gate: hGate, pos: { x: hcx, y: HO.y0 + 1.2, z: 26.0 },
@@ -628,16 +633,18 @@ function buildEscape(c) {
   // ════════════════════════════════════════════
   // 잠금 · 깨는 자리 · hunt 자리 고치기
   // ════════════════════════════════════════════
-  const lockOf = (id, door, iid) => ({
-    id, door, interact: iid,
-    get locked() { return door.isLocked(); }, isLocked: () => door.isLocked(),
-    setLocked(b) { door.lock(!!b); if (b && door.isOpen()) door.close(); },
+  // door: 문 API(world.doors[id]). 역무실 문은 hunt가 지도 끝에서 doors.officeDoor로 감싸므로 그 전엔 1장 문(st.officeDoor) 그대로
+  const lockOf = (id, getDoor, iid) => ({
+    id, interact: iid,
+    get door() { return getDoor(); },
+    get locked() { return getDoor().isLocked(); }, isLocked: () => getDoor().isLocked(),
+    setLocked(b) { const d = getDoor(); d.lock(!!b); if (b && d.isOpen()) d.close(); },
   });
   const locks = {
-    officeDoor: lockOf('officeDoor', doors.officeDoor, 'officeDoor'),
-    loopDoor: lockOf('loopDoor', loopDoor, 'door:loopDoor'),
-    stairsGate: lockOf('stairsGate', doors.stairsGate, 'door:stairsGate'),
-    trackGate: lockOf('trackGate', trackGate, 'door:trackGate'),
+    officeDoor: lockOf('officeDoor', () => doors.officeDoor || st.officeDoor, 'officeDoor'),
+    loopDoor: lockOf('loopDoor', () => loopDoor, 'door:loopDoor'),
+    stairsGate: lockOf('stairsGate', () => doors.stairsGate, 'door:stairsGate'),
+    trackGate: lockOf('trackGate', () => trackGate, 'door:trackGate'),
   };
   for (const k in locks) locks[k].setLocked(true);
   const W = E.WAKE;
