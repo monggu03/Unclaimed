@@ -17,7 +17,13 @@ const P3 = p => p == null ? null : Array.isArray(p) ? { x: p[0], y: p[1], z: p[2
 const ROOMS = new Set(['office', 'dorm', 'machine', 'lounge', 'storage', 'binteoOffice', 'restroom']);   // 노크가 나는 방
 const SPEAKER_LABEL = { concourse: '대합실', platform: '승강장', tunnel: '터널', binteo: '빈터역' };
 
-export function rig(g, K) {
+// opts(방탈출판 escape가 이 장치 위에 방·퍼즐을 얹을 때): 다 빠지면 hunt 그대로
+//   autoWake(false면 시간이 지나도 안 깸) · events(false면 노크·이름 부르기 없음) · radio(false면 무전기 없음) · items(false면 물건 메모 없음)
+//   spawn(core)(판 시작 때 물건을 놓는 일을 대신함) · interact(id)/label(id)(먼저 받음 — interact가 참이면 끝, label이 undefined가 아니면 그 값)
+//   step(dt) · onState(mode, prev) · onBegin() · onReset() · why(cause, 기본 사인) · roomName() · exitZone() · onWin(info)
+//   core는 g.hunt.core(아래 api)로 받음
+export function rig(g, K, opts = {}) {
+  const O = { autoWake: true, events: true, radio: true, items: true, ...opts };
   const { THREE, world, audio, ui, renderer, player, state, input } = g;
   const D = g.data, NOISE = D.NOISE, PL = D.PLAYER_H, IT = D.IT;
   const has = (o, k) => !!o && typeof o[k] === 'function';
@@ -93,6 +99,7 @@ export function rig(g, K) {
       onState(mode, prev) {
         log('it', prev, '→', mode);
         if (mode === 'chase') { R.chases++; R.lastChaseT = state.playT; }
+        if (O.onState) { try { O.onState(mode, prev); } catch (e) { console.error('[hunt] opts.onState', e); } }
       },
       onTouch: cause => die(cause),
       hideSpots: () => world.hideSpots || [],
@@ -103,6 +110,7 @@ export function rig(g, K) {
   function noise(pos, r, kind, o = {}) {
     if (!R.on || !(r > 0)) return false;
     const p = P3(pos);
+    if (O.onNoise) { try { O.onNoise(p, r, kind, o); } catch (e) { console.error('[hunt] opts.onNoise', e); } }
     const heard = mon.hear({ x: p.x, y: p.y != null ? p.y : floorAt(p.x, p.z), z: p.z, r, kind, player: !!o.player, continuous: !!o.continuous });
     if (g.verbose) log('noise', kind, r, heard);
     R.noises.push({ t: +state.playT.toFixed(2), kind, r, heard });
@@ -144,6 +152,7 @@ export function rig(g, K) {
   function placeAt(obj, pos) { const p = V3(pos); obj.position.copy(p); obj.rotation.y = rng() * Math.PI * 2; obj.updateMatrixWorld(true); return obj; }
 
   function spawnRun() {
+    if (O.spawn) { O.spawn(core); return; }
     const spots = shuffle((world.itemSpots || []).slice());
     const kinds = shuffle(D.ITEM_KINDS.slice());
     const usedRegion = new Set(), usedSpot = new Set();
@@ -324,7 +333,7 @@ export function rig(g, K) {
     if (!quiet) { sfx('switch', { volume: 0.3 }); ui.toast(R.radioOn ? D.SCRIPT.radioOn : D.SCRIPT.radioOff, 1400); }
   }
   function stepRadio(dt) {
-    if (!R.radioOn || R.radioBusy) return;
+    if (!O.radio || !R.radioOn || R.radioBusy) return;
     R.crackleT -= dt; R.hintT -= dt;
     if (R.crackleT <= 0) {
       R.crackleT = rr(...D.RADIO.crackle);
@@ -415,6 +424,7 @@ export function rig(g, K) {
     let why = D.CAUSE[cause] || cause;
     if (cause === 'caught' && mon.lastKind && mon.t - mon.lastHeardT < 20 && D.HEARD[mon.lastKind]) why = D.HEARD[mon.lastKind];
     if (R.shutter.f > 0 && cause !== 'door') why = '셔터 앞에서 — ' + why;
+    if (O.why) { try { const w = O.why(cause, why); if (w) why = w; } catch (e) { console.error(e); } }
     R.why = why;
     R.dead = true; R.on = false;
     state.mode = 'dying';
@@ -452,7 +462,7 @@ export function rig(g, K) {
     state.mode = 'over';
     input.unlock();
     store.deaths++;
-    store.runs.push({ name: '김지우', from: R.clock0, to: clockNow(), got: [...new Set([...R.got, ...R.put])], cause: R.why || cause });
+    store.runs.push({ name: '김지우', from: R.clock0, to: clockNow(), got: O.gotList ? O.gotList() : [...new Set([...R.got, ...R.put])], cause: R.why || cause, room: O.roomName ? O.roomName() : undefined });
     if (store.runs.length > 14) store.runs.splice(0, store.runs.length - 14);
     save();
     const info = { runs: store.runs.slice(), deaths: store.deaths, scraps: store.scraps.length, cause: R.why || cause };
@@ -470,6 +480,7 @@ export function rig(g, K) {
     log('win');
     store.wins++;
     const info = { time: (() => { const s = Math.floor(state.playT); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; })(), deaths: store.runs.length, scraps: store.scraps.length, notes: store.notes.length };
+    if (O.onWin) { try { O.onWin(info); } catch (e) { console.error(e); } }
     store.runs = []; save();   // 인수인계 완료 — 근무일지는 새 장부로
     g.run(function* () {
       g.fadeBlack(true, 2200);
@@ -551,10 +562,10 @@ export function rig(g, K) {
     R.evT = 0.5;
     const t = state.playT;
     // 바깥(셔터 밑으로 나감)
-    const ez = world.exitZone;
+    const ez = O.exitZone ? O.exitZone() : world.exitZone;
     if (ez && player.pos.x >= ez.x0 && player.pos.x <= ez.x1 && player.pos.z >= ez.z0 && player.pos.z <= ez.z1) { win(); return; }
     // 깸
-    if (mon.mode === 'dormant' && t >= R.wakeAt) {
+    if (O.autoWake && mon.mode === 'dormant' && t >= R.wakeAt) {
       const lp = (world.lair && world.lair.pos) ? P3(world.lair.pos) : P3(g.A('itStart'));
       try { world.lair && world.lair.open && world.lair.open(); } catch (e) { /* */ }
       sfx('grate', { pos: V3(lp) });
@@ -564,7 +575,7 @@ export function rig(g, K) {
       mon.wake();
       log('wake');
     }
-    if (mon.mode === 'dormant') return;
+    if (mon.mode === 'dormant' || !O.events) return;
     // 노크: 그것이 문 앞을 확인 중이고, 플레이어가 그 문 안쪽 방에 있음
     const preg = regionOf(player.pos.x, player.pos.z);
     if (!R.knock && t > R.knockReady && (mon.mode === 'investigate' || mon.mode === 'search') && ROOMS.has(preg)) {
@@ -642,6 +653,8 @@ export function rig(g, K) {
     stepShutter(dt);
     stepRadio(dt);
     stepEvents(dt);
+    if (O.step) { try { O.step(dt); } catch (e) { console.error('[hunt] opts.step', e); } }
+    if (!R.on) return;   // 방금 죽었거나 이겼음
     mon.step(dt);
     stepMonsterFx(dt);
     stepCctv(dt);
@@ -685,6 +698,7 @@ export function rig(g, K) {
     layer('chase', 0); layer('heart', 0); layer('tunnel', false);
     uiCall('items', null); uiCall('hand', null); uiCall('breath', null); uiCall('stamina', null); uiCall('hideView', null); uiCall('note', null); uiCall('pa', { open: false });
     clockShown = '';
+    if (O.onReset) { try { O.onReset(); } catch (e) { console.error('[hunt] opts.onReset', e); } }
   }
   // 판 시작(hunt 비트 enter)
   function begin() {
@@ -694,10 +708,12 @@ export function rig(g, K) {
     R.crackleT = rr(...D.RADIO.crackle) * 0.6;
     R.hintT = rr(...D.RADIO.hint);
     R.clock0 = clockNow();
-    setRadio(true, true);
-    showItems(); showHand();
+    setRadio(O.radio, true);
+    if (O.items) showItems();
+    showHand();
     ui.hud(true);
     if (store.deaths === 0 && !store.wins) ui.toast(D.SCRIPT.firstTips.replace('Space', keyLabel(bindingOf('breath')) || 'Space'), 6500);
+    if (O.onBegin) { try { O.onBegin(); } catch (e) { console.error('[hunt] opts.onBegin', e); } }
     log('begin seed', R.seed, 'wake', R.wakeAt.toFixed(1));
   }
 
@@ -711,6 +727,7 @@ export function rig(g, K) {
 
   // ── 상호작용 ──
   function label(id) {
+    if (O.label) { const l = O.label(id); if (l !== undefined) return l; }
     if (id === 'officeDoor' || id.startsWith('door:')) { const d = doorById(id === 'officeDoor' ? id : id.slice(5)); return d && has(d, 'isOpen') ? (d.isOpen() ? '문 닫기' : '문 열기') : undefined; }
     if (id.startsWith('hide:')) return R.hidden ? null : '숨기';
     if (id.startsWith('throw:')) return R.hand ? '손에 든 걸 먼저 던지기' : undefined;
@@ -721,6 +738,7 @@ export function rig(g, K) {
   }
   function interact(id) {
     if (!R.on) return;
+    if (O.interact && O.interact(id)) return;
     if (id === 'officeDoor' || id.startsWith('door:')) {
       const d = doorById(id === 'officeDoor' ? id : id.slice(5)); if (!d) return;
       const wasOpen = has(d, 'isOpen') && d.isOpen();
@@ -759,14 +777,21 @@ export function rig(g, K) {
     const RB = D.RULEBOOK;
     return {
       ...st, title: RB.title, preface: RB.preface, stamp: RB.stamp,
-      redNote: store.scraps.includes(RB.redNote.line) ? RB.redNote : null,
+      redNote: RB.redNote && store.scraps.includes(RB.redNote.line) ? RB.redNote : null,
       lines: RB.lines.map(l => store.scraps.includes(l.n) ? { n: l.n, text: l.text, font: l.font, struck: false } : { n: l.n, text: '· · · · · · · · ·', font: 'typewriter', struck: false }),
     };
   }
 
+  // 방탈출판(escape)이 위에 얹을 때 쓰는 속(opts.spawn(core), g.hunt.core)
+  const core = {
+    get R() { return R; }, get rng() { return rng; }, rr: (a, b) => rr(a, b), pick: a => pick(a), shuffle: a => shuffle(a),
+    addThing, dropThing, makeItem, placeAt, noise, hideEnter, hideExit, sfx, layer, uiCall, mon, fig, nav, die, win, V3, P3,
+    floorAt, regionOf, doorList, doorById, doorPos, playerNoisePos, store, save, showHand, log, clockNow, takeScrap, readNote, closeNote, headOf,
+    monNear: r => monNear(r),
+  };
   const api = {
     hunt: {
-      begin, nav, mon, store, noise, die, win, fig,
+      begin, nav, mon, store, noise, die, win, fig, core,
       get run() { return R; },
       clockNow,
       // 테스트·디버그
@@ -805,7 +830,7 @@ export function rig(g, K) {
     onAction(a) {
       if (!R.on) return false;
       if (a === 'throw') { doThrow(); return true; }
-      if (a === 'radio') { setRadio(!R.radioOn); return true; }
+      if (a === 'radio') { if (O.radio) setRadio(!R.radioOn); return true; }
       if (a === 'breath') return true;
       if (a === 'crouch' && R.hidden) return true;
       if (R.paIsOpen && /^ch\d$/.test(a)) { const i = { ch1: 0, ch2: 1, ch3: 2, ch5: 3 }[a]; if (R.paChoices[i]) paPick(R.paChoices[i].id); return true; }

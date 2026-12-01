@@ -546,7 +546,7 @@ function extinguisher() {
 //   '.L' = 인물의 왼쪽(-x). 팔을 벌리면 L은 z -, R은 z +.
 const RIG_PARENT = { hips: null, spine: 'hips', chest: 'spine', neck: 'chest', head: 'neck' };
 for (const s of ['L', 'R']) Object.assign(RIG_PARENT, { ['shoulder.' + s]: 'chest', ['upperarm.' + s]: 'shoulder.' + s, ['forearm.' + s]: 'upperarm.' + s, ['hand.' + s]: 'forearm.' + s, ['fingers.' + s]: 'hand.' + s, ['thigh.' + s]: 'hips', ['shin.' + s]: 'thigh.' + s, ['foot.' + s]: 'shin.' + s });
-const KIND_VARIANT = { senior: 'senior', drunk: 'man', passenger: 'man', seated: 'man', faceless: 'woman', guest: 'guest', crew: 'man', it: 'guest' };   // crew는 man에서 깎아 만든 체형(crewVariant), it은 guest 얼굴을 평활(itVariantMH)
+const KIND_VARIANT = { senior: 'senior', drunk: 'man', passenger: 'man', seated: 'man', faceless: 'woman', guest: 'guest', crew: 'man', it: 'guest', mannequin: 'man' };   // crew는 man에서 깎아 만든 체형(crewVariant), it은 guest 얼굴을 평활(itVariantMH)
 let ASSETS = null, loading = null, lateLock = false;   // lateLock: 시간 초과로 대체 모델로 정함(이 페이지에서는 끝까지 절차적 모델 — 판 중간에 인물이 섞이지 않게)
 // 게임 시작 전에 한 번 await. 실패해도 throw하지 않음(false → 절차적 모델).
 // opts.timeoutMs: 그 시간 안에 못 오면 false로 resolve하고 대체 모델로 정함. 늦게 도착한 모델은 버린다(이번 판에 안 씀).
@@ -799,6 +799,7 @@ function walker(R, g, kind) {
 function mhFigure(kind, opts = {}) {
   if (kind === 'crew') return mhCrew(opts);
   if (kind === 'it') return itFigure(itVariantMH(), opts);   // 「막차 이후」 '그것' (아래 hunt 절)
+  if (kind === 'mannequin') return mannequinMH(opts);          // escape: 마네킹(아래 escape 절)
   if (kind === 'seated') { const s2 = seat2Opts(opts); if (s2) return mhSeated2(s2); }
   const man = kind === 'faceless' && opts.build === 'man';   // 2장 안골의 남자: 달걀 얼굴 남자 체형(박만수와 같은 몸) + 작업 점퍼
   const V = man ? eggManVariant() : ASSETS[KIND_VARIANT[kind]];
@@ -1787,7 +1788,7 @@ function itMotion(R, g, body) {
   const hip0 = R.bones.hips.position.clone();
   const legLen = s => restDir(R.V, 'thigh.' + s, 'shin.' + s).length() + restDir(R.V, 'shin.' + s, 'foot.' + s).length();
   const Lg = (legLen('L') + legLen('R')) / 2;
-  const st = { phase: null, run: 0, runT: 0, tau: 0.2, listen: 0, side: 1, t: 0 };
+  const st = { phase: null, run: 0, runT: 0, tau: 0.2, listen: 0, side: 1, t: 0, hunch: 0 };
   const add = (n, x, y = 0, z = 0) => { if (x || y || z) R.bones[n].quaternion.multiply(_qa.setFromEuler(_e.set(x, y, z, 'XYZ'))); };
   const hc = new THREE.Vector3(), clamp01 = v => Math.min(1, Math.max(0, +v || 0));
   const pose = () => {
@@ -1832,6 +1833,14 @@ function itMotion(R, g, body) {
     // 귀 기울임: 가슴 조금 → 목 → 고개 순서로 옆으로 꺾임(합 약 0.61rad = 35°), 앞으로 숙이며 귀가 위로
     const l = st.listen, sd = st.side;
     if (l > 0) { add('chest', 0, 0, 0.05 * sd * l); add('neck', -0.08 * l, 0.04 * sd * l, 0.2 * sd * l); add('head', -0.12 * l, 0.1 * sd * l, 0.36 * sd * l); }
+    // 웅크림(escape: 천 밑): 허리·가슴을 숙이고 고개를 떨굼, 무릎을 굽혀 키 약 1.76m — 천이 벗겨지며 1 → 0으로 일어섬
+    const hu = st.hunch;
+    if (hu > 0) {
+      add('spine', -0.2 * hu); add('chest', -0.26 * hu); add('neck', -0.3 * hu); add('head', -0.25 * hu);
+      for (const [side, sx] of [['L', -1], ['R', 1]]) { add('upperarm.' + side, 0.46 * hu, 0, sx * 0.04 * hu); add('forearm.' + side, 0.12 * hu); }
+      for (const side of ['L', 'R']) { add('thigh.' + side, 0.5 * hu); add('shin.' + side, -1.0 * hu); add('foot.' + side, 0.5 * hu); }
+      drop += Lg * (1 - Math.cos(0.5 * hu));
+    }
     R.bones.hips.position.set(hip0.x, hip0.y - drop, hip0.z);
     hc.copy(R.V.headC).multiply(R.bones.head.scale).applyQuaternion(mq(R.bones.head)).add(mp(R.bones.head));
     Object.assign(g.userData, { headY: hc.y * IT.sy, headFwd: -hc.z * IT.sx, headSide: hc.x * IT.sx, walking: w, running: st.runT >= 0.5, listening: l });
@@ -1839,12 +1848,13 @@ function itMotion(R, g, body) {
   g.userData.setWalk = ph => { st.phase = ph == null || !isFinite(ph) ? null : +ph; pose(); };
   g.userData.setRun = (on, blend = 0.2) => { st.runT = typeof on === 'number' ? clamp01(on) : on ? 1 : 0; st.tau = Math.max(0, +blend || 0); pose(); };
   g.userData.setListen = (k, side) => { st.listen = clamp01(k); if (side) st.side = side < 0 ? -1 : 1; pose(); };
+  g.userData.setHunch = k => { st.hunch = clamp01(k); pose(); };
   g.userData.headAt = (out = new THREE.Vector3()) => { body.updateWorldMatrix(true, false); return out.copy(hc).applyMatrix4(body.matrixWorld); };
   g.userData.stepPhase = [Math.PI / 2, Math.PI * 1.5];
   g.userData.stride = Object.assign({}, IT.stride);
   pose();
 }
-function itFigure(V) {
+function itFigure(V, opts = {}) {
   const g = new THREE.Group(); g.name = 'it';
   const body = new THREE.Group(); body.name = 'itBody'; body.scale.set(IT.sx, IT.sy, IT.sx); g.add(body);
   const R = makeRig(V, VOID());
@@ -1856,6 +1866,7 @@ function itFigure(V) {
   g.userData.setSheen = on => { R.mesh.material = on ? IT_WET() : VOID(); g.userData.sheen = !!on; };
   itMotion(R, g, body);
   g.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = false; } });
+  if (opts && opts.covered) coverIt(g, body, opts);   // escape: 천을 뒤집어쓴 채 잠듦(아래 escape 절)
   return g;
 }
 
@@ -2068,7 +2079,8 @@ export function makeItem(kind, opts = {}) {
   return g;
 }
 
-const MAKERS = { senior, drunk, faceless, guest, extinguisher, blob, seated, shadow, passenger, crew, crowdSeated, lostItem, phone, it: () => itFigure(procItVariant()) };
+const MAKERS = { senior, drunk, faceless, guest, extinguisher, blob, seated, shadow, passenger, crew, crowdSeated, lostItem, phone, it: o => itFigure(procItVariant(), o),
+  mannequin: o => mannequinProc(o), coat: o => coatFigure(o) };
 export const FIGURE_KINDS = Object.keys(MAKERS);
 export function makeFigure(kind, opts = {}) {
   const mk = MAKERS[kind];

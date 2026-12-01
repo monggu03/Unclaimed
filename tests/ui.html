@@ -103,6 +103,15 @@ const RUNS = [
   { name: '김지우', from: '01:12', to: '01:19', got: '빈손', cause: '숨소리를 들었다' },
   { name: '김지우', from: '01:12', to: '01:27', got: { fuse: true, card: true }, cause: '사물함 앞에서 숨소리를 들었다' },
 ];
+// 방탈출판: 모드 escape(화면은 hunt 것), 숫자판 장면용 키 누르기
+const escapeMode = () => ui.useMode('escape');
+const hudE = (light = true) => { escapeMode(); paintScene(); ui.clock('01:34'); ui.radio('idle'); ui.flashlight(light); };
+const press = (...codes) => { for (const c of codes) { window.dispatchEvent(new KeyboardEvent('keydown', { code: c, key: c.replace(/^(Digit|Numpad)/, ''), bubbles: true })); window.dispatchEvent(new KeyboardEvent('keyup', { code: c, bubbles: true })); } };
+const RUNS_E = [
+  { name: '김지우', from: '01:12', to: '01:15', room: '① 숙직실에서', cause: '전화를 받았다' },
+  { name: '김지우', from: '01:12', to: '01:24', room: '② 화장실에서', cause: '두드리는 칸을 열었다' },
+  { name: '김지우', from: '01:12', to: '01:31', room: '③ 환승통로에서', cause: '달라진 것을 못 알아챘다' },
+];
 const NOTE_TW = { title: '근무일지 (1985. 11. 3.)', font: 'typewriter', body: '02:10 승강장 서쪽 점검 통로 쇠창살 휨. 보고함.\n02:40 대합실 발소리. 순찰 결과 이상 없음.\n03:05 셔터 제어반 퓨즈 빠짐. 예비는 휴게실 서랍.\n\n뛰지 마시오. 그것은 귀로 본다.' };
 const NOTE_PEN = { title: '지우 씨에게', font: 'pen', body: '먼저 간다.\n셔터 내려갔으면 제어반으로 올려.\n퓨즈, 열쇠, 사원증.\n\n뛰지 마.' };
 const NOTE_PRINT = { title: '야간 근무자 안전 교육 자료', font: 'print', body: '1. 역사 내 이상 소음 발생 시 즉시 관제에 보고합니다.\n2. 출구 셔터는 제어반에서만 올릴 수 있습니다(퓨즈·셔터 열쇠·사원증).\n3. 막차 이후 승강장 서쪽 점검 통로 출입을 금합니다.\n4. 무전기는 필요할 때만 켭니다.' };
@@ -272,6 +281,42 @@ const SCENES = {
   hEndDawn: async () => { hunt(); ui.huntEnd({ time: '18:24', deaths: 0, scraps: 7, notes: 6 }, () => log('restart')); await sleep(1400); },   // 밝아지는 중
   hPause: async () => { hudH(); ui.items({ fuse: true }); ui.pause(true, { resume: () => log('resume'), restart: () => log('restart') }); await sleep(700); },
   hKeys: async () => { await SCENES.hPause(); document.querySelector('.u-pause [data-act=keys]').click(); await sleep(300); },
+
+  // ── 방탈출판(escape) ──
+  eTitle: async () => { escapeMode(); paintScene(); ui.title(() => log('start')); await sleep(600); },
+  eRoom: async () => { hudE(); ui.room('환승통로', 99999); await sleep(800); },
+  eRoomToast: async () => { hudE(); ui.room('빈터역', 99999); ui.toast('[E] 리프트 제어반'); await sleep(800); },
+  eKeybox: async () => {
+    hudE(); ui.keypad({ open: true, title: '열쇠함', hint: '시계가 멈춘 시각', style: 'keybox', onEnter: c => log('enter', c), onClose: () => log('close') });
+    await sleep(250); press('Digit0', 'Digit2'); await sleep(300);
+  },
+  eKeyboxBad: async () => {
+    hudE(); ui.keypad({ open: true, title: '열쇠함', hint: '시계가 멈춘 시각', style: 'keybox', onEnter: () => ui.keypad({ feedback: 'bad' }) });
+    await sleep(250); press('Digit0', 'Digit2', 'Digit1', 'Digit5', 'Enter'); await sleep(170);
+    for (const a of document.getAnimations()) if (a.animationName === 'kpShake') a.pause();   // 스크린샷: 흔들리는 중
+  },
+  eKeyboxOk: async () => {
+    hudE(); ui.keypad({ open: true, title: '열쇠함', style: 'keybox', onEnter: () => ui.keypad({ feedback: 'ok' }) });
+    await sleep(250); press('Digit0', 'Digit2', 'Digit4', 'Digit7', 'Enter'); await sleep(300);
+  },
+  eHoist: async () => {
+    hudE(); ui.items(null); ui.keypad({ open: true, title: '리프트', hint: '공사 일지 날짜', style: 'hoist', onEnter: c => log('enter', c) });
+    await sleep(250); press('Numpad1', 'Numpad1'); await sleep(300);
+  },
+  eHoistBad: async () => {
+    hudE(); ui.keypad({ open: true, style: 'hoist', onEnter: () => ui.keypad({ feedback: 'bad' }) });
+    await sleep(250); press('Digit1', 'Digit1', 'Digit2', 'Digit3', 'Enter'); await sleep(170);
+    for (const a of document.getAnimations()) if (a.animationName === 'kpShake') a.pause();
+  },
+  eHoistOk: async () => {
+    hudE(); ui.keypad({ open: true, style: 'hoist', title: '리프트', onEnter: () => ui.keypad({ feedback: 'ok' }) });
+    await sleep(250); press('Digit1', 'Digit1', 'Digit0', 'Digit9', 'Enter'); await sleep(300);
+  },
+  eKeypadSub: async () => {
+    hudE(); ui.setSettings({ subSize: 'L' }); ui.keypad({ open: true, title: '열쇠함', style: 'keybox', onEnter: () => {} });
+    ui.subtitle('김지우 씨.', { src: 'phone', ms: 99999 }); ui.subtitle('(전화벨)', { src: 'sound', ms: 99999, dir: -1 }); await sleep(600);
+  },
+  eOverRoom: async () => { escapeMode(); ui.huntOver({ runs: RUNS_E, deaths: 3 }, () => log('retry')); await sleep(2400); },
 };
 
 window.T = {
@@ -1156,6 +1201,115 @@ window.T = {
     ui.reset(); await sleep(30);
     ok('reset: 메모·손·숨·기운·숨은 시점·종이·방송 패널·근무일지 모두 치움', !on('.u-items') && q('.u-hand').dataset.kind === 'none' && !on('.u-breath') && !on('.u-stam') && !on('.u-hide') && !ui.noteOpen() && !on('.u-note') && !ui.paOpen() && !on('.u-pa') && !on('.u-hover') && !on('.u-hend')
       && !['has-items', 'has-pa', 'holding', 'hiding', 'has-sheet', 'modal'].some(c => q('#overlay').classList.contains(c)) && !q('#game').inert);
+    // ═══ 방탈출판(escape) — docs/ESCAPE.md §5 ═══
+    ok('escape API 있음: keypad·keypadOpen·room', ['keypad', 'keypadOpen', 'room'].every(k => typeof ui[k] === 'function'));
+
+    // 39. 모드 escape: hunt 화면 그대로(부제 「막차 이후」·조작 줄·키 설정), 전제 한 줄·갑툭튀 안내·페이지 소개만 다름
+    ui.reset(); ui.useChapter({ CCTV: CH1.CCTV }, { n: 'escape' }); ui.title(() => {}); await sleep(30);
+    const wl = sel => q(`.u-title .t-warn[data-mode~=hunt] li[data-mode=${sel}]`);
+    ok("useChapter(d, { n: 'escape' }) → escape 모드(hunt 화면)", ui.mode() === 'escape' && document.documentElement.dataset.chapter === 'escape' && q('#overlay').classList.contains('hunt') && q('#overlay').classList.contains('escape'));
+    ok('escape 시작 화면: 「인수인계」 + 「막차 이후」 + 전제 한 줄(잘못 건드리지 마세요…)', vis(q('.u-title .t-sub')) && q('.t-lead').textContent === '잘못 건드리지 마세요. 그것이 깹니다.' && q('.t-kick').textContent === '솔고개역 · 01:12' && startB().textContent === '근무 시작', q('.t-lead').textContent);
+    ok('escape 콘텐츠 안내: 갑툭튀 여러 번(hunt 줄은 숨김), 헤드폰 꼭', vis(wl('escape')) && !vis(wl('hunt')) && /여러 번/.test(wl('escape').textContent) && vis(q('.u-title .t-warn .t-phones')) && !vis(q('.u-title .t-warn[data-mode=story]')));
+    ui.title(false);
+    const pe = pageText();
+    ok('escape 페이지: 조작 줄은 hunt와 같음(빠진 것 없음), 머리 소개·카드는 방탈출판', ['WASD 이동', 'Shift 뛰기(소리 큼)', 'C 숙이기', 'Space 숨 참기', 'E 줍기/숨기/열기', 'G·클릭 던지기', 'F 손전등', 'R 무전기', 'Q 수칙', 'Esc 멈춤'].every(t => pe.keys.includes(t)) && !/CCTV|빠른 걸음/.test(pe.keys)
+      && pe.lead.includes('잠들어 있는 그것') && pe.badge.includes('솔고개') && pe.cards.startsWith('솔고개역, 01:12|그것은 잠들어 있습니다|읽고 시작하세요'), JSON.stringify(pe));
+    ui.pause(true); await sleep(20);
+    ok('escape 멈춤 메뉴: hunt 조작 줄, 숨 참기·던지기 키 줄', vis(q('.u-pause .p-keys[data-mode~=escape]')) && !q('.u-pause [data-kact=breath]').hidden && !q('.u-pause [data-kact=throw]').hidden && q('.u-pause [data-kact=crouch] .s-n').textContent === '숙이기');
+    ui.pause(false);
+    ui.useChapter({ RULEBOOK: CH1.RULEBOOK }); await sleep(10);
+    ok('escape 중 장 번호 없는 부름은 escape 그대로', ui.mode() === 'escape');
+    ui.useMode('hunt'); ui.title(() => {}); await sleep(20);
+    ok('hunt로: 전제·안내 hunt 것', q('.t-lead').textContent === '소리를 내지 마세요. 그것은 귀로 봅니다.' && vis(wl('hunt')) && !vis(wl('escape')) && !q('#overlay').classList.contains('escape') && pageText().lead.includes('눈이 없는 그것'));
+    ui.title(false); ui.useMode('story'); ui.useChapter(CH1, { n: 1 }); await sleep(10);
+    ok('이야기 장으로: hunt·escape 글 없음', !q('#overlay').classList.contains('hunt') && !vis(q('.u-title .t-sub')) && /CCTV/.test(pageText().keys) && document.documentElement.dataset.chapter === '1');
+    ui.reset(); escapeMode(); await sleep(10);
+
+    // 40. 숫자판(열쇠함): 숫자·Backspace·Enter·클릭, 키는 삼킴(CCTV 채널·상호작용·멈춤으로 새지 않음), 틀림 흔들림·맞음 초록
+    let entered = [], closed = 0, pressed = [];
+    const kp = q('.u-kp'), cells = () => [...document.querySelectorAll('.kp-cells i span')].map(x => x.textContent).join('');
+    ui.keypad({ open: true, title: '열쇠함', hint: '시계가 멈춘 시각', style: 'keybox', onEnter: c => entered.push(c), onClose: () => closed++, onPress: k => pressed.push(k) }); await sleep(250);
+    ok('keypad 열림: 열쇠함 판(이름판·쪽지·4칸·단추 12), keypadOpen(), 대화상자 아님, 클릭 받음', ui.keypadOpen() && on('.u-kp') && kp.dataset.style === 'keybox' && q('.kp-plate').textContent === '열쇠함' && vis(q('.kp-hint')) && q('.kp-hint').textContent === '시계가 멈춘 시각'
+      && document.querySelectorAll('.kp-cells i').length === 4 && document.querySelectorAll('.kp-b').length === 12 && !q('#game').inert && !q('#overlay').classList.contains('modal') && getComputedStyle(kp).pointerEvents === 'auto' && kp.getAttribute('aria-hidden') === 'false');
+    ok('숫자판이 열린 동안 가운데 점·E 안내 숨김, 액정은 Galmuri', q('#overlay').classList.contains('has-kp') && await until(() => getComputedStyle(q('.u-dot')).opacity === '0', 800) && /Galmuri/.test(getComputedStyle(q('.kp-cells')).fontFamily));
+    inp.clear(); press('Digit1', 'Numpad2', 'Digit0'); await sleep(20);
+    ok('숫자(위 줄·숫자판) → 칸에 찍힘, onPress, 게임으로 새지 않음(CCTV 채널 없음)', cells() === '120' && pressed.join() === '1,2,0' && !inp.drain().some(e => /^ch\d$/.test(e.action)), cells());
+    press('Backspace'); await sleep(10);
+    ok('Backspace → 한 자 지움', cells() === '12' && pressed.at(-1) === 'del');
+    press('Enter'); await sleep(10);
+    ok('자리가 덜 차면 Enter는 확인 안 됨(onEnter 없음)', entered.length === 0 && q('.kp-disp').classList.contains('nudge'));
+    press('Digit3', 'Digit4', 'Digit5'); await sleep(10);
+    ok('네 자리를 넘으면 더 안 찍힘', cells() === '1234');
+    press('Enter'); await sleep(10);
+    ok("Enter → onEnter('1234'), 판정 기다리는 동안 입력 안 받음", entered.join() === '1234' && kp.classList.contains('busy') && (press('Digit9'), cells() === '1234'));
+    ui.keypad({ feedback: 'bad' }); await sleep(40);
+    ok("feedback 'bad': 판이 흔들리고 빨간 번쩍·빨간 불", kp.classList.contains('bad') && getComputedStyle(q('.kp-box')).animationName === 'kpShake' && getComputedStyle(q('.kp-disp')).animationName === 'kpRedLcd' && /255|232|e83/.test(getComputedStyle(q('.kp-led')).backgroundImage + getComputedStyle(q('.kp-led')).boxShadow));
+    ok('틀림 뒤 숫자 지워지고 다시 누를 수 있음', await until(() => !kp.classList.contains('bad') && !kp.classList.contains('busy') && cells() === '', 1200));
+    for (const k of ['4', '3', '2', '1', 'ok']) q(`.kp-b[data-kp="${k}"]`).click();
+    await sleep(20);
+    ok("클릭으로도(4321 확인) → onEnter('4321')", entered.join() === '1234,4321');
+    ui.keypad({ feedback: 'ok' }); await sleep(20);
+    ok("feedback 'ok': 초록 불, 더 누르지 못함", kp.classList.contains('ok') && /78, 224|4ee06a|80, 230/.test(getComputedStyle(q('.kp-led')).backgroundImage + getComputedStyle(q('.kp-led')).boxShadow) && (press('Digit7'), cells() === '4321'));
+    ui.keypad({ open: false }); await sleep(250);
+    ok('keypad({ open: false }): 닫힘(onClose는 안 부름), 점·E 안내 돌아옴', !ui.keypadOpen() && !on('.u-kp') && kp.inert && closed === 0 && !q('#overlay').classList.contains('has-kp'));
+    inp.clear(); press('Digit2'); await sleep(10);
+    ok('닫힌 뒤 숫자 키는 다시 게임으로(CCTV 채널)', inp.drain().some(e => e.action === 'ch2' && e.down));
+    ui.keypad({ open: true, title: '열쇠함', onEnter: () => {}, onClose: () => closed++ }); await sleep(30);
+    inp.clear(); window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE', key: 'e', repeat: true, bubbles: true })); await sleep(10);
+    ok('숫자판을 연 E를 누르고 있어도(반복) 안 닫힘, 게임으로도 안 감', ui.keypadOpen() && closed === 0 && !inp.drain().some(e => e.action === 'use'));
+    press('KeyE'); await sleep(10);
+    ok('E → 닫기 + onClose, 상호작용으로 새지 않음', !ui.keypadOpen() && closed === 1 && !inp.drain().some(e => e.action === 'use'));
+    ui.keypad({ open: true, title: '열쇠함', onEnter: () => {}, onClose: () => closed++ }); await sleep(30);
+    inp.clear(); press('Escape'); await sleep(10);
+    ok('Esc → 닫기 + onClose, 멈춤으로 새지 않음', !ui.keypadOpen() && closed === 2 && !inp.drain().some(e => e.action === 'pause') && !on('.u-pause'));
+    ui.keypad({ open: true, title: '열쇠함', onEnter: () => {} }); await sleep(20);
+    ui.pause(true, { resume: () => {}, restart: () => {} }); await sleep(30);
+    press('Digit1'); await sleep(10);
+    ok('멈춤 메뉴가 열리면 숫자판은 키를 안 받음(inert)', cells() === '' && kp.inert);
+    ui.pause(false); await sleep(20);
+    ok('멈춤을 풀면 숫자판 다시', !kp.inert && ui.keypadOpen() && (press('Digit5'), cells() === '5'));
+
+    // 41. 숫자판(리프트): 먼지 앉은 공사 리프트 제어반, 기본 이름 '리프트', 쪽지 없으면 숨김, 자리 수
+    ui.keypad({ open: true, style: 'hoist', digits: 6, onEnter: () => {} }); await sleep(30);
+    ok("style 'hoist': 노랑·검정 띠 제어반, 이름 '리프트', 쪽지 없음, 6칸, 호박색 숫자", kp.dataset.style === 'hoist' && q('.kp-plate').textContent === '리프트' && q('.kp-hint').hidden && document.querySelectorAll('.kp-cells i').length === 6 && /repeating-linear-gradient/.test(getComputedStyle(q('.kp-box')).backgroundImage) && getComputedStyle(q('.kp-disp')).color === 'rgb(255, 173, 51)');
+    const scrK = rectOf(q('#screen')), kb = rectOf(q('.u-kp'));
+    ok('숫자판은 게임 화면 안, 높이 화면의 60% 이하', kb.top >= scrK.top && kb.bottom <= scrK.bottom && kb.left >= scrK.left && kb.right <= scrK.right && kb.height <= scrK.height * 0.6, `${Math.round(kb.height)}/${Math.round(scrK.height)}`);
+    const kpSub = [];
+    for (const size of ['M', 'L']) {
+      ui.setSettings({ subSize: size }); ui.subtitle('김지우 씨. 거기 있는 거 다 알아요. 문 좀 열어 봐요.', { src: 'phone', ms: 3000 }); ui.subtitle('전화벨', { src: 'sound', ms: 3000 }); await sleep(40);
+      kpSub.push(size + ':' + overlap(q('.u-subs'), q('.u-kp')));
+    }
+    ui.setSettings({ subSize: 'M' }); ui.subtitle(null);
+    ok('숫자판은 자막(M·L)과 겹치지 않음', kpSub.every(x => x.endsWith('false')), kpSub.join(' '));
+    ui.keypad(null); await sleep(20);
+    ok('keypad(null) = 닫기', !ui.keypadOpen());
+
+    // 42. 장소 표시: 역 안내판처럼 내려왔다 올라감, 토스트와 겹치지 않음, CCTV 중 숨김
+    ui.room('환승통로', 1600); await sleep(650);
+    ok("room('환승통로'): 위 가운데 작은 판(0호선 표시 + 이름)", on('.u-room') && q('.u-room .rm-t').textContent === '환승통로' && q('#overlay').classList.contains('has-room') && rectOf(q('.u-room')).top - scrK.top < scrK.height * 0.12 && Math.abs((rectOf(q('.u-room')).left + rectOf(q('.u-room')).right) / 2 - (scrK.left + scrK.right) / 2) < 2 && q('.u-room').getAttribute('role') === 'status');
+    ui.toast('[E] 비상문'); await sleep(350);
+    ok('토스트가 같이 오면 판 아래로(겹치지 않음)', on('.u-toast') && !overlap(q('.u-room'), q('.u-toast')));
+    ok('ms 뒤 올라감', await until(() => !on('.u-room') && !q('#overlay').classList.contains('has-room'), 900));
+    ui.room('빈터역'); await sleep(30); ui.cctv({ ch: 1, label: '개찰구', time: '01:40' });
+    ok('CCTV 중엔 안 보임', await until(() => parseFloat(getComputedStyle(q('.u-room')).opacity) === 0, 1200));
+    ui.cctv(null); ui.room(null);
+    ok('room(null) = 바로 치움', !on('.u-room'));
+    ui.room('대합실', 600); ui.pause(true); await sleep(800);
+    ok('멈춤 동안은 표시 시계도 멈춤', on('.u-room'));
+    ui.pause(false); await until(() => !on('.u-room'), 1200); ui.toast(null);
+
+    // 43. 근무일지 rows.room: '비고' 칸에 '② 화장실에서'(got도 있으면 뒤에). hunt 줄은 그대로 '한 일'
+    ui.huntOver({ runs: [...RUNS_E.slice(0, 2), { name: '김지우', from: '01:12', to: '01:40', room: '④ 창고에서', got: ['fuse'] }], deaths: 3 }, () => {}); await sleep(30);
+    const er = [...document.querySelectorAll('.hv-row')];
+    ok("rows.room → 셋째 칸 '비고': ① 숙직실에서 · ② 화장실에서 · ④ 창고에서, 퓨즈 1/3", q('.hv-cols span:last-child').textContent === '비고' && er.map(r => r.querySelector('.hv-g').textContent).join('|') === '① 숙직실에서|② 화장실에서|④ 창고에서, 퓨즈 1/3' && er[1].querySelector('.sr').textContent.includes('② 화장실에서'), er.map(r => r.textContent).join(' | '));
+    ui.huntOver({ runs: RUNS, deaths: 4 }, () => {}); await sleep(30);
+    ok("room 없는 hunt 줄은 예전 그대로('한 일', 빈손·퓨즈 1/3)", q('.hv-cols span:last-child').textContent === '한 일' && [...document.querySelectorAll('.hv-row .hv-g')].map(x => x.textContent).join('|') === '빈손|퓨즈 1/3|빈손|퓨즈, 사원증 2/3');
+    ui.huntOver(null);
+
+    // 44. reset: 숫자판·장소 표시도 치움
+    ui.keypad({ open: true, onEnter: () => {} }); ui.room('환승통로', 99999); await sleep(20);
+    ui.reset(); await sleep(20);
+    ok('reset: 숫자판·장소 표시 치움', !ui.keypadOpen() && !on('.u-kp') && !on('.u-room') && !['has-kp', 'has-room'].some(c => q('#overlay').classList.contains(c)));
     ui.useMode('story'); ui.useChapter(CH1, { n: 1 }); ui.reset();
     return out;
   },

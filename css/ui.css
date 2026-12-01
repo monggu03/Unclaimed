@@ -1199,6 +1199,130 @@ html.touch .u-touch { display: block; }
 .t-warn[hidden], .p-keys[hidden] { display: none; }
 .t-warn .t-phones b { color: #f1e9d9; }
 
+/* ═════════════════ 방탈출판(escape) ═════════════════ */
+
+/* 장소 표시(ui.room): 역 안내판 같은 작은 판이 위에서 내려왔다 올라감. 0호선 쑥색 줄 표시 + 이름만 */
+.u-room {
+  left: 50%; top: 1.8cqw; translate: -50% -150%; opacity: 0; z-index: 1;
+  display: flex; align-items: center; gap: .75em; padding: .42em 1.25em .42em .55em; white-space: nowrap;
+  font: 500 max(14px, 1.55cqw)/1 var(--f-body); letter-spacing: .32em; color: #eef0ec;
+  background: linear-gradient(#232931, #1a1f25); border: 1px solid rgba(255, 255, 255, .07); border-bottom: max(2px, .24cqw) solid #7a8a52;
+  border-radius: .3cqw; box-shadow: 0 .4cqw 1.4cqw rgba(0, 0, 0, .7), inset 0 1px 0 rgba(255, 255, 255, .06);
+  transition: translate .55s cubic-bezier(.4, 0, .2, 1), opacity .45s;
+}
+.u-room.on { translate: -50% 0; opacity: .9; transition: translate .6s cubic-bezier(.2, .8, .2, 1), opacity .4s; }
+.rm-line {
+  display: grid; place-items: center; width: 1.45em; height: 1.45em; border-radius: 50%; flex: none;
+  background: #7a8a52; color: #0b0a0d; font: 400 .7em/1 var(--f-num); letter-spacing: 0; font-style: normal;
+}
+#overlay.is-cctv .u-room { opacity: 0; }
+#overlay.has-room .u-toast { top: 5.9cqw; }   /* 표시판 아래로 */
+
+/* 숫자판(ui.keypad): 화면 안 물건. 열린 동안 게임은 계속, 가운데 점·E 안내는 숨김 */
+.u-kp {
+  position: absolute; left: 50%; top: 45%; z-index: 22; translate: -50% -50%; pointer-events: auto;
+  display: flex; flex-direction: column; align-items: center; gap: .9cqw;
+  opacity: 0; visibility: hidden; transition: opacity .18s, visibility 0s .18s;
+}
+.u-kp.on { opacity: 1; visibility: visible; transition: opacity .18s, visibility 0s; }
+#overlay.has-kp .u-dot, #overlay.has-kp .u-lower { opacity: 0; }
+.kp-box { position: relative; padding: 1.1cqw 1.5cqw 1.4cqw; border-radius: .5cqw; rotate: -.6deg; }
+.kp-h { display: flex; align-items: center; justify-content: space-between; gap: 1.4cqw; margin: 0 0 .9cqw !important; }
+.kp-plate { white-space: nowrap; }
+.kp-led { width: .95cqw; height: .95cqw; border-radius: 50%; flex: none; box-shadow: 0 0 0 .13cqw #141518, inset 0 0 .2cqw #000; background: radial-gradient(circle at 40% 35%, #4a1c18, #200b09 70%); }
+.kp-disp { position: relative; display: flex; justify-content: center; margin: 0 0 .8cqw; padding: .5cqw .8cqw; border-radius: .25cqw; }
+.kp-disp.nudge { animation: nudge .3s steps(1, end); }
+.kp-cells { display: flex; gap: .28em; font: 400 max(24px, round(nearest, 2.7cqw, 12px))/1 var(--f-num); }
+.kp-cells i { position: relative; display: block; width: .72em; text-align: center; font-style: normal; }
+.kp-cells b { font-weight: 400; opacity: .1; }                                   /* 꺼진 칸(8 모양 자국) */
+.kp-cells span { position: absolute; inset: 0; }
+.kp-cells i.cur::after { content: ""; position: absolute; left: .1em; right: .1em; bottom: -.12em; height: .09em; background: currentColor; opacity: .55; animation: led 1s steps(1) infinite; }
+#overlay.calm .kp-cells i.cur::after, #overlay.frozen .kp-cells i.cur::after { animation: none; }
+.kp-hint {
+  margin: -.1cqw auto .9cqw !important; width: fit-content; max-width: 18cqw; padding: .12em .5em .06em; rotate: 1.2deg; text-align: center;
+  font: 400 max(15px, 1.7cqw)/1.15 var(--f-pen); color: #1b1d25; background: #b9ae8b linear-gradient(rgba(255, 255, 255, .08), rgba(0, 0, 0, .06)); box-shadow: 0 .1cqw .2cqw rgba(0, 0, 0, .5);
+}
+.kp-hint[hidden] { display: none; }
+.kp-grid { display: grid; grid-template-columns: repeat(3, 3.7cqw); gap: .6cqw; justify-content: center; }
+.kp-b {
+  display: grid; place-items: center; height: 3.7cqw; padding: 0; cursor: pointer; border-radius: .4cqw;
+  font: 400 max(14px, round(nearest, 1.9cqw, 12px))/1 var(--f-num); transition: translate .06s, box-shadow .06s;
+}
+.kp-b.kp-del, .kp-b.kp-ok { font: 500 max(11px, 1.05cqw)/1 var(--f-body); letter-spacing: .08em; }
+.u-kp.busy .kp-b { cursor: default; }
+#overlay .kp-b:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.kp-keys { margin: 0; white-space: nowrap; font: 500 max(11px, 1.05cqw)/1 var(--f-body); color: rgba(238, 225, 200, .82); text-shadow: 0 0 .3cqw #000, 0 1px 2px #000; }
+.kp-keys kbd { background: rgba(0, 0, 0, .45); border-color: rgba(255, 255, 255, .18); }
+/* 틀림: 판이 흔들리고 화면이 빨갛게 번쩍, 빨간 불 / 맞음: 초록 불 */
+.u-kp.bad .kp-box { animation: kpShake .42s cubic-bezier(.36, .07, .19, .97) both; }
+@keyframes kpShake { 10%, 90% { translate: -.12cqw 0; } 20%, 80% { translate: .25cqw 0; } 30%, 50%, 70% { translate: -.45cqw 0; } 40%, 60% { translate: .45cqw 0; } }
+.u-kp.bad .kp-led { background: radial-gradient(circle at 40% 35%, #ffb0a0, #e8302a 55%, #7a0e0a); box-shadow: 0 0 0 .13cqw #141518, 0 0 1.2cqw .25cqw rgba(255, 50, 40, .6); animation: led .14s steps(1) 3; }
+.u-kp.ok .kp-led { background: radial-gradient(circle at 40% 35%, #d8ffd0, #4ee06a 55%, #136a24); box-shadow: 0 0 0 .13cqw #141518, 0 0 1.2cqw .25cqw rgba(80, 230, 110, .55); }
+#overlay.calm .u-kp.bad .kp-box { animation: none; }
+#overlay.calm .u-kp.bad .kp-led { animation: none; }
+
+/* 열쇠함: 칠이 바랜 쇠 상자 문, 놋쇠 이름판, 초록 액정, 크롬 단추 */
+.u-kp[data-style=keybox] .kp-box {
+  width: max-content;
+  background:
+    radial-gradient(circle at 1cqw 1cqw, #8d8b80 .2cqw, #24231f .28cqw, transparent .34cqw),
+    radial-gradient(circle at calc(100% - 1cqw) 1cqw, #8d8b80 .2cqw, #24231f .28cqw, transparent .34cqw),
+    radial-gradient(circle at 1cqw calc(100% - 1cqw), #8d8b80 .2cqw, #24231f .28cqw, transparent .34cqw),
+    radial-gradient(circle at calc(100% - 1cqw) calc(100% - 1cqw), #8d8b80 .2cqw, #24231f .28cqw, transparent .34cqw),
+    radial-gradient(ellipse at 28% 18%, rgba(255, 255, 240, .1), transparent 60%),
+    radial-gradient(circle at 78% 84%, rgba(90, 60, 30, .35), transparent 16%),
+    linear-gradient(#6d6b60, #4f4d45);
+  box-shadow: inset 0 0 0 .15cqw #23221e, inset 0 .16cqw 0 rgba(255, 255, 240, .12), 0 1.2cqw 3cqw rgba(0, 0, 0, .8);
+}
+.u-kp[data-style=keybox] .kp-plate {
+  padding: .2em .7em .15em; font: 500 max(11px, 1.05cqw)/1 var(--f-body); letter-spacing: .4em; color: #2b2213;
+  background: linear-gradient(#a58e57, #7d6a3c); box-shadow: inset 0 0 0 1px rgba(40, 30, 10, .5), 0 .08cqw .1cqw rgba(0, 0, 0, .5);
+}
+.u-kp[data-style=keybox] .kp-disp { background: linear-gradient(#73886a, #62775a); color: #17220f; box-shadow: inset 0 .2cqw .4cqw rgba(0, 0, 0, .55), 0 0 0 .15cqw #23221e; }
+.u-kp[data-style=keybox] .kp-b {
+  color: #1a1b1d; border: .14cqw solid #232427;
+  background: radial-gradient(ellipse at 35% 25%, #c2c5ca, #8e9298 55%, #686c72);
+  box-shadow: 0 .3cqw 0 #1c1d20, inset 0 .1cqw 0 rgba(255, 255, 255, .35);
+}
+.u-kp[data-style=keybox] .kp-b:hover { background: radial-gradient(ellipse at 35% 25%, #ced1d5, #989ca2 55%, #6f7379); }
+.u-kp[data-style=keybox] .kp-b.down, .u-kp[data-style=keybox] .kp-b:active { translate: 0 .24cqw; box-shadow: 0 .06cqw 0 #1c1d20, inset 0 .15cqw .3cqw rgba(0, 0, 0, .45); }
+.u-kp[data-style=keybox].bad .kp-disp { animation: kpRedLcd .56s steps(2, end) both; }
+@keyframes kpRedLcd { 0%, 100% { background: #a8432f; color: #2a0805; } }
+.u-kp[data-style=keybox].ok .kp-disp { background: linear-gradient(#8fb57a, #7aa266); }
+
+/* 공사 리프트 제어반: 먼지 앉은 쇠판, 위에 노랑·검정 띠, 노란 경고 이름판, 검은 창에 호박색 숫자, 굵은 고무 단추 */
+.u-kp[data-style=hoist] .kp-box {
+  width: max-content; padding-top: 2.4cqw;
+  background:
+    repeating-linear-gradient(-45deg, #b8921f 0 .7cqw, #1a1a18 .7cqw 1.4cqw) top / 100% 1.15cqw no-repeat,
+    radial-gradient(circle at 1cqw 2cqw, #7a7c7f .2cqw, #1a1b1d .28cqw, transparent .34cqw),
+    radial-gradient(circle at calc(100% - 1cqw) 2cqw, #7a7c7f .2cqw, #1a1b1d .28cqw, transparent .34cqw),
+    radial-gradient(circle at 1cqw calc(100% - 1cqw), #7a7c7f .2cqw, #1a1b1d .28cqw, transparent .34cqw),
+    radial-gradient(circle at calc(100% - 1cqw) calc(100% - 1cqw), #7a7c7f .2cqw, #1a1b1d .28cqw, transparent .34cqw),
+    linear-gradient(rgba(190, 180, 160, .1), rgba(190, 180, 160, .03) 40%, rgba(0, 0, 0, .15)),
+    var(--paper-noise),
+    linear-gradient(#45474a, #323437);
+  border-radius: .25cqw;
+  box-shadow: inset 0 0 0 .16cqw #18191b, 0 1.2cqw 3cqw rgba(0, 0, 0, .8);
+}
+.u-kp[data-style=hoist] .kp-plate {
+  padding: .22em .6em .16em; font: 700 max(11px, 1.1cqw)/1 var(--f-body); letter-spacing: .3em; color: #141414;
+  background: #c9a227; box-shadow: inset 0 0 0 .12cqw #141414, 0 .08cqw .1cqw rgba(0, 0, 0, .5);
+}
+.u-kp[data-style=hoist] .kp-disp { background: #0c0b0a; color: #ffad33; text-shadow: 0 0 .5cqw rgba(255, 150, 40, .6); box-shadow: inset 0 .2cqw .4cqw rgba(0, 0, 0, .8), 0 0 0 .18cqw #1d1e20; }
+.u-kp[data-style=hoist] .kp-cells b { opacity: .08; text-shadow: none; }
+.u-kp[data-style=hoist] .kp-b {
+  color: #e8e6df; border: .14cqw solid #121314; border-radius: .25cqw;
+  background: linear-gradient(#3c3e42, #2a2c2f); box-shadow: 0 .34cqw 0 #0d0e0f, inset 0 .12cqw 0 rgba(255, 255, 255, .1);
+  text-shadow: 0 .06cqw 0 #000;
+}
+.u-kp[data-style=hoist] .kp-b:hover { background: linear-gradient(#45474b, #303236); }
+.u-kp[data-style=hoist] .kp-b.down, .u-kp[data-style=hoist] .kp-b:active { translate: 0 .26cqw; box-shadow: 0 .08cqw 0 #0d0e0f, inset 0 .2cqw .3cqw rgba(0, 0, 0, .55); }
+.u-kp[data-style=hoist] .kp-ok { background: linear-gradient(#3e4a38, #2b3527); }
+.u-kp[data-style=hoist].bad .kp-disp { animation: kpRedLed .56s steps(2, end) both; }
+@keyframes kpRedLed { 0%, 100% { color: #ff4a3a; text-shadow: 0 0 .8cqw rgba(255, 50, 40, .8); background: #2a0805; } }
+.u-kp[data-style=hoist].ok .kp-disp { color: #7dff8a; text-shadow: 0 0 .6cqw rgba(80, 255, 110, .6); }
+
 /* 작은 화면(모바일): 시작 화면은 꼭 필요한 것만 */
 @container scr (max-width: 620px) {
   .t-lead, .t-warn, .t-small, .t-kick { display: none; }
@@ -1248,5 +1372,9 @@ html.capture #screen {
   .u-stam i::after { animation: none; opacity: .7; }
   .hd-art svg { transition-duration: .01s; }
   .u-items.on { translate: 0 0; transition: opacity .2s; }
+  /* 방탈출판: 표시판은 내려오지 않고 나타나기만, 숫자판은 흔들리지 않고 번쩍만 */
+  .u-room, .u-room.on { translate: -50% 0; transition: opacity .3s; }
+  .u-kp.bad .kp-box { animation: none; }
+  .kp-cells i.cur::after { animation: none; }
 }
 #overlay.calm .ph-lcd.redraw .ph-scr { animation: none; }

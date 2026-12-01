@@ -246,7 +246,10 @@ export function createMonster({ nav, IT, PL, hooks }) {
           startSearch(m.lastHeard);
           break;
         }
-        if (arrived() && m.lastHeard) { m.hold = 0.35; m.holdListen = true; }   // 들은 자리에 왔는데 없음: 잠깐 멈칫
+        if (arrived() && m.lastHeard) {
+          if (dist2D(m.pos, m.lastHeard) > 0.8) chaseTo(m.lastHeard);   // 아직 길이 없음(깨어난 직후 등)
+          else { m.hold = 0.35; m.holdListen = true; }                 // 들은 자리에 왔는데 없음: 잠깐 멈칫
+        }
         break;
       }
       case 'search':
@@ -275,6 +278,14 @@ export function createMonster({ nav, IT, PL, hooks }) {
     hear, step,
     place(x, z, y, yaw = 0) { m.pos.x = x; m.pos.z = z; m.pos.y = y != null ? y : (hooks.floorAt(x, z) || 0); m.yaw = yaw; m.path = null; },
     wake() { if (m.mode !== 'dormant') return; setMode('roam'); m.quiet = 0; m.hold = rr(1.5, 3); m.holdListen = true; },
+    // 깨어나 바로 쫓음(방탈출: 실수의 결과): 비명 → pause초 멈칫 → p(보통 플레이어 자리)로. 멈칫하는 동안 들은 소리로 목표가 바뀜
+    alert(p, pause = 1.5) {
+      m.lastHeard = { x: p.x, z: p.z, y: p.y != null ? p.y : null }; m.lastHeardT = m.t + pause; m.lastKind = 'wake';
+      m.path = null; m.plan = []; m.door = null; m.noise = null; m.quiet = 0;
+      setMode('chase', { shriek: true, alert: true });
+      m.shriekT = m.t; hooks.sfx('itShriek', { pos: { ...m.pos, y: m.pos.y + 1.7 } });
+      m.hold = pause; m.holdListen = false;
+    },
     sleep() { setMode('dormant'); m.path = null; },
     reset() { Object.assign(m, { mode: 'dormant', t: 0, modeT: 0, quiet: 0, cool: 0, target: null, path: null, pathI: 0, lastHeard: null, lastHeardT: -99, lastKind: null, noise: null, hold: 0, door: null, plan: [], cur: null, items: 0, shriekT: -99, listen: 0, run: false, rested: false, listened: false, log: [] }); },
     goTo,

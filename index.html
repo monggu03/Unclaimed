@@ -56,7 +56,8 @@
   <p class="lead" data-ch="1">막차가 끊긴 솔고개역, 첫 야간 근무. 선임이 두고 간 수칙지 한 장으로 버팁니다.</p>
   <p class="lead" data-ch="2" hidden><span class="num">03:15</span>, 시간표에 없는 0호선 회송 열차. 승강장에 떨어진 휴대폰을 돌려주러 탑니다.</p>
   <p class="lead" data-ch="hunt" hidden>막차가 끊긴 솔고개역. 눈이 없는 그것이 소리를 듣고 찾아옵니다.</p>
-  <span class="badge" data-ch="1 hunt" aria-label="가상 노선 0호선 솔고개역"><i aria-hidden="true">0</i>솔고개 Solgogae</span>
+  <p class="lead" data-ch="escape" hidden>막차가 끊긴 솔고개역. 방마다 잠긴 문, 그리고 잠들어 있는 그것.</p>
+  <span class="badge" data-ch="1 hunt escape" aria-label="가상 노선 0호선 솔고개역"><i aria-hidden="true">0</i>솔고개 Solgogae</span>
   <span class="badge" data-ch="2" hidden aria-label="가상 노선 0호선 회송 열차"><i aria-hidden="true">0</i>회송 Not in Service</span>
 </header>
 
@@ -66,7 +67,7 @@
     <div id="overlay"><noscript><p style="padding:24px;color:#e2dacb">자바스크립트를 켜야 합니다.</p></noscript></div>
   </div>
 
-  <!-- 조작법 줄: 1장·2장(data-ch="1 2")과 「막차 이후」(data-ch="hunt")가 다름. Esc는 같이 -->
+  <!-- 조작법 줄: 1장·2장(data-ch="1 2")과 「막차 이후」·방탈출판(data-ch="hunt escape")이 다름. Esc는 같이 -->
   <ul class="keys col" aria-label="조작법">
     <li data-ch="1 2"><kbd data-k="forward">W</kbd><kbd data-k="left">A</kbd><kbd data-k="back">S</kbd><kbd data-k="right">D</kbd> 걷기</li>
     <li data-ch="1 2">마우스 · <kbd>←</kbd><kbd>→</kbd> 둘러보기</li>
@@ -76,15 +77,15 @@
     <li data-ch="1 2"><kbd data-k="rules">Q</kbd> 수칙지</li>
     <li data-ch="1 2"><kbd data-k="use">E</kbd> 살피기 · 문</li>
     <li data-ch="1 2"><kbd data-k="radio">R</kbd> 누르고 무전</li>
-    <li data-ch="hunt" hidden><kbd data-k="forward">W</kbd><kbd data-k="left">A</kbd><kbd data-k="back">S</kbd><kbd data-k="right">D</kbd> 이동</li>
-    <li data-ch="hunt" hidden><kbd data-k="brisk">Shift</kbd> 뛰기(소리 큼)</li>
-    <li data-ch="hunt" hidden><kbd data-k="crouch">C</kbd> 숙이기</li>
-    <li data-ch="hunt" hidden><kbd data-k="breath">Space</kbd> 숨 참기</li>
-    <li data-ch="hunt" hidden><kbd data-k="use">E</kbd> 줍기/숨기/열기</li>
-    <li data-ch="hunt" hidden><kbd data-k="throw">G</kbd>·클릭 던지기</li>
-    <li data-ch="hunt" hidden><kbd data-k="light">F</kbd> 손전등</li>
-    <li data-ch="hunt" hidden><kbd data-k="radio">R</kbd> 무전기</li>
-    <li data-ch="hunt" hidden><kbd data-k="rules">Q</kbd> 수칙</li>
+    <li data-ch="hunt escape" hidden><kbd data-k="forward">W</kbd><kbd data-k="left">A</kbd><kbd data-k="back">S</kbd><kbd data-k="right">D</kbd> 이동</li>
+    <li data-ch="hunt escape" hidden><kbd data-k="brisk">Shift</kbd> 뛰기(소리 큼)</li>
+    <li data-ch="hunt escape" hidden><kbd data-k="crouch">C</kbd> 숙이기</li>
+    <li data-ch="hunt escape" hidden><kbd data-k="breath">Space</kbd> 숨 참기</li>
+    <li data-ch="hunt escape" hidden><kbd data-k="use">E</kbd> 줍기/숨기/열기</li>
+    <li data-ch="hunt escape" hidden><kbd data-k="throw">G</kbd>·클릭 던지기</li>
+    <li data-ch="hunt escape" hidden><kbd data-k="light">F</kbd> 손전등</li>
+    <li data-ch="hunt escape" hidden><kbd data-k="radio">R</kbd> 무전기</li>
+    <li data-ch="hunt escape" hidden><kbd data-k="rules">Q</kbd> 수칙</li>
     <li><kbd>Esc</kbd> 멈춤</li>
     <li class="sep" data-ch="1">CCTV <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>5</kbd></li>
   </ul>
@@ -124,6 +125,18 @@
       <section class="card warn" data-ch="hunt" hidden>
         <h3>읽고 시작하세요</h3>
         <p>죽음, 고독사, 무연고 사망을 다룹니다. 잡히면 갑자기 놀라는 장면이 나옵니다. 깜빡이는 조명과 화면 번쩍임이 있습니다(설정의 ‘깜빡임 줄이기’로 약하게 할 수 있습니다). 헤드폰을 꼭 쓰세요. 그것이 어디 있는지는 소리로만 알 수 있습니다. 이야기 장 <a href="?ch=1">1장 「야간 근무」</a>와 <a href="?ch=2">2장 「회송」</a>은 따로 할 수 있습니다.</p>
+      </section>
+      <section class="card" data-ch="escape" hidden>
+        <h3>솔고개역, <span class="num">01:12</span></h3>
+        <p>숙직실에서 깹니다. 방마다 잠긴 문과 풀어야 할 것이 있습니다. 정답은 근무마다 바뀝니다. 무언가 달라졌다면, 그건 기분 탓이 아닙니다.</p>
+      </section>
+      <section class="card" data-ch="escape" hidden>
+        <h3>그것은 잠들어 있습니다</h3>
+        <p>틀리거나, 건드리면 안 되는 것을 건드리거나, 달라진 것을 못 알아채면 그것이 깨어나 소리를 따라옵니다. 숨고, 숨을 참으세요. 잡히면 처음부터 다시 근무합니다.</p>
+      </section>
+      <section class="card warn" data-ch="escape" hidden>
+        <h3>읽고 시작하세요</h3>
+        <p>죽음, 고독사, 무연고 사망을 다룹니다. 갑자기 놀라는 장면이 여러 번 나옵니다. 깜빡이는 조명과 화면 번쩍임이 있습니다(설정의 ‘깜빡임 줄이기’로 약하게 할 수 있습니다). 헤드폰을 꼭 쓰세요. 그것이 어디 있는지는 소리로만 알 수 있습니다. 이야기 장 <a href="?ch=1">1장 「야간 근무」</a>·<a href="?ch=2">2장 「회송」</a>과 <a href="?ch=hunt">추격판</a>은 따로 할 수 있습니다.</p>
       </section>
       <section class="card warn" data-ch="1 2">
         <h3>읽고 시작하세요</h3>

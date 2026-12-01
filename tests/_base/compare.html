@@ -1,0 +1,60 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="icon" href="data:,">
+<script type="importmap">{ "imports": { "three": "../../vendor/three.module.js" } }</script></head><body><script type="module">
+// 임시(World): 리팩터 전 사본(tests/_base)과 지금 코드로 1장·2장·hunt world를 지어 해시 비교
+import * as THREE from 'three';
+const sig = (w, scene, o = {}) => {
+  const parts = [];
+  scene.updateMatrixWorld(true);
+  scene.traverse(ob => {
+    let s = ob.type + ':' + ob.name + ':' + ob.visible + ':' + ob.matrixWorld.elements.map(v => v.toFixed(4)).join(',');
+    if (ob.isMesh) {
+      const g = ob.geometry, mats = Array.isArray(ob.material) ? ob.material : [ob.material];
+      s += '|' + mats.map(m => m.name + '/' + m.type + '/' + (m.emissive ? m.emissive.getHexString() : '') + '/' + (m.color ? m.color.getHexString() : '') + '/' + m.side + '/' + m.alphaTest + '/' + (m.userData.fillK ?? '') + '/' + m.visible).join(';');
+      for (const k of ['position', 'normal', 'uv', 'color']) { const a = g.attributes[k]; if (!a) continue; let h = 0; for (let i = 0; i < a.array.length; i++) h = (h * 31 + Math.round(a.array[i] * 1000)) | 0; s += '|' + k + a.count + ':' + h; }
+      if (g.index) { let h = 0; for (const v of g.index.array) h = (h * 31 + v) | 0; s += '|i' + g.index.count + ':' + h; }
+      if (ob.isInstancedMesh) { let h = 0; for (const v of ob.instanceMatrix.array) h = (h * 31 + Math.round(v * 1000)) | 0; s += '|inst' + ob.count + ':' + h; }
+      s += '|' + ob.castShadow + ob.receiveShadow + ob.renderOrder + ':' + (ob.userData.bucket || '');
+    }
+    if (ob.isLight) s += '|' + ob.color.getHexString() + ob.intensity + '/' + (ob.distance ?? '') + '/' + (ob.decay ?? '');
+    if (ob.userData.interact) s += '|I' + ob.userData.interact.id + ob.userData.interact.label;
+    parts.push(s);
+  });
+  parts.push('col:' + JSON.stringify(w.colliders));
+  parts.push('occl:' + w.occluders.length + ':' + w.occluders.map(m => m.name).join(','));
+  parts.push('int:' + [...w.interactables.keys()].join(','));
+  parts.push('zones:' + Object.keys(w.zones).join(','));
+  parts.push('lights:' + w.lights.length);
+  const B = o.bounds || { x0: -1, x1: 41, z0: -1, z1: 37 }, st = o.step || 0.37;
+  const fl = [], fr = [], nf = [];
+  for (let x = B.x0; x < B.x1; x += st) for (let z = B.z0; z < B.z1; z += st * 1.11) { fl.push(w.floorAt(x, z)); fr.push(w.isFree(x, z) ? 1 : 0); if (w.navFree) nf.push(w.navFree(x, z, 0.3) ? 1 : 0); }
+  parts.push('floor:' + fl.join(',')); parts.push('free:' + fr.join('')); parts.push('nav:' + nf.join(''));
+  if (o.hunt) {
+    for (const k of ['hideSpots', 'itemSpots', 'throwSpots', 'noteSpots', 'scrapSpots']) parts.push(k + ':' + JSON.stringify(w[k].map(h => ({ ...h, mesh: undefined, setOpen: undefined, progress: undefined }))));
+    parts.push('doors:' + JSON.stringify(Object.fromEntries(Object.entries(w.doors).map(([k, d]) => [k, [d.pos, d.w, d.inside, d.mesh.userData.interact]]))));
+    parts.push('misc:' + JSON.stringify([w.speakers, w.exitZone, w.bounds, w.navBounds, w.lair.pos, w.exitPanel.pos, Object.keys(w).sort()]));
+    for (const id in w.doors) w.doors[id].open(); w.shutter.set(1); w.lair.open(); for (const h of w.hideSpots) h.setOpen && h.setOpen(1);
+    for (let i = 0; i < 60; i++) w.update(1 / 60, i / 60);
+    scene.updateMatrixWorld(true);
+    const mv = []; scene.traverse(ob => { if (ob.isMesh || ob.isGroup) mv.push(ob.matrixWorld.elements.map(v => v.toFixed(3)).join(',')); }); let h = 0; for (const c of mv.join('|')) h = (h * 31 + c.charCodeAt(0)) | 0; parts.push('moved:' + h);
+    const fr2 = []; for (let x = B.x0; x < B.x1; x += 0.53) for (let z = B.z0; z < B.z1; z += 0.61) fr2.push(w.isFree(x, z) ? 1 : 0); parts.push('free2:' + fr2.join(''));
+  } else if (w.officeDoor) {
+    w.officeDoor.open(); w.emergencyGate.open(); for (let i = 0; i < 60; i++) w.update(1 / 60, i / 60);
+    const fr2 = []; for (let x = 5; x < 11; x += 0.13) for (let z = 3; z < 10; z += 0.17) fr2.push(w.isFree(x, z) ? 1 : 0); parts.push('free2:' + fr2.join(''));
+  }
+  return parts;
+};
+const cmp = (a, b) => { const d = []; for (let i = 0; i < Math.max(a.length, b.length); i++) if (a[i] !== b[i]) d.push(i + ': OLD ' + (a[i] || '').slice(0, 220) + '\n   NEW ' + (b[i] || '').slice(0, 220)); return { n: [a.length, b.length], same: !d.length, diffs: d.slice(0, 6) }; };
+const R = {};
+for (const [name, base, cur, o] of [
+  ['ch1', './js/ch1/station.js', '../../js/ch1/station.js', {}],
+  ['ch2', './js/ch2/train.js', '../../js/ch2/train.js', {}],
+  ['hunt', './js/hunt/world.js', '../../js/hunt/world.js', { hunt: true, bounds: { x0: -12, x1: 232, z0: -1, z1: 39 }, step: 0.97 }],
+]) {
+  try {
+    const A = await import(base), Bm = await import(cur);
+    const sa = new THREE.Scene(), sb = new THREE.Scene();
+    R[name] = cmp(sig(A.buildWorld(sa), sa, o), sig(Bm.buildWorld(sb), sb, o));
+  } catch (e) { R[name] = { err: e.message + ' ' + (e.stack || '').split('\n')[1] }; }
+}
+window.RESULT = R; document.body.textContent = JSON.stringify(R);
+</script></body></html>
