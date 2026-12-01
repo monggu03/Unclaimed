@@ -529,7 +529,7 @@ export function rig(g, K, opts = {}) {
   function stepMonsterFx(dt) {
     // 모델
     const awake = mon.mode !== 'dormant';
-    fig.visible = awake;
+    fig.visible = awake && !(R.figHideUntil > state.t);   // figHideUntil: 장이 잠깐 감춤(escape: 천을 벗는 동안은 천 덮인 쪽이 보임)
     if (awake) {
       fig.position.set(mon.pos.x, mon.pos.y, mon.pos.z);
       fig.rotation.y = mon.yaw;

@@ -4,6 +4,7 @@
   python3 tests/hunt_assets.py checks              # tests/hunt_assets.html T.checks() (모델 + ?procedural)
   python3 tests/hunt_assets.py shots [접두어]        # shots/hunt-*.png: '그것' 자세·얼굴·거리, 물건 (맨 WebGL + 게임 Renderer)
   python3 tests/hunt_assets.py audio [--full]      # tests/audio.html T.checkHunt() (--full이면 T.check() 전체)
+  python3 tests/hunt_assets.py audio --escape      # tests/audio.html T.checkEscape() (--linear: 마스터 컴프레서 없이 — LV3 보정용)
   python3 tests/hunt_assets.py compare             # escape: 천 덮인 마네킹 vs 그것(화소 같음), 숨 3m/2m/1m(게임 Renderer, 화소 비교)
 """
 import asyncio, functools, http.server, json, os, sys, threading
@@ -18,8 +19,10 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-def serve():
-    srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Quiet, directory=ROOT))
+def serve():   # 포트 8142(이 검사 전용 — 다른 에이전트의 서버와 안 겹치게), 쓰는 중이면 아무 빈 포트. HUNT_ASSETS_PORT로 바꿈
+    h = functools.partial(Quiet, directory=ROOT)
+    try: srv = http.server.ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('HUNT_ASSETS_PORT', 8142))), h)
+    except OSError: srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), h)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, f'http://127.0.0.1:{srv.server_address[1]}'
 
@@ -150,19 +153,22 @@ async def compare(base):
     return ok
 
 
-async def audio(base, full=False, linear=False):
+async def audio(base, full=False, linear=False, escape=False):
     from playwright.async_api import async_playwright
+    lin = 'true' if linear else 'false'
+    js = 'window.T.check()' if full else f'window.T.checkEscape({{ linear: {lin} }})' if escape else f'window.T.checkHunt({{ linear: {lin} }})'
     async with async_playwright() as p:
         b, pg, errs = await open_page(p, base + '/tests/audio.html')
         await pg.wait_for_timeout(300)
-        res = await asyncio.wait_for(pg.evaluate('window.T.check()' if full else 'window.T.checkHunt({ linear: %s })' % ('true' if linear else 'false')), 600)
+        res = await asyncio.wait_for(pg.evaluate(js), 900)
         await b.close()
     print(res.get('summary'))
     for f in res.get('fails') or []: print('  FAIL', f)
-    H = res.get('hunt') or {}
-    print('ref', json.dumps(H.get('ref')))
-    for k, v in (H.get('levels') or {}).items(): print(f'  {k:18s} {v:7.1f}  peak {(H.get("peaks") or {}).get(k, "")}')
-    for k, v in (H.get('tests') or {}).items(): print('  ', k, json.dumps(v, ensure_ascii=False))
+    for part in (['hunt', 'escape'] if full else ['escape'] if escape else ['hunt']):
+        H = res.get(part) or {}
+        print(part, 'ref', json.dumps(H.get('ref')))
+        for k, v in (H.get('levels') or {}).items(): print(f'  {k:20s} {v:7.1f}  peak {(H.get("peaks") or {}).get(k, "")}')
+        for k, v in (H.get('tests') or {}).items(): print('  ', k, json.dumps(v, ensure_ascii=False))
     for e in errs: print('  ', e)
     return bool(res.get('ok'))
 
@@ -173,7 +179,7 @@ def main():
     try:
         if a[0] == 'checks': ok = asyncio.run(checks(base))
         elif a[0] == 'shots': ok = asyncio.run(shots(base, a[1] if len(a) > 1 and not a[1].startswith('-') else 'hunt', [x[2:] for x in a if x.startswith('--') and x != '--'] or None)) or True
-        elif a[0] == 'audio': ok = asyncio.run(audio(base, '--full' in a, '--linear' in a))
+        elif a[0] == 'audio': ok = asyncio.run(audio(base, '--full' in a, '--linear' in a, '--escape' in a))
         elif a[0] == 'compare': ok = asyncio.run(compare(base))
         elif a[0] == 'eval': ok = asyncio.run(evaluate(base, a[1], a[2]))   # eval <페이지 경로+쿼리> <JS>
         else: print(__doc__); ok = False

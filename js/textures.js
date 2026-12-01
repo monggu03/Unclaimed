@@ -1180,4 +1180,198 @@ export function plateTex(key, label, o = {}) {
   });
   return name;
 }
+
+// ─────────────────────────────────────────────
+// escape(방탈출판) 장치 (World 담당): 환승통로(8번출구식 반복 통로)·열쇠함·분전반·공사 리프트 …
+// 글씨·숫자가 바뀌는 판(통로 숫자·문 위 숫자·공사 일지 날짜)은 setLiveTex(이름, 값)로 다시 그림(같은 캔버스·재질 그대로)
+const LIVE = { loopSign: 0, loopDoorNum: 0, constructionLog: '11.27' };
+export function setLiveTex(name, v) {
+  if (!(name in LIVE) || LIVE[name] === v) return;
+  LIVE[name] = v;
+  const t = cache.get(name); if (t) { paint(name, DEFS[name], t.userData.canvas); t.needsUpdate = true; }
+}
+// 통로 벽: 2.4m × 2.7m. 걸레받이(12cm) · 흰 타일(15cm) · 1.0m 높이 쑥색 띠 · 위 흰 타일. 이음매는 누렇게
+def('loopWall', 64, 72, { rep: [2.4, 2.7] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#d9d7ce');
+  for (let j = 0; j < H; j += 4) for (let i = 0; i < W; i += 4) F(x, i, j, 3, 3, sh('#dcdad1', 1 + R(-0.025, 0.025)));
+  for (let j = 3; j < H; j += 4) F(x, 0, j, W, 1, '#b8b5aa');
+  for (let i = 3; i < W; i += 4) F(x, i, 0, 1, H, '#bdbaaf');
+  F(x, 0, 42, W, 3, LINE0); F(x, 0, 42, W, 1, '#8c9c62'); F(x, 0, 44, W, 1, LINE0D);
+  F(x, 0, 69, W, 3, '#4a4a46'); F(x, 0, 68, W, 1, '#6a6a64');
+  for (let i = 0; i < 40; i++) P(x, rnd() * W, R(60, 68), sh('#a49f8e', 1, 0.6));
+  streaks(x, W, 0, 3, 20, '#a8a28c');
+});
+def('loopFloor', 32, 32, { rep: [1.2, 1.2] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#a7a49a');
+  for (let j = 0; j < H; j += 8) for (let i = 0; i < W; i += 8) { F(x, i, j, 7, 7, sh('#aaa79d', 1 + R(-0.04, 0.04))); speck(x, i, j, 7, 7, '#a7a49a', 10, 0.12); }
+  for (let i = 7; i < W; i += 8) { F(x, i, 0, 1, H, '#8a877d'); F(x, 0, i, W, 1, '#8a877d'); }
+});
+def('loopCeil', 32, 32, { rep: [1.2, 1.2] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#cfcec8'); speck(x, 0, 0, W, H, '#cfcec8', 40, 0.04);
+  F(x, 0, 15, W, 1, '#9b9a94'); F(x, 15, 0, 1, H, '#9b9a94'); F(x, 0, 31, W, 1, '#9b9a94'); F(x, 31, 0, 1, H, '#9b9a94');
+});
+// 바닥 안내선(쑥색 띠 + 흰 갈매기표 → +x)
+def('loopLine', 16, 8, { rep: [0.6, 0.15] }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#6f7f48'); F(x, 0, 0, W, 1, '#87975c'); F(x, 0, H - 1, W, 1, '#56633a');
+  for (let k = 0; k < 3; k++) { P(x, 6 + k, 2 + k, '#e6e4d6'); P(x, 6 + k, 5 - k, '#e6e4d6'); }
+});
+// 광고 포스터(1.0 × 1.4m 틀 안): 눈 클로즈업(안과) — 흰자만 그림, 눈동자는 world가 따로(움직임) · 남자(보험) · 여자(영어) · 백자(전시, 얼굴 없음)
+function adFrame(x, W, H, bg) { F(x, 0, 0, W, H, bg); }
+def('loopAdEye', 48, 64, { text: true }, (x, W, H) => {
+  for (let j = 0; j < H; j++) F(x, 0, j, W, 1, mixc('#c9d9e3', '#9fb9c9', j / H));
+  // 눈 두 개(눈썹·눈두덩·흰자). 흰자 가운데: (14, 22) · (34, 22), 반폭 8, 반높이 3.5
+  for (const cx of [14, 34]) {
+    const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+    g.fillStyle = '#d9b8a2'; g.beginPath(); g.ellipse(cx, 22, 11, 8, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#b88f78'; g.beginPath(); g.ellipse(cx, 20, 10, 4, 0, Math.PI, Math.PI * 2); g.fill();
+    x.save(); x.filter = 'blur(1.2px)'; x.drawImage(c, 0, 0); x.restore();
+    for (let i = -9; i <= 9; i++) P(x, cx + i, 13 + Math.abs(i) * 0.18, '#3a2a22');                  // 눈썹
+    for (let i = -8; i <= 8; i++) { const h = Math.round(3.6 * Math.sqrt(1 - (i / 8.6) ** 2)); F(x, cx + i, 22 - h, 1, h * 2 + 1, '#f1eee6'); }
+    for (let i = -8; i <= 8; i++) { const h = Math.round(3.6 * Math.sqrt(1 - (i / 8.6) ** 2)); P(x, cx + i, 22 - h - 1, '#2a1c18'); P(x, cx + i, 22 + h + 1, '#9a7464'); }
+  }
+  F(x, 0, 36, W, 28, '#f1f2ee');
+  text(x, '밝은눈안과', W / 2, 38, 10, '#24507a', { align: 'center', font: 'Galmuri9', maxW: W - 4 });
+  text(x, '라식·라섹', W / 2, 49, 10, '#6a8aa4', { align: 'center', font: 'Galmuri9', maxW: W - 10 });
+  F(x, 6, 60, W - 12, 1, '#24507a');
+  F(x, 0, 0, W, H, 'rgba(245,240,215,0.16)');
+});
+export const LOOP_EYES = { w: 48, h: 64, eyes: [[14, 22], [34, 22]], rx: 8, ry: 3.5 };   // 눈 흰자 자리(텍스처 픽셀, 위에서부터)
+def('loopAdMan', 48, 64, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#e9e4d8'); F(x, 0, 0, W, 40, '#b8352c');
+  for (let j = 0; j < 40; j++) F(x, 0, j, W, 1, mixc('#c4433a', '#9a2a24', j / 40));
+  blurFace(x, 24, 20, 9, 11, '#dcc0a8', '#1e1a18');
+  F(x, 13, 33, 22, 7, '#2a2f3a');
+  text(x, '든든생명', W / 2, 41, 10, '#9a2a24', { align: 'center', font: 'Galmuri9', maxW: W - 4 });
+  text(x, '평생 보장', W / 2, 51, 10, '#4a4a46', { align: 'center', font: 'Galmuri9', maxW: W - 8 });
+  F(x, 0, 0, W, H, 'rgba(250,245,225,0.14)');
+});
+def('loopAdWoman', 48, 64, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#f0dc7a');
+  for (let j = 0; j < H; j++) F(x, 0, j, W, 1, mixc('#f2e08a', '#e2c45a', j / H));
+  blurFace(x, 15, 24, 8, 10, '#e4ccb6', '#3a2a22');
+  F(x, 6, 36, 18, 6, '#4a6aa0');
+  text(x, '말하는', 34, 10, 10, '#2a3a6a', { align: 'center', font: 'Galmuri9', maxW: 24 });
+  text(x, '영어', 34, 21, 12, '#c43a2a', { align: 'center', maxW: 24 });
+  F(x, 0, 44, W, 20, '#2a3a6a');
+  text(x, '3개월 완성', W / 2, 47, 10, '#f0eee6', { align: 'center', font: 'Galmuri9', maxW: W - 6 });
+  F(x, 0, 0, W, H, 'rgba(250,245,225,0.12)');
+});
+def('loopAdVase', 48, 64, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#d8cfbd'); speck(x, 0, 0, W, H, '#d8cfbd', 60, 0.05);
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+  g.fillStyle = '#eeeae0'; g.beginPath(); g.ellipse(24, 26, 11, 13, 0, 0, Math.PI * 2); g.fill(); g.fillRect(19, 8, 10, 8); g.fillRect(17, 37, 14, 3);
+  x.save(); x.filter = 'blur(0.7px)'; x.drawImage(c, 0, 0); x.restore();
+  for (let i = 0; i < 9; i++) P(x, 18 + i * 1.4, 24 + Math.sin(i) * 2, '#4a6aa0');
+  text(x, '조선 백자', W / 2, 44, 10, '#3a3430', { align: 'center', font: 'Galmuri9', maxW: W - 4 });
+  text(x, '시립미술관', W / 2, 54, 10, '#7a6a5a', { align: 'center', font: 'Galmuri9', maxW: W - 8 });
+  F(x, 0, 0, W, H, 'rgba(250,245,225,0.12)');
+});
+// 눈동자(갈색 홍채 + 검은 동공 + 반짝임), 알파
+def('loopIris', 16, 16, { alpha: true }, (x) => { disc(x, 7.5, 7.5, 7.3, '#3b2418'); disc(x, 7.5, 7.5, 5.6, '#5a3622'); disc(x, 7.5, 7.5, 3.4, '#0b0807'); P(x, 5, 5, '#d8d4c8'); P(x, 6, 5, '#d8d4c8'); });
+// 비상구 표지(빨강): exitSign과 같은 그림
+function exitDraw(x, W, H, bg, hi, lo, door) {
+  F(x, 0, 0, W, H, bg); F(x, 0, 0, W, 1, hi); F(x, 0, H - 1, W, 1, lo);
+  F(x, 3, 2, 8, 12, '#f1f7ee'); F(x, 4, 3, 6, 11, door);
+  const w = '#f1f7ee';
+  F(x, 19, 2, 3, 3, w); line(x, 19, 6, 16, 10, w, 2); line(x, 18, 7, 14, 7, w); line(x, 14, 7, 12, 9, w);
+  line(x, 19, 7, 22, 9, w); line(x, 22, 9, 24, 8, w); line(x, 16, 10, 12, 12, w, 2); line(x, 12, 12, 11, 14, w);
+  line(x, 17, 10, 20, 12, w, 2); line(x, 20, 12, 23, 13, w); F(x, 26, 6, 4, 1, w); F(x, 26, 9, 4, 1, w);
+}
+def('exitSignRed', 32, 16, {}, (x, W, H) => exitDraw(x, W, H, '#b3302a', '#d24a40', '#7a1d19', '#5f1d1a'));
+// 비상문(방화문): 회갈색 철판, 좁은 망입유리 창, 밀대, '방화문' 스티커
+def('fireDoor', 32, 64, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#8c897d'); speck(x, 0, 0, W, H, '#8c897d', 60, 0.05);
+  F(x, 0, 0, W, 1, '#a09d90'); F(x, 0, 0, 1, H, '#6e6b61'); F(x, W - 1, 0, 1, H, '#6e6b61');
+  F(x, 12, 5, 8, 16, '#4a4a48'); F(x, 13, 6, 6, 14, '#1a1d1f'); for (let j = 8; j < 20; j += 3) F(x, 13, j, 6, 1, '#2c3134'); for (let i = 14; i < 19; i += 3) F(x, i, 6, 1, 14, '#2c3134');
+  F(x, 3, 33, W - 6, 3, '#c8c9c4'); F(x, 3, 36, W - 6, 1, '#7a7b76'); F(x, 4, 32, 2, 5, '#9a9b96'); F(x, W - 6, 32, 2, 5, '#9a9b96');
+  F(x, 8, 24, 16, 7, '#efeee6'); F(x, 8, 24, 16, 1, '#b0302a'); F(x, 8, 30, 16, 1, '#b0302a');
+  text(x, '방화문', 16, 24, 10, '#a8281f', { align: 'center', font: 'Galmuri9', maxW: 15, sy: 0.6 });
+  F(x, 0, 56, W, 8, '#77746a'); for (let i = 0; i < 20; i++) P(x, rnd() * W, R(54, 64), sh('#5a574e', 1, 0.7));
+});
+// 통로 처음 표지판(노랑): '환승통로 →' + 숫자 칸. 숫자는 LIVE.loopSign
+def('loopSign', 96, 24, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#e2bb32'); F(x, 0, 0, W, 1, '#f0cf52'); F(x, 0, H - 1, W, 1, '#a8861e');
+  text(x, '환승통로', 34, 2, 12, '#1c1b18', { align: 'center', maxW: 60 });
+  text(x, 'Transfer', 34, 14, 10, '#3a3628', { align: 'center', font: 'Galmuri9', maxW: 50, sy: 0.8 });
+  F(x, 64, 9, 4, 2, '#1c1b18'); for (let k = 0; k < 4; k++) F(x, 68 + k, 7 + k, 1, 6 - k * 2, '#1c1b18');
+  F(x, 76, 1, 19, 22, '#1c1b18');
+  text(x, String(LIVE.loopSign), 85.5, 0, 24, '#f2cf3a', { align: 'center' });
+});
+// 비상문 위 작은 숫자판(남색, 흰 숫자). LIVE.loopDoorNum
+def('loopDoorNum', 16, 16, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#22304a'); F(x, 0, 0, W, 1, '#3a4a66'); F(x, 0, H - 1, W, 1, '#141c2c');
+  text(x, String(LIVE.loopDoorNum), 8, 2, 12, '#eef0ea', { align: 'center' });
+});
+def('loopSpeaker', 16, 16, { alpha: true }, (x) => { disc(x, 7.5, 7.5, 7.2, '#b9b8b2'); disc(x, 7.5, 7.5, 6.2, '#cfcec8'); for (let j = 3; j < 13; j += 2) for (let i = 3; i < 13; i += 2) if ((i - 7.5) ** 2 + (j - 7.5) ** 2 < 24) P(x, i, j, '#4a4a48'); });
+def('coatCloth', 16, 16, { rep: [0.5, 0.5] }, (x, W, H) => { F(x, 0, 0, W, H, '#2d2925'); speck(x, 0, 0, W, H, '#2d2925', 40, 0.15); for (let i = 2; i < W; i += 5) F(x, i, 0, 1, H, '#26221f'); });
+def('shadowCloth', 16, 16, { rep: [0.5, 0.5] }, (x, W, H) => { F(x, 0, 0, W, H, '#0d0d10'); for (let i = 1; i < W; i += 4) F(x, i, 0, 1, H, '#15151a'); speck(x, 0, 0, W, H, '#0d0d10', 10, 0.4); });
+// ① 역무실 열쇠함 문(초록 철판, '열쇠' 표, 아래 4자리 숫자판) · CCTV 얼굴(3프레임 갑툭튀)
+def('keyCabDoor', 24, 32, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#4c6650'); speck(x, 0, 0, W, H, '#4c6650', 30, 0.08); F(x, 0, 0, W, 1, '#617d65'); F(x, 0, H - 1, W, 1, '#34463a');
+  F(x, 4, 3, 16, 7, '#e6e2d4'); text(x, '열쇠', 12, 2, 10, '#2a2a2a', { align: 'center', font: 'Galmuri9', maxW: 15, sy: 0.75 });
+  F(x, 6, 13, 12, 17, '#2a2d2b'); F(x, 7, 14, 10, 3, '#3a5a3a');
+  for (let j = 0; j < 4; j++) for (let i = 0; i < 3; i++) F(x, 7 + i * 4, 18 + j * 3, 3, 2, '#c9cac4');
+  F(x, 20, 15, 2, 4, '#9a9c96');
+});
+def('cctvFace', 64, 36, {}, (x, W, H) => {
+  F(x, 0, 0, W, H, '#1a1d1c'); for (let i = 0; i < 500; i++) P(x, rnd() * W, rnd() * H, sh('#5a605c', R(0.4, 1.4), 0.7));
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+  g.fillStyle = '#b9b6aa'; g.beginPath(); g.ellipse(32, 20, 17, 22, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#0c0c0c'; for (const ex of [25, 39]) { g.beginPath(); g.ellipse(ex, 15, 4.2, 5.2, 0, 0, Math.PI * 2); g.fill(); }
+  g.beginPath(); g.ellipse(32, 29, 3.2, 4.5, 0, 0, Math.PI * 2); g.fill();
+  x.save(); x.filter = 'blur(0.9px)'; x.drawImage(c, 0, 0); x.restore();
+  for (let j = 0; j < H; j += 2) F(x, 0, j, W, 1, 'rgba(0,0,0,0.28)');
+  for (let k = 0; k < 3; k++) { const y = RI(0, H - 1); F(x, 0, y, W, 1, 'rgba(220,225,220,0.35)'); }
+  text(x, 'CH1', 2, 1, 10, '#d8d8cc', { font: 'Galmuri9' });
+});
+// ② 대합실 분전반 속(차단기 줄, '환승통로' 퓨즈 칸은 빈 자리) · 문 안쪽 · 물탱크 물 · 손 건조기 · 셔터 너머 그림자(알파)
+def('fuseIn', 32, 36, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#6f7470'); speck(x, 0, 0, W, H, '#6f7470', 40, 0.06);
+  F(x, 2, 2, W - 4, 5, '#e2ded0'); text(x, '분전반', W / 2, 0, 10, '#2a2a2a', { align: 'center', font: 'Galmuri9', maxW: 20, sy: 0.7 });
+  for (let r = 0; r < 2; r++) for (let i = 0; i < 6; i++) { const bx = 3 + i * 4.5, by = 9 + r * 8; F(x, bx, by, 3, 6, '#1c1d1c'); F(x, bx + 1, by + (((i + r) % 3) ? 1 : 3), 1, 2, '#e4e2d8'); }
+  F(x, 2, 26, 18, 8, '#3a3d3b'); F(x, 4, 28, 14, 4, '#0c0c0c'); F(x, 3, 27, 2, 6, '#b8b4a4'); F(x, 17, 27, 2, 6, '#b8b4a4');
+  F(x, 21, 26, 9, 8, '#e2ded0'); text(x, '환승', 25.5, 26, 10, '#a8281f', { align: 'center', font: 'Galmuri9', maxW: 8, sy: 0.75 });
+});
+export const FUSE_SLOT = { u: 10.5 / 32, v: 30 / 36 };   // 퓨즈 칸 가운데(텍스처 비율, 위에서부터)
+def('tankWater', 8, 8, { rep: [0.3, 0.3] }, (x, W, H) => { F(x, 0, 0, W, H, '#25302f'); for (let i = 0; i < 6; i++) P(x, rnd() * W, rnd() * H, '#3a4a48'); });
+def('dryer', 16, 16, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#d6d4ca'); F(x, 0, 0, W, 1, '#e8e6de'); F(x, 0, H - 1, W, 1, '#9a988e');
+  for (let j = 3; j < 8; j += 2) F(x, 3, j, 10, 1, '#5a5a56');
+  F(x, 5, 11, 6, 4, '#3a3a38'); F(x, 6, 12, 4, 2, '#1a1a1a');
+});
+def('ghostShadow', 32, 64, { alpha: true }, (x, W, H) => {
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+  g.fillStyle = 'rgba(0,0,0,1)';
+  g.beginPath(); g.ellipse(16, 8, 4.6, 5.6, 0, 0, Math.PI * 2); g.fill();                     // 머리
+  g.fillRect(14, 12, 4, 4);                                                                     // 목
+  g.beginPath(); g.moveTo(6, 18); g.quadraticCurveTo(16, 13, 26, 18); g.lineTo(25, 40); g.lineTo(7, 40); g.closePath(); g.fill();   // 어깨·몸통
+  g.fillRect(4, 18, 4, 22); g.fillRect(24, 18, 4, 22);                                         // 팔
+  g.fillRect(8, 39, 7, 25); g.fillRect(17, 39, 7, 25);                                         // 다리
+  x.save(); x.filter = 'blur(1.4px)'; x.drawImage(c, 0, 0); x.restore();
+});
+// ④~⑥ 철망(알파) · 공사 리프트 제어반 · 공사 일지(날짜 = LIVE.constructionLog)
+def('meshGate', 16, 16, { rep: [0.24, 0.24], alpha: true }, (x, W, H) => {
+  for (let k = 0; k < W; k++) { P(x, k, k, '#7f817c'); P(x, k, W - 1 - k, '#6f716c'); }
+  F(x, 0, 0, W, 1, '#8a8c86');
+});
+def('hoistPanel', 24, 32, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#cf9a22'); speck(x, 0, 0, W, H, '#cf9a22', 30, 0.08); F(x, 0, 0, W, 1, '#e2b444'); F(x, 0, H - 1, W, 1, '#8a6414');
+  F(x, 2, 2, 20, 6, '#ece8dc'); text(x, '리프트', 12, 1, 10, '#1c1c1a', { align: 'center', font: 'Galmuri9', maxW: 19, sy: 0.75 });
+  F(x, 3, 10, 12, 19, '#232523'); F(x, 4, 11, 10, 3, '#3a2a1a');
+  for (let j = 0; j < 4; j++) for (let i = 0; i < 3; i++) F(x, 4 + i * 4, 15 + j * 3.4, 3, 2, '#c9cac4');
+  disc(x, 19, 14, 2.6, '#a8221c'); P(x, 18, 13, '#e05a50');
+  F(x, 17, 20, 4, 3, '#1e5a2a'); F(x, 17, 25, 4, 3, '#5a1a16');
+  streaks(x, W, 0, 4, 20, '#6a4a14');
+});
+def('constructionLog', 64, 48, { text: true }, (x, W, H) => {
+  F(x, 0, 0, W, H, '#3a3b3d'); F(x, 2, 2, W - 4, H - 4, '#e9e8e1'); speck(x, 2, 2, W - 4, H - 4, '#e9e8e1', 50, 0.04);
+  text(x, '공사 일지', W / 2, 2, 10, '#a8281f', { align: 'center', font: 'Galmuri9', maxW: W - 8 });
+  F(x, 4, 13, W - 8, 1, '#7a7a74');
+  text(x, '리프트 시운전', W / 2, 14, 10, '#2a2a2a', { align: 'center', font: 'Galmuri9', maxW: W - 8 });
+  text(x, String(LIVE.constructionLog), W / 2, 25, 12, '#1a2a6a', { align: 'center', maxW: W - 10 });
+  F(x, 14, 38, 36, 1, '#1a2a6a');
+  for (let i = 0; i < 2; i++) line(x, RI(6, 20), 42 + i * 2, RI(30, 58), 41 + i * 2, 'rgba(40,40,60,0.45)');
+  streaks(x, W, 2, 4, 16, '#8a887a');
+});
+
 export { hexOf };

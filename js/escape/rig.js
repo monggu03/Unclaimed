@@ -66,7 +66,7 @@ export function rig(g, K) {
     if (E.loopMon) E.loopMon = false;
     // 창고의 그것은 다시 천 밑으로
     const real = E.figs && E.figs.find(f => f.real);
-    if (real && !E.storageAsleep && E.trackKey !== 'used') { real.obj.visible = true; E.storageAsleep = true; }
+    if (real && !E.storageAsleep) { call(real.obj.userData, 'cover'); real.obj.visible = true; E.storageAsleep = true; }
     log('vanish');
   }
   function onState(mode, prev) {
@@ -109,9 +109,10 @@ export function rig(g, K) {
     // ④ 창고: 천 덮인 형체 다섯(하나가 진짜)
     E.figs = [];
     const slots = (world.storage && world.storage.slots) || [];
+    const seeds = C.shuffle(slots.map((_, i) => i % 2));   // 천 모양 두 가지 — 진짜도 꼭 같은 모양 짝이 있음
     slots.forEach((sl, i) => {
       const real = i === E.realSlot;
-      const obj = K.makeFigure(real ? 'it' : 'mannequin', { covered: true });
+      const obj = K.makeFigure(real ? 'it' : 'mannequin', { covered: true, seed: seeds[i] });
       const s = P3(sl);
       obj.position.set(s.x, C.floorAt(s.x, s.z) || -6, s.z);
       obj.rotation.y = sl.yaw || 0;
@@ -138,7 +139,7 @@ export function rig(g, K) {
   }
   function reset() {
     for (const f of (E.figs || [])) { try { K.dropFigure(f.obj); } catch (e) { /* */ } }
-    stopHandle('breathH'); stopHandle('hoistH');
+    stopHandle('breathH'); stopHandle('hoistH'); stopHandle('humH');
     if (E.keypad) closeKeypad();
     if (E.loopAnom) setAnom(E.loopAnom, false);
     call(world.phone, 'ring', false);
@@ -284,6 +285,7 @@ export function rig(g, K) {
   }
   function enterLoop() {
     E.inLoop = true; E.loopCount = 0; E.loopMon = false; E.loopN = 0;
+    if (!E.humH) E.humH = C.sfx('loopHum', {});
     enterRoom(3);
     newLoop(true);
   }
@@ -302,6 +304,7 @@ export function rig(g, K) {
   function exitLoop() {
     if (E.loopAnom) setAnom(E.loopAnom, false);
     E.loopAnom = null; E.inLoop = false;
+    stopHandle('humH');
     setLock('stairsGate', false);
     teleportLoop(L().exit, false);
     enterRoom(4);
@@ -337,18 +340,20 @@ export function rig(g, K) {
     const real = E.figs.find(f => f.real); if (!real || !E.storageAsleep) return;
     E.storageAsleep = false;
     stopHandle('breathH');
-    if (has(real.obj.userData, 'uncover')) call(real.obj.userData, 'uncover'); else real.obj.visible = false;
-    g.run(function* () { yield 0.35; real.obj.visible = false; }, 'persist');
-    wake('storage', 'storage', { at: { x: real.slot.x, z: real.slot.z } });
+    const u = real.obj.userData;
+    if (has(u, 'uncover')) { call(u, 'uncover', { dur: 1.1 }); C.R.figHideUntil = state.t + 1.1; }   // 천이 미끄러지며 일어섬 → 그다음부터 쫓는 그것
+    g.run(function* () { yield has(u, 'uncover') ? 1.1 : 0.2; real.obj.visible = false; }, 'persist');
+    wake('storage', 'storage', { at: { x: real.slot.x, z: real.slot.z }, pause: IT.wakePause + 0.4 });
     log('storage wake', kind);
   }
   function stepStorage(dt) {
     if (!E.figs || !E.figs.length) return;
     const real = E.figs.find(f => f.real);
     if (E.storageAsleep && real) {
-      call(real.obj.userData, 'setBreath', (state.t * 0.22) % 1);
+      const ph = E.breathH && has(E.breathH, 'phase') ? E.breathH.phase() : (state.t * 0.22) % 1;
+      call(real.obj.userData, 'setBreath', ph);   // 천의 들썩임 = 숨소리 단계
       const d = dist(player.pos, real.slot), sameFloor = Math.abs(player.pos.y - real.slot.y) < 2;
-      if (sameFloor && d < 14 && !E.breathH) E.breathH = C.sfx('itSleepBreath', { pos: V3({ ...real.slot, y: real.slot.y + 1.2 }) });
+      if (sameFloor && d < 14 && !E.breathH) E.breathH = C.sfx('itSleepBreath', { pos: V3({ ...real.slot, y: real.slot.y + 1.2 }), phase: ph });
       else if ((!sameFloor || d > 16) && E.breathH) stopHandle('breathH');
       if (sameFloor && d < P.storageBump && !C.R.hidden) storageWake('bump');
     }
@@ -360,9 +365,9 @@ export function rig(g, K) {
           E.fakeFell = true; f.fallen = true;
           if (C.rng() < 0.55) {
             C.sfx('mannequinFall', { pos: V3({ ...f.slot, y: f.slot.y + 0.8 }) });
-            const o = f.obj, ry = o.rotation.y, away = Math.atan2(f.slot.x - player.pos.x, f.slot.z - player.pos.z);
-            g.run(function* () { for (let t = 0; t <= 0.45; t += g.dt) { const k = Math.min(1, t / 0.45), e = k * k; o.rotation.set(e * Math.PI / 2 * 0.92, ry, 0); o.rotation.order = 'YXZ'; yield; } }, 'persist');
-            void away;
+            // 플레이어 반대쪽으로 쓰러짐(props: dir 0 = -z 쪽, π/2 = +x 쪽 — 모델 회전과 무관한 월드 방향)
+            const dir = Math.atan2(f.slot.x - player.pos.x, -(f.slot.z - player.pos.z));
+            if (has(f.obj.userData, 'fall')) call(f.obj.userData, 'fall', { dir });
           }
           break;
         }

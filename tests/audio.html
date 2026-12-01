@@ -65,7 +65,7 @@ window.__AC_COUNT = 0;
 <div id="out"></div>
 
 <script type="module">
-import { audio, Engine, PLAY_NAMES, EXTRA_NAMES, HUNT_NAMES, planVoice, readTime, voiceDuration, TRAIN, trainHits, TRAIN_AWAY, guestPaPlan } from '../js/audio.js';
+import { audio, Engine, PLAY_NAMES, EXTRA_NAMES, HUNT_NAMES, ESCAPE_NAMES, planVoice, readTime, voiceDuration, TRAIN, trainHits, TRAIN_AWAY, guestPaPlan } from '../js/audio.js';
 import { SCRIPT, ANCHORS, SOUND_PLACES } from '../js/ch1/data.js';
 import { SCRIPT as SCRIPT2, SOUND_PLACES as SOUND_PLACES2 } from '../js/ch2/data.js';
 audio.setPlaces(SOUND_PLACES);   // 게임처럼 1장 기본 자리 표(pos 없는 노크·문·스위치 등)
@@ -116,13 +116,20 @@ for (const [k, l] of Object.entries(SCRIPT2)) if (l.src === 'pa') {
   $('#pa').append(b);
 }
 // hunt 층: 심장·추격 세기, 터널 켜고 끄기, 셔터 모터를 중간에 멈추기
-{ let motor = null;
+{ let motor = null, sleep1 = null, hum = null;
   for (const [label, fn] of [['heart 0', () => audio.heart(0)], ['heart 0.4', () => audio.heart(0.4)], ['heart 1', () => audio.heart(1)],
     ['chase 0', () => audio.chase(0)], ['chase 0.4', () => audio.chase(0.4)], ['chase 1', () => audio.chase(1)],
     ['tunnel on', () => audio.tunnel(true)], ['tunnel off', () => audio.tunnel(false)],
     ['shutterMotor 15초', () => { motor = audio.play('shutterMotor', posOpt()); }], ['shutterMotor stop()', () => motor && motor.stop()],
     ['itStep×6 걷기(앞 6m→2m)', () => { for (let i = 0; i < 6; i++) setTimeout(() => audio.play('itStep', { pos: [LP.x + 6 - i * 0.8, 0.05, LP.z + 0.6] }), i * 700); }],
     ['itStep×8 뛰기', () => { for (let i = 0; i < 8; i++) setTimeout(() => audio.play('itStep', { run: true, pos: [LP.x + 9 - i * 1.1, 0.05, LP.z - 1] }), i * 380); }],
+    // escape: 계속 도는 것(잠든 숨 — 앞 1m→6m로 멀어짐, 통로 바닥)·모터 핸들
+    ['itSleepBreath 앞 1m', () => { sleep1 && sleep1.stop(); sleep1 = audio.play('itSleepBreath', { pos: [LP.x + 1, 1.2, LP.z] }); }],
+    ['itSleepBreath 1m→6m 멀어짐', () => { sleep1 && sleep1.stop(); const h = sleep1 = audio.play('itSleepBreath', { pos: [LP.x + 1, 1.2, LP.z] }); for (let i = 1; i <= 25; i++) setTimeout(() => h.setPos([LP.x + 1 + i * 0.2, 1.2, LP.z]), i * 400); }],
+    ['itSleepBreath stop()', () => { sleep1 && sleep1.stop(); sleep1 = null; }],
+    ['loopHum', () => { hum && hum.stop(); hum = audio.play('loopHum'); }], ['loopHum stop()', () => { hum && hum.stop(); hum = null; }],
+    ['hoistMotor 15초', () => { motor = audio.play('hoistMotor', posOpt()); }], ['handDryer 5초', () => { motor = audio.play('handDryer', posOpt()); }], ['모터 stop()', () => motor && motor.stop()],
+    ['keypadBeep ok', () => audio.play('keypadBeep', { ok: true })], ['keypadBeep 틀림', () => audio.play('keypadBeep', { ok: false })],
     ['stopAll', () => audio.stopAll()]]) {
     const b = document.createElement('button'); b.textContent = label; b.onclick = () => { ensure(); fn(); }; $('#hunt').append(b);
   }
@@ -615,6 +622,9 @@ async function check1() {
   // 13f) 「막차 이후」(hunt): 새 소리·방향·거리·숨(음높이 없음)·계속 도는 층·셔터 핸들
   await hunt(R, fail);
   step('hunt');
+  // 13g) 「막차 이후」 방탈출(escape): 숫자판·전화·칸·건조기·비상문·마네킹·코트·CCTV·리프트·잠든 숨·통로 바닥·늦은 발소리·갑툭튀
+  await escape(R, fail);
+  step('escape');
   // 14) 크기 순서 (마스터 체인 포함, 기본 자리)
   const fieldK = Object.entries(R.voices).filter(([k]) => /\/field/.test(k)).map(([, v]) => v.lufsM);
   const commK = Object.entries(R.voices).filter(([k]) => /\/(radio|phone)/.test(k)).map(([, v]) => v.lufsM);
@@ -1031,6 +1041,155 @@ async function checkHunt(o = {}) { // o.linear: 마스터 컴프레서·리미�
   R.summary = `${R.ok ? 'OK' : 'FAIL'} · hunt 소리 ${Object.keys((R.hunt || {}).levels || {}).length} · 실패 ${R.fails.length} · ${Math.round(performance.now() - t0)}ms`;
   window.RESULT_HUNT = R; return R;
 }
+// ── 「막차 이후」 방탈출(escape) 검사 ──
+// hunt 검사와 같은 자리(역무실 PS, 동쪽을 봄)·같은 기준(환경음·노크·beep·stinger·위반 신호)으로 LUFS-M(최대)을 잼.
+// 계속 도는 것(itSleepBreath·loopHum)과 핸들(hoistMotor·handDryer stop)은 따로. itSleepBreath는 0.2초마다 _huntPump(실제 재생은 50ms 타이머)
+async function escape(R, fail) {
+  const ES = R.escape = { ref: {}, levels: {}, peaks: {}, tests: {} }, Lv = ES.levels, T3 = ES.tests, ref = ES.ref, HR = (R.hunt || {}).ref || {}, M = R.mix || {};
+  const PS = { x: 4.2, y: 1.6, z: 3.4 }, O = { L: PS, F: EAST }, ahead = (dx, y, dz = 0) => ({ x: PS.x + dx, y, z: PS.z + dz });
+  const L = (b, a, z) => stats(b, a, z).lufsM;
+  const avg = async (n, f) => { let s = 0; for (let i = 0; i < n; i++) s += 10 ** (await f() / 10); return r2(10 * Math.log10(s / n), 1); };
+  const bad = (b, k) => { const s = stats(b); if (s.nan) fail(`escape ${k}: NaN ${s.nan}`); if (s.peak >= 0.95 || s.clip) fail(`escape ${k}: 클리핑 (peak ${s.peak})`); return s; };
+  // (a) 기준: hunt 검사(또는 1장 믹스)에서 이미 쟀으면 그 값
+  ref.amb = HR.amb ?? M.amb ?? L(await off(6, (e) => e.ambience(true, { fade: 0.05 }), O), 1, 6);
+  ref.knock = HR.knock ?? M.knock ?? await avg(3, async () => L(await off(2, (e) => e.play('knock', { pos: v3(ANCHORS.officeDoorOut, 1.25) }), O)));
+  ref.violation = HR.violation ?? M.violation ?? L(await off(4, (e) => { e.play('beep'); e.play('stinger'); e.play('flicker'); }, O));
+  ref.beep = HR.beep ?? L(await off(1.0, (e) => e.play('beep', { delay: 0.3 }), O));
+  const stB = await off(2.2, (e) => e.play('stinger', { delay: 0.3 }), O);
+  ref.stinger = HR.stinger ?? L(stB);
+  ref.footstep = await avg(3, async () => L(await off(0.6, (e) => e.play('footstep', { delay: 0.3 }), O)));
+  // (b) 짧은 소리: [표 이름, play 이름, 길이, opts, 평균 횟수]
+  const TAB = [
+    ['keypadBeep@0.6', 'keypadBeep', 0.3, { pos: ahead(0.6, 1.3) }, 3], ['keypadBeep:ok@0.6', 'keypadBeep', 0.7, { ok: true, pos: ahead(0.6, 1.3) }, 2],
+    ['keypadBeep:bad@0.6', 'keypadBeep', 0.8, { ok: false, pos: ahead(0.6, 1.3) }, 1],
+    ['phoneRingOld@3', 'phoneRingOld', 1.8, { pos: ahead(3, 0.8) }, 1], ['stallKnock@2', 'stallKnock', 1.8, { gap: 1.1, pos: ahead(2, 1.1) }, 2],
+    ['handDryer@2', 'handDryer', 3.0, { dur: 1.5, pos: ahead(2, 1.2) }, 1], ['fireDoor', 'fireDoor', 2.6, {}, 1], ['fireDoor:open', 'fireDoor', 1.7, { close: false }, 1],
+    ['mannequinFall@2', 'mannequinFall', 1.5, { pos: ahead(2, 0.6) }, 2], ['coatFall@2.5', 'coatFall', 1.3, { pos: ahead(2.5, 0.8) }, 2],
+    ['faceFlash@1.5', 'faceFlash', 0.75, { pos: ahead(1.5, 1.6) }, 2], ['hoistMotor@4', 'hoistMotor', 4.6, { dur: 3, pos: ahead(4, 1.5) }, 1],
+    ['footstepEcho', 'footstepEcho', 0.4, { mode: 'walk' }, 3], ['loopEcho', 'loopEcho', 0.4, {}, 1],
+    ['scareHit1', 'scareHit1', 1.4, {}, 1], ['scareHit2', 'scareHit2', 1.3, {}, 1], ['scareHit3', 'scareHit3', 1.7, {}, 1],
+  ];
+  const bufs = {}, seen = new Set(['itSleepBreath', 'loopHum']);
+  for (const [key, name, dur, o, n] of TAB) {
+    seen.add(name); let pk = 0;
+    Lv[key] = await avg(n, async () => {
+      let h; const b = await off(dur + 0.3, (e) => { h = e.play(name, { ...o, delay: 0.3 }); if (!h) fail('escape: play가 null ' + key); }, O), s = bad(b, key);
+      if (h && !(h.t1 > h.t0 && Number.isFinite(h.t1))) fail(`escape ${key}: 길이가 이상함 (${h.t1 - h.t0})`);
+      pk = Math.max(pk, s.peak); bufs[key] = b; return s.lufsM;
+    });
+    ES.peaks[key] = r2(pk, 3);
+    if (pk < 0.004) fail(`escape ${key}: 무음 (peak ${pk})`);
+  }
+  const miss = ESCAPE_NAMES.filter((n) => !seen.has(n)); if (miss.length) fail('escape: 검사 표에 없는 소리 ' + miss);
+  const lv = (k, lo, hi, why) => { if (!(Lv[k] >= lo && Lv[k] <= hi)) fail(`escape 크기: ${k} ${Lv[k]} — ${why} (${r2(lo, 1)}~${r2(hi, 1)})`); };
+  const { amb, knock, violation, beep, stinger, footstep } = ref;
+  lv('keypadBeep@0.6', beep - 10, beep - 2, "누를 때 '삑'은 beep보다 작게");
+  lv('keypadBeep:ok@0.6', beep - 6, beep + 1, '맞음');
+  lv('keypadBeep:bad@0.6', Lv['keypadBeep@0.6'] + 2, violation, '틀림 부저는 누름보다 크게(경고)');
+  lv('phoneRingOld@3', knock - 1, knock + 6, '옛 전화 벨(3m)은 노크보다 크게');
+  lv('stallKnock@2', knock - 9, knock - 1, "칸 안 '똑…똑'(2m)은 노크보다 작게");
+  lv('handDryer@2', knock + 3, violation + 2, '손 건조기(2m)는 갑자기 크게');
+  lv('fireDoor', knock - 3, knock + 5, '비상문'); lv('fireDoor:open', knock - 4, knock + 5, '비상문(닫힘 없이)');
+  lv('mannequinFall@2', knock - 7, knock + 2, '마네킹 넘어짐(2m)'); lv('coatFall@2.5', amb + 6, knock - 3, '코트 무너짐(2.5m)은 작게');
+  lv('faceFlash@1.5', knock + 2, stinger + 3, 'CCTV 얼굴은 갑툭튀 크기');
+  lv('hoistMotor@4', knock, violation, '리프트 모터(4m)는 아주 크게');
+  lv('footstepEcho', footstep - 7, footstep + 1, '늦은 발소리는 내 발소리와 비슷하게'); lv('loopEcho', footstep - 8, footstep + 2, 'loopEcho = footstepEcho');
+  for (const k of ['scareHit1', 'scareHit2', 'scareHit3']) { lv(k, stinger - 2, 0, '갑툭튀는 stinger 가까이(둘 다 마스터 리미터에 닿는 크기 — 짧고 날카로워 LUFS-M은 조금 낮게 잼)'); if (!(ES.peaks[k] > 0.3)) fail(`escape ${k}: 리미터에 안 닿음 (peak ${ES.peaks[k]})`); }
+  // (c) 갑툭튀 셋은 stinger(낮은 충격)와 다름: 1kHz 위 에너지 비율이 훨씬 큼. 셋끼리도 다름: 대역 다섯(63~250·250~1k·1~2.5k·2.5~5k·5~12k Hz,
+  //     0.3~1.5초)의 에너지 분포(dB, 전체 대비)가 어느 한 대역에서라도 6dB 넘게 다름
+  {
+    const hi = (b, a, z) => energy(bandOf(b, 1000, 0), b.sampleRate, a, z) / Math.max(1e-20, energy(monoOf(b), b.sampleRate, a, z));
+    const BANDS = [[63, 250], [250, 1000], [1000, 2500], [2500, 5000], [5000, 12000]];
+    const prof = (b) => { const e = BANDS.map(([lo, hi2]) => energy(bandOf(b, lo, hi2), b.sampleRate, 0.3, Math.min(1.5, b.duration))), s = e.reduce((a, v) => a + v, 0); return e.map((v) => edb(v / s)); };
+    const sh = T3.scare = { stinger: { hi: r2(hi(stB, 0.3, 1.5), 3), prof: prof(stB) } };
+    for (const k of ['scareHit1', 'scareHit2', 'scareHit3']) { sh[k] = { hi: r2(hi(bufs[k], 0.3, 1.0), 3), prof: prof(bufs[k]) }; if (!(sh[k].hi > 0.02 && sh[k].hi > 8 * sh.stinger.hi)) fail(`escape ${k}: stinger와 같은 낮은 충격뿐 ` + JSON.stringify(sh[k])); }
+    const ks = ['scareHit1', 'scareHit2', 'scareHit3'];
+    for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) { const dmax = Math.max(...sh[ks[i]].prof.map((v, n) => Math.abs(v - sh[ks[j]].prof[n]))); sh[`d${i + 1}${j + 1}`] = r2(dmax, 1); if (!(dmax > 6)) fail(`escape: ${ks[i]}·${ks[j]}가 너무 비슷함 (대역 차 최대 ${r2(dmax, 1)}dB)`); }
+  }
+  // (d) 숫자판: 누름 = 짧은 높은 '삑', 틀림 = 낮은 부저(311Hz 칸이 큼), 맞음 = 오르는 세 음
+  {
+    const b = bufs['keypadBeep:bad@0.6'], g = bufs['keypadBeep@0.6'], k = bufs['keypadBeep:ok@0.6'];
+    T3.keypad = { bad311: r2(goertzel(b, 311, 0.3, 0.5) * 1e4, 2), bad2380: r2(goertzel(b, 2380, 0.3, 0.5) * 1e4, 2), blip2380: r2(goertzel(g, 2380, 0.3, 0.36) * 1e4, 2), blip311: r2(goertzel(g, 311, 0.3, 0.36) * 1e4, 2),
+      ok1760: r2(goertzel(k, 1760, 0.3, 0.36) * 1e4, 2), ok2637: r2(goertzel(k, 2637, 0.45, 0.51) * 1e4, 2) };
+    if (!(T3.keypad.bad311 > 3 * T3.keypad.bad2380 && T3.keypad.blip2380 > 3 * T3.keypad.blip311 && T3.keypad.ok1760 > 0 && T3.keypad.ok2637 > 0)) fail('escape keypadBeep: 음 구분이 안 됨 ' + JSON.stringify(T3.keypad));
+  }
+  // (e) 칸 안 '똑…똑': 두 번, 간격 ≈ gap(1.1초)
+  { const on = onsets(bufs['stallKnock@2'], 12, 0.3); T3.stallKnock = { n: on.n, gap: on.n > 1 ? r2(on.t[1] - on.t[0], 2) : 0 }; if (!(T3.stallKnock.n === 2 && Math.abs(T3.stallKnock.gap - 1.1) < 0.08)) fail('escape stallKnock: 두 번·1.1초가 아님 ' + JSON.stringify(T3.stallKnock)); }
+  // (f) 마네킹·코트: 가장 큰 순간이 props fall()의 닿는 시각(0.55 / 0.5초) 근처
+  {
+    const peakT = (b) => { const x = monoOf(b), f = frames(x, b.sampleRate, 0.3, b.duration - 0.01, 0.01); return r2(f.indexOf(Math.max(...f)) * 0.01, 2); };
+    T3.fallPeak = { mannequin: peakT(bufs['mannequinFall@2']), coat: peakT(bufs['coatFall@2.5']) };
+    if (!(Math.abs(T3.fallPeak.mannequin - 0.55) < 0.06 && Math.abs(T3.fallPeak.coat - 0.5) < 0.12)) fail('escape fall: 닿는 소리가 props 시각과 안 맞음 ' + JSON.stringify(T3.fallPeak));
+  }
+  // (g) 모터 핸들 둘(리프트·손 건조기): stop(fade) = 그 자리에서 잦아들고 정리, dur이 다 되면 저절로 멈춤, stopAll이면 바로 끊김
+  for (const [name, o] of [['hoistMotor', { pos: ahead(3, 1.5) }], ['handDryer', { pos: ahead(2, 1.2) }]]) {
+    let h, E;
+    const b = await off(4.5, (e, c) => { E = e; e.revIn.gain.value = 0; h = e.play(name, { ...o, dur: 10 }); at(c, 1.5, () => h.stop(0.4)); }, O);
+    const before = stats(b, 1.0, 1.45).rms, after = stats(b, 2.8, 4.4).rms;
+    const r = T3['stop:' + name] = { dropDb: r2(db(after / Math.max(1e-9, before)), 1), stopped: !!(h.motor && h.motor.stopped), active: E.active.has(h) };
+    if (!(r.dropDb < -30 && r.stopped && !r.active)) fail(`escape ${name}: stop()으로 안 멈춤 ` + JSON.stringify(r));
+    const b2 = await off(4.4, (e) => { e.revIn.gain.value = 0; e.play(name, { ...o, dur: 1.5 }); }, O);
+    const r2_ = T3['end:' + name] = { mid: stats(b2, 0.6, 1.3).rms, after: stats(b2, 3.4, 4.4).peak };
+    if (!(r2_.mid > 0.003 && r2_.after < 0.002)) fail(`escape ${name}: dur 뒤 저절로 안 멈춤 ` + JSON.stringify(r2_));
+    const b3 = await off(2.5, (e, c) => { e.revIn.gain.value = 0; e.play(name, { ...o, dur: 10 }); at(c, 1.0, () => e.stopAll()); }, O);
+    T3['stopAll:' + name] = stats(b3, 1.25, 2.5).peak; if (!(T3['stopAll:' + name] < 0.002)) fail(`escape ${name}: stopAll로 안 끊김 ` + T3['stopAll:' + name]);
+  }
+  // (h) 천 밑 잠든 숨: 1m는 들리고(환경음 위), 3m는 환경음 근처, 4m는 더 작게, 5.5m는 소리 없음. 음높이 없음, 방향(오른쪽 1m → 오른쪽),
+  //     숨 위상(phase)이 props 약속대로(들숨 0~0.42 · 날숨 0.48~0.92 · 쉼), setPos로 멀어지면 사라짐, stop·stopAll·gameover로 정리
+  {
+    const SP = 1 / 0.22, D = SP + 0.8;
+    const run = async (dist, extra, dur = D, dz = 0) => { let E, h; const b = await off(dur, (e, c) => { E = e; h = e.play('itSleepBreath', { pos: ahead(dist, 1.2, dz), delay: 0.3 }); if (extra) extra(e, c, () => h); pumpHunt(e, c, dur); }, O); return { b, E, h }; };
+    const lvAt = async (dist, n = 2) => { let pk = 0, last; const v = await avg(n, async () => { const r = await run(dist); bad(r.b, 'itSleepBreath@' + dist); pk = Math.max(pk, stats(r.b).peak); last = r; return L(r.b); }); return { v, pk, last }; };
+    const a1 = await lvAt(1), a3 = await lvAt(3), a4 = await lvAt(4), a55 = await lvAt(5.5, 1);
+    Lv['itSleepBreath@1'] = a1.v; Lv['itSleepBreath@3'] = a3.v; Lv['itSleepBreath@4'] = a4.v; ES.peaks['itSleepBreath@1'] = r2(a1.pk, 4); ES.peaks['itSleepBreath@5.5'] = r2(a55.pk, 6);
+    lv('itSleepBreath@1', amb + 4, amb + 13, '잠든 숨(1m)은 가까이 가면 또렷하게');
+    lv('itSleepBreath@3', amb - 9, amb + 1, '잠든 숨(3m)은 환경음 근처 — 헤드폰으로 겨우');
+    lv('itSleepBreath@4', -200, Lv['itSleepBreath@3'] - 4, '잠든 숨(4m)은 3m보다 4dB 넘게 작게');
+    if (!(a55.pk < 2e-4)) fail('escape itSleepBreath: 5.5m에서 소리가 남 (peak ' + a55.pk + ')');
+    const b1 = a1.last.b, x = monoOf(b1), sr = b1.sampleRate, ph = (p) => 0.3 + p * SP, eW = (p0, p1) => energy(x, sr, ph(p0), ph(p1));
+    const P = T3.sleepPhase = { inhale: edb(eW(0.15, 0.42)), exhale: edb(eW(0.5, 0.8)), rest: edb(eW(0.94, 0.995)), period: r2(SP, 3), cycles: a1.last.E.sl.size ? [...a1.last.E.sl][0].n : 0,
+      pitch: periodicity(b1, 0.3, D).med, phase0: r2(a1.last.h.phase(0.3 + 1e-6), 3) };
+    if (!(P.inhale > P.rest + 15 && P.exhale > P.rest + 15)) fail('escape itSleepBreath: 숨 위상이 props 약속(쉼 0.92~1)과 다름 ' + JSON.stringify(P));
+    if (!(P.pitch < 0.45)) fail('escape itSleepBreath: 음높이가 들림 ' + P.pitch);
+    if (!(Math.abs(P.phase0) < 0.01 || Math.abs(P.phase0 - 1) < 0.01)) fail('escape itSleepBreath: phase()가 시작에서 0이 아님 ' + P.phase0);
+    { const r = await run(0, (e) => { e.revIn.gain.value = 0; }, 3.0, 1); T3.sleepRightIld = ild(r.b); if (!(T3.sleepRightIld > 3)) fail('escape itSleepBreath: 오른쪽 1m가 오른쪽에서 안 들림 ' + T3.sleepRightIld); }
+    { let E, h; const b = await off(3.0, (e, c) => { E = e; h = e.play('itSleepBreath', { phase: 0.5 }); pumpHunt(e, c, 3.0); }, O); T3.sleepPhaseOpt = r2(h.phase(0), 3); bad(b, 'itSleepBreath:phase');
+      if (!(Math.abs(T3.sleepPhaseOpt - 0.5) < 0.01)) fail('escape itSleepBreath: { phase } 옵션이 안 먹음 ' + T3.sleepPhaseOpt); }
+    { const r = await run(1, (e, c, H) => at(c, 1.0, () => H().setPos(ahead(6, 1.2))), 3.5); T3.sleepSetPos = { before: r2(stats(r.b, 0.4, 0.95).peak, 4), after: r2(stats(r.b, 1.6, 3.5).peak, 6) };
+      if (!(T3.sleepSetPos.before > 1e-3 && T3.sleepSetPos.after < 2e-4)) fail('escape itSleepBreath: setPos(6m)로 안 사라짐 ' + JSON.stringify(T3.sleepSetPos)); }
+    { const r = await run(1, (e, c, H) => at(c, 1.0, () => H().stop(0.3)), 3.0); T3.sleepStop = { after: r2(stats(r.b, 1.45, 3.0).peak, 6), left: r.E.sl.size, active: r.E.active.has(r.h) };
+      if (!(T3.sleepStop.after < 1e-4 && T3.sleepStop.left === 0 && !T3.sleepStop.active)) fail('escape itSleepBreath: stop()으로 안 멈춤 ' + JSON.stringify(T3.sleepStop)); }
+    { const r = await run(1, (e, c) => at(c, 1.0, () => e.stopAll()), 2.5); T3.sleepStopAll = { after: r2(stats(r.b, 1.2, 2.5).peak, 6), left: r.E.sl.size };
+      if (!(T3.sleepStopAll.after < 1e-4 && T3.sleepStopAll.left === 0)) fail('escape itSleepBreath: stopAll로 안 멈춤 ' + JSON.stringify(T3.sleepStopAll)); }
+    { const r = await run(1, (e) => e.play('gameover', { delay: 0.5 }), 3.4); T3.sleepGameover = { after: r2(stats(r.b, 2.6, 3.4).peak, 6), left: r.E.sl.size };
+      if (!(T3.sleepGameover.after < 2e-3 && T3.sleepGameover.left === 0)) fail('escape itSleepBreath: gameover로 안 꺼짐 ' + JSON.stringify(T3.sleepGameover)); }
+  }
+  // (i) 환승통로 바닥(loopHum): 환경음 정도, setLevel로 줄고, stop으로 꺼지고, hush를 따름(환경음 버스)
+  {
+    const run = async (extra, dur = 4) => { let E, h; const b = await off(dur, (e, c) => { E = e; h = e.play('loopHum', { fade: 0.05 }); if (extra) extra(e, c, () => h); }, O); return { b, E, h }; };
+    const r0 = await run(); bad(r0.b, 'loopHum'); Lv.loopHum = L(r0.b, 1, 4);
+    lv('loopHum', amb - 6, amb + 2, '통로 바닥은 역 환경음 정도');
+    if (!(r0.h.t1 === Infinity && r0.E.active.has(r0.h))) fail('escape loopHum: 계속 도는 핸들이 아님');
+    const rel = (r, a, z, c, d) => r2(db(stats(r.b, c, d).rms / Math.max(1e-9, stats(r.b, a, z).rms)), 1);
+    const rl = await run((e, c, H) => at(c, 2.0, () => H().setLevel(0.25, 0.1)));
+    const rs = await run((e, c, H) => at(c, 2.0, () => H().stop(0.3)));
+    const rh = await run((e, c) => at(c, 2.0, () => e.hush(true, 0.1)));
+    T3.loopHum = { setLevelDb: rel(rl, 1, 1.95, 2.8, 4), stopPeak: r2(stats(rs.b, 2.5, 4).peak, 6), stopActive: rs.E.active.has(rs.h), hushDb: rel(rh, 1, 1.95, 2.8, 4), pitch120: r2(goertzel(r0.b, 120, 1, 2) * 1e4, 2) };
+    if (!(T3.loopHum.setLevelDb < -9 && T3.loopHum.setLevelDb > -15)) fail('escape loopHum: setLevel(0.25)이 안 먹음 ' + T3.loopHum.setLevelDb);
+    if (!(T3.loopHum.stopPeak < 1e-4 && !T3.loopHum.stopActive)) fail('escape loopHum: stop()으로 안 꺼짐 ' + JSON.stringify(T3.loopHum));
+    if (!(T3.loopHum.hushDb < -12)) fail('escape loopHum: hush를 안 따름 ' + T3.loopHum.hushDb);
+  }
+  return ES;
+}
+// escape 검사만 따로: python3 tests/hunt_assets.py audio --escape [--linear]
+async function checkEscape(o = {}) {
+  const R = { ok: true, fails: [], mix: {} }, fail = (m) => { R.ok = false; R.fails.push(m); }, t0 = performance.now();
+  LINEAR = !!o.linear;
+  try { await escape(R, fail); } catch (e) { fail('검사 중 에러: ' + e.message + ' ' + (e.stack || '').split('\n')[1]); }
+  LINEAR = false;
+  R.summary = `${R.ok ? 'OK' : 'FAIL'} · escape 소리 ${Object.keys((R.escape || {}).levels || {}).length} · 실패 ${R.fails.length} · ${Math.round(performance.now() - t0)}ms`;
+  window.RESULT_ESCAPE = R; return R;
+}
 const DOOR_T = 0.5; // 출입문 차임 둘째 음 시각(DOOR_GAP)
 function CHIME_TEST(buf) {
   const g = 0.62, k = 1e4;
@@ -1055,6 +1214,8 @@ function show(R) {
     + `<h2>2장 방송·열차·차임</h2><pre>${JSON.stringify({ pa: (R.ch2 || {}).pa, train: (R.ch2 || {}).train, chime: (R.ch2 || {}).chime, away: (R.ch2 || {}).away }, null, 1)}</pre>`
     + table('「막차 이후」 크기 (LUFS-M 최대, 역무실 PS에서)', Object.fromEntries(Object.entries((R.hunt || {}).levels || {}).map(([k, v]) => [k, { value: v, peak: ((R.hunt || {}).peaks || {})[k] }])), ['value', 'peak'])
     + `<h2>「막차 이후」 기준·검사</h2><pre>${JSON.stringify({ ref: (R.hunt || {}).ref, tests: (R.hunt || {}).tests }, null, 1)}</pre>`
+    + table('「막차 이후」 방탈출 크기 (LUFS-M 최대, 역무실 PS에서)', Object.fromEntries(Object.entries((R.escape || {}).levels || {}).map(([k, v]) => [k, { value: v, peak: ((R.escape || {}).peaks || {})[k] }])), ['value', 'peak'])
+    + `<h2>「막차 이후」 방탈출 기준·검사</h2><pre>${JSON.stringify({ ref: (R.escape || {}).ref, tests: (R.escape || {}).tests }, null, 1)}</pre>`
     + `<h2>기타</h2><pre>${JSON.stringify({ order: R.order, tests: R.tests, preInit: R.preInit, rt: R.rt }, null, 1)}</pre>`;
 }
 $('#run').onclick = () => check();
@@ -1069,7 +1230,7 @@ async function wav(kind, a, b, o = {}, dur = 3) {
   let s = ''; const u = new Uint8Array(ab); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
   return btoa(s);
 }
-window.T = { check, checkHunt, stats, off, goertzel, wav, periodicity, bursts, ild, onsets };
+window.T = { check, checkHunt, checkEscape, stats, off, goertzel, wav, periodicity, bursts, ild, onsets };
 </script>
 </body>
 </html>
