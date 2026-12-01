@@ -12,7 +12,7 @@
 import asyncio, json, os, socket, subprocess, sys, time, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PORT = 8101
+PORT = int(os.environ.get('PORT', '8101'))
 BASE = f'http://localhost:{PORT}'
 CHROME = {'executable_path': '/usr/bin/google-chrome'} if os.path.exists('/usr/bin/google-chrome') else {}
 ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']

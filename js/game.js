@@ -1263,6 +1263,7 @@ function createGame({ THREE, scene, world, renderer, audio, ui, makeFigure, canv
     if (on) return;
     lastLockLoss = frameT;
     if (state.mode !== 'play') return;
+    if (R.lockFree && R.lockFree()) return;   // 장 훅: 장이 일부러 포인터를 풀었음(escape: 숫자판을 마우스로 누르게) — 멈추지 않음
     if (state.cctv != null || frameT - lastCctvExit < 0.35) {
       exitCctv();
       if (!state.paused) ui.toast('화면을 클릭하면 다시 둘러봅니다', 2200);

@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><link rel="icon" href="data:,"><title>escape world test — 막차 이후 방탈출판</title>
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.js" } }</script>
+<style>
+  body { margin: 0; background: #0b0a0d; color: #9a9; font: 12px monospace; }
+  #c { width: 1280px; height: 720px; image-rendering: pixelated; display: block; }
+  #map { position: absolute; left: 0; top: 0; display: none; image-rendering: pixelated; background: #111; }
+  #info { padding: 4px 8px; white-space: pre; }
+</style></head>
+<body>
+<canvas id="c" width="480" height="270"></canvas>
+<canvas id="map"></canvas>
+<div id="info"></div>
+<script type="module">
+// 「막차 이후」 방탈출판 지도(js/escape/world.js) 검사 페이지 (World 담당)
+//   window.T.checks() → { ok, fails, … }
+//     (a) API 모양(docs/ESCAPE.md §5)  (b) 0.5m 격자(nav.js 규칙): 숙직실에서 모든 방·새 장치·형체 자리·선반·리프트·깨는 자리에 닿나,
+//         환승통로는 따로(처음 → 끝·비상문 둘, 'longer'면 늘어난 끝까지)  (c) 잠긴 문은 막고 풀면 지나감
+//     (d) 이상현상 12개: 켜면 바뀌고 끄면 처음과 똑같음(장면 상태 지문)  (e) 리프트: 위 → 도착(문 열림) → 타고 올라감
+//     (f) 바닥 안 겹침 · 라이트 ≤ 8 · 창고 길이 형체에서 0.9m 밖
+//   window.T.view(name) / T.anom(name, on, cam) → 스크린샷 구도.  ?render → 게임 Renderer(160×90 / 손전등 원 안 480×270)
+import * as THREE from 'three';
+import { buildWorld, ANOMALY_IDS } from '../js/escape/world.js';
+import * as E from '../js/escape/layout.js';
+import * as L from '../js/hunt/layout.js';
+import { fontsReady } from '../js/textures.js';
+
+const params = new URLSearchParams(location.search);
+const USE_R = params.has('render');
+const canvas = document.getElementById('c');
+const scene = new THREE.Scene();
+let R = null, renderer, cam, spot;
+if (USE_R) {
+  const { Renderer } = await import('../js/render.js');
+  R = new Renderer(canvas); renderer = R.renderer; cam = R.camera;
+  R.setScene(scene);
+} else {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+  renderer.setPixelRatio(1); renderer.setSize(480, 270, false);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.BasicShadowMap;
+  cam = new THREE.PerspectiveCamera(70, 16 / 9, 0.05, 80); cam.rotation.order = 'YXZ';
+  scene.add(cam);
+  spot = new THREE.SpotLight(0xffecd2, 33, 16, 0.494, 0.7, 2);
+  spot.castShadow = true; spot.shadow.mapSize.set(512, 512); spot.shadow.camera.near = 0.1; spot.shadow.camera.far = 16; spot.shadow.bias = -0.0008; spot.shadow.normalBias = 0.02;
+  spot.position.set(0.09, -0.11, 0); spot.target.position.set(0, 0, -6);
+  cam.add(spot, spot.target);
+}
+const t0 = performance.now();
+const world = buildWorld(scene);
+const tBuild = performance.now() - t0;
+if (R) { R.setOccluders(world.occluders); if (world.monitorMesh) R.setupCCTV(L.CCTV, world.monitorMesh); R.flashlight.on = true; }
+
+const D = Math.PI / 180;
+let flashOn = true, last = performance.now(), frames = 0, fpsT = last, fps = 0, frozen = false;
+const info = document.getElementById('info');
+function loop(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (!frozen) world.update(dt, now / 1000);
+  if (R) R.render(dt, now / 1000);
+  else { spot.intensity = flashOn ? 33 : 0; renderer.render(scene, cam); }
+  frames++; if (now - fpsT > 1000) { fps = frames * 1000 / (now - fpsT); frames = 0; fpsT = now; info.textContent = T.text(); }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// 보기용 밤 조명(rig가 실제로 정함)
+function nightLights(o = {}) {
+  const Zs = world.zones;
+  const lv = { office: 1, concourse: 0.45, gates: 0.4, paid: 0.35, stairs: 0.3, platform: 0.35, dorm: 0.5, restroom: 0.6, machine: 0.5, lounge: 0.6, storage: 0.45, tunnel: 1, binteo: 0.6, loop: 1, loopDim: 1, loopDimE: 1 };
+  const em = new Set(o.em || ['tunnel']);
+  for (const k in Zs) { Zs[k].setOn(true); Zs[k].setLevel(o.full ? 1 : (lv[k] ?? 0.5)); Zs[k].setEmergency(em.has(k)); }
+}
+function settle(n = 40) { for (let i = 0; i < n; i++) world.update(1 / 60, i / 60); }
+function look(x, y, z, yaw = 0, pitch = 0) { cam.position.set(x, y, z); cam.rotation.set(pitch * D, yaw * D, 0, 'YXZ'); cam.fov = 70; cam.updateProjectionMatrix(); cam.updateMatrixWorld(); if (R && R.snap) R.snap(); }
+const LP = E.LOOP, ux = u => LP.x0 + u, ZC = LP.zc;
+// 임시 형체(창고 자리 보기용 — 실제 형체는 rig가 props로)
+const figs = [];
+function showFigs(on) {
+  if (on && !figs.length) for (const s of world.storage.slots) { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 1.7, 8), new THREE.MeshPhongMaterial({ color: 0x3a4a6a })); m.position.set(s.x, -6 + 0.85, s.z); scene.add(m); figs.push(m); }
+  for (const m of figs) m.visible = !!on;
+}
+function resetAll() {
+  for (const k in world.doors) world.doors[k].close();
+  for (const k in world.locks) world.locks[k].setLocked(false);
+  for (const h of world.hideSpots) if (h.setOpen && !h.door) h.setOpen(0);
+  world.shutter.set(0); world.shutter.beacon(false);
+  world.keypads.keybox.close(); world.phone.reset(); world.coatStand.reset(); world.monitorFlash(false);
+  world.fusePanel.setFuse(false); for (const k in world.stallTanks) world.stallTanks[k].open(false); world.handDryer.run(0); world.shutterGhost.set(false);
+  world.loop.reset(); world.loop.sign.set(0); world.hoist.set(0); showFigs(false);
+}
+// 스크린샷 구도: cam [x, 눈 y, z] → at [x, y, z] 를 봄 + 준비
+const VIEWS = {
+  dormWake:   { cam: [1.5, 1.55, 9.4], at: E.ANCHORS.escapeLook, prep() {} },
+  coat:       { cam: [1.6, 1.55, 8.9], at: [2.95, 1.1, 6.62], prep() {} },
+  coatFall:   { cam: [1.6, 1.55, 8.9], at: [2.95, 0.3, 7.4], prep() { world.coatStand.fall(); } },
+  keybox:     { cam: [1.75, 1.6, 1.4], at: [0.75, 1.5, 0], prep() {} },
+  keyboxOpen: { cam: [1.75, 1.6, 1.4], at: [0.75, 1.5, 0], prep() { world.keypads.keybox.open(); } },
+  phone:      { cam: [5.3, 1.45, 3.0], at: [6.42, 0.82, 3.08], prep() { world.phone.ring(true); } },
+  phoneLift:  { cam: [5.3, 1.45, 3.0], at: [6.42, 0.82, 3.08], prep() { world.phone.lift(); } },
+  monitor:    { cam: [4.6, 1.2, 2.5], at: [6.3, 1.05, 2.5], prep() { world.monitorFlash(true); }, flash: false },
+  loopDoor:   { cam: [21.6, 1.6, 4.4], at: [20.9, 1.4, 0], prep() {} },
+  loopDoorOn: { cam: [21.6, 1.6, 4.4], at: [20.9, 1.4, 0], prep() { world.fusePanel.setFuse(true); } },
+  stalls:     { cam: [28.6, 1.6, 12.6], at: [28.6, 0.9, 15.5], prep() { world.doors.stallA.open(); world.doors.stallB.open(); } },
+  tankOpen:   { cam: [27.97, 1.5, 14.75], at: [27.97, 0.75, 15.9], prep() { world.doors.stallA.open(); world.stallTanks.A.open(true); } },
+  dryer:      { cam: [27.6, 1.5, 13.4], at: [29.9, 1.27, 13.46], prep() { world.handDryer.run(5); } },
+  ghost:      { cam: [23.6, 1.6, 5.8], at: [29.9, 1.0, 3.4], prep() { world.shutterGhost.set(true); }, flash: false },
+  ghostLit:   { cam: [23.6, 1.6, 5.8], at: [29.9, 1.0, 3.4], prep() { world.shutterGhost.set(true); } },
+  loopStart:  { cam: [ux(0.8), 1.6, ZC], at: [ux(20), 1.5, ZC], prep() {} },
+  loopMid:    { cam: [ux(11), 1.6, ZC], at: [ux(24), 1.5, ZC], prep() {} },
+  loopBack:   { cam: [ux(6), 1.6, ZC], at: [ux(0), 1.4, ZC], prep() {} },
+  loopFar:    { cam: [ux(19), 1.6, ZC], at: [ux(24), 1.8, ZC], prep() {} },
+  stairsGate: { cam: [16.0, 1.6, 12.5], at: [16, 1.2, 16.1], prep() {} },
+  stairsGateIn: { cam: [16.0, 0.95, 17.6], at: [16, 1.4, 16.1], prep() {} },
+  storage:    { cam: [36.0, -4.4, 25.4], at: [32.5, -5.6, 21.0], prep() { world.doors.storageDoor.open(); showFigs(true); } },
+  storageShelf: { cam: [32.2, -4.5, 20.6], at: [30.8, -5.2, 18.3], prep() { showFigs(true); } },
+  trackGate:  { cam: [36.0, -4.4, 30.4], at: [40.1, -5.2, 31.1], prep() {} },
+  trackGateOpen: { cam: [36.0, -4.4, 30.4], at: [40.1, -5.2, 31.1], prep() { world.doors.trackGate.open(); } },
+  hoist:      { cam: [223.0, -4.45, 31.2], at: [223, -4.8, 25.0], prep() {} },
+  hoistArrive: { cam: [223.0, -4.45, 29.8], at: [223, -5.2, 24.0], prep() { world.hoist.set(1); } },
+  hoistLog:   { cam: [224.8, -4.4, 27.5], at: [225.5, -4.45, 26.0], prep() {} },
+  hoistPanel: { cam: [221.6, -4.4, 27.3], at: [220.93, -4.6, 26.1], prep() {} },
+  hoistRide:  { cam: [223.0, -6 + 6 * 0.77 + 1.5, 24.0], at: [223, -6 + 6 * 0.77 + 1.3, 27], prep() { world.hoist.set(1); settle(90); world.hoist.ride(0.77); } },
+  hoistTop:   { cam: [223.0, 1.5, 24.0], at: [223, 1.7, 28.6], prep() { world.hoist.set(1); settle(90); world.hoist.ride(1); } },
+  tunnelCall: { cam: [124, -5.6, 34.4], at: [136, -5.8, 37.0], prep() {} },
+};
+// 이상현상 보기 구도(같은 구도로 보통/이상)
+const ANOM_CAM = {
+  posterEyes: [[ux(6.2), 1.6, -2.9], [ux(9.0), 1.66, LP.z0]],
+  posterSame: [[ux(1.5), 1.6, -2.7], [ux(8), 1.4, -4.2]],
+  clockBack:  [[ux(10.8), 1.65, -3.5], [ux(12.6), 2.1, LP.z1]],
+  lightOut:   [[ux(0.8), 1.6, ZC], [ux(20), 1.4, ZC]],
+  signRed:    [[ux(12), 1.6, ZC], [ux(24), 2.2, ZC]],
+  figure:     [[ux(9), 1.6, ZC], [ux(24), 1.2, ZC]],
+  lineBend:   [[ux(7), 1.6, -3.3], [ux(14), 0, -4.0]],
+  twoExt:     [[ux(14.5), 1.6, -3.4], [ux(18.8), 0.4, LP.z1]],
+  coatBench:  [[ux(5), 1.6, -3.4], [ux(10.2), 0.8, LP.z1]],
+  mirrorSign: [[ux(1.2), 1.6, -3.6], [ux(4), 1.9, LP.z1]],
+  longer:     [[ux(0.8), 1.6, ZC], [ux(20), 1.4, ZC]],
+  wrongNumber: [[ux(19.5), 1.6, ZC], [ux(24), 2.2, ZC]],
+};
+function lookAt(c, t) { const dx = t[0] - c[0], dy = t[1] - c[1], dz = t[2] - c[2]; look(c[0], c[1], c[2], Math.atan2(-dx, -dz) / D, Math.atan2(dy, Math.hypot(dx, dz)) / D); }
+
+window.T = {
+  world, scene, cam, R, THREE, E, L, look, lookAt, nightLights, settle, showFigs, resetAll,
+  light(on) { flashOn = !!on; if (R) R.flashlight.on = !!on; return flashOn; },
+  freeze(b) { frozen = !!b; return frozen; },
+  view(name, o = {}) {
+    const v = VIEWS[name]; if (!v) return 'unknown ' + name;
+    frozen = false; resetAll(); nightLights(o); settle(10);
+    v.prep(); settle(60);
+    T.light(o.flash ?? v.flash ?? true);
+    lookAt(v.cam, v.at);
+    return name;
+  },
+  views: () => Object.keys(VIEWS),
+  anom(name, on, camName) {
+    frozen = false; resetAll(); nightLights(); world.loop.sign.set(2); settle(5);
+    if (on) world.loop.anomalies[name].set(true);
+    settle(30);
+    T.light(true);
+    const c = ANOM_CAM[camName || name] || ANOM_CAM.lightOut; lookAt(c[0], c[1]);
+    return name + (on ? ' on' : ' off');
+  },
+  anomNames: () => Object.keys(world.loop.anomalies),
+  // 장면 상태 지문(이상현상 켬·끔 되돌림 검사): 보이기·위치·회전·크기·재질·구역 밝기·관 고장·숫자판·눈동자
+  state() {
+    const parts = [];
+    const clk = world.loop.clock.group;
+    world.root.traverse(o => { for (let q = o; q; q = q.parent) if (q === clk) return; parts.push(o.name + '|' + o.visible + '|' + o.position.toArray().map(v => v.toFixed(4)).join(',') + '|' + o.rotation.toArray().slice(0, 3).map(v => (+v).toFixed(4)).join(',') + '|' + o.scale.toArray().map(v => v.toFixed(4)).join(',') + '|' + (o.material && !Array.isArray(o.material) ? o.material.uuid : '')); });
+    for (const z of ['loop', 'loopDim', 'loopDimE']) parts.push(z + world.zones[z].bright() + '|' + world.zones[z].isOn());
+    parts.push(JSON.stringify(world.loop.farEnd), world.loop.sign.get(), world.loop.doorNumber(), world.loop.clock.isBack());
+    let h = 0; const s = parts.join('\n'); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+    return h;
+  },
+  // ── 검사 ──
+  checks() {
+    const fails = [], rep = { build: Math.round(tBuild) };
+    const fail = m => fails.push(m);
+    const fn = (o, k, what) => { if (!o || typeof o[k] !== 'function') fail(`${what}.${k} 없음`); };
+    resetAll(); settle(5);
+    // (a) API 모양
+    for (const k of ['floorAt', 'moveCircle', 'isFree', 'navFree', 'regionOf', 'update', 'monitorFlash']) fn(world, k, 'world');
+    for (const k of ['locks', 'keypads', 'wallClock', 'phone', 'coatStand', 'fusePanel', 'stallTanks', 'handDryer', 'shutterGhost', 'loop', 'storage', 'tunnelCall', 'hoist', 'constructionLog', 'wakePoints', 'exitZone', 'anchors', 'doors']) if (world[k] == null) fail('missing ' + k);
+    for (const id of ['officeDoor', 'loopDoor', 'stairsGate', 'trackGate']) {
+      const lk = world.locks[id]; if (!lk) { fail('lock ' + id); continue; }
+      fn(lk, 'setLocked', 'locks.' + id); fn(lk, 'isLocked', 'locks.' + id); if (typeof lk.locked !== 'boolean') fail('locks.' + id + '.locked');
+      if (!lk.door || typeof lk.door.open !== 'function') fail('locks.' + id + '.door');
+      const iid = lk.door.mesh && lk.door.mesh.userData.interact && lk.door.mesh.userData.interact.id;
+      if (iid !== (id === 'officeDoor' ? 'officeDoor' : 'door:' + id)) fail('lock door interact ' + id + ' ' + iid);
+      if (!world.interactables.get(iid)) fail('interactables ' + iid);
+      if (id !== 'officeDoor' && world.doors[id] !== lk.door) fail('doors.' + id + ' ≠ lock.door');
+    }
+    const IDS = ['keypad:keybox', 'keypad:hoist', 'phone', 'fusePanel', 'tank:A', 'tank:B', 'loop:fwd', 'loop:back', 'constructionLog', 'door:stairsGate', 'door:trackGate', 'door:loopDoor'];
+    for (const id of IDS) { const o = world.interactables.get(id); if (!o) fail('interact ' + id); else if (!o.userData.interact || o.userData.interact.id !== id) fail('interact id ' + id); }
+    for (const [id, o] of world.interactables) { if (!IDS.includes(id)) continue; let bad = false; o.traverse(c => { if (!c.userData.interact || c.userData.interact.id !== id) bad = true; }); if (bad) fail('interact 자식 id 빠짐 ' + id); }
+    fn(world.keypads.keybox, 'open', 'keypads.keybox'); fn(world.keypads.keybox, 'isOpen', 'keypads.keybox'); if (!world.keypads.keybox.mesh || !world.keypads.hoist.mesh) fail('keypad mesh');
+    fn(world.wallClock, 'set', 'wallClock'); fn(world.phone, 'ring', 'phone'); fn(world.phone, 'lift', 'phone'); fn(world.coatStand, 'fall', 'coatStand');
+    fn(world.fusePanel, 'setFuse', 'fusePanel'); fn(world.handDryer, 'run', 'handDryer'); fn(world.shutterGhost, 'set', 'shutterGhost'); fn(world.constructionLog, 'setDate', 'constructionLog');
+    for (const k of ['A', 'B']) { const t = world.stallTanks[k]; if (!t || !t.mesh || !t.pos) fail('stallTanks.' + k); }
+    for (const o of [world.handDryer, world.phone, world.coatStand, world.fusePanel, world.shutterGhost, world.keypads.keybox, world.keypads.hoist, world.hoist, world.constructionLog]) if (!o.pos || typeof o.pos.x !== 'number') fail('pos 없음 ' + (o.id || o.mesh && o.mesh.name));
+    const lp = world.loop;
+    for (const k of ['start', 'exit']) if (!lp[k] || typeof lp[k].yaw !== 'number') fail('loop.' + k);
+    if (!lp.farEnd || !lp.fwdDoor || !lp.backDoor) fail('loop farEnd/doors'); fn(lp.sign, 'set', 'loop.sign');
+    const NAMES = ['posterEyes', 'posterSame', 'clockBack', 'lightOut', 'signRed', 'figure', 'lineBend', 'twoExt', 'coatBench', 'mirrorSign', 'longer', 'wrongNumber'];
+    for (const n of NAMES) { fn(lp.anomalies[n], 'set', 'anomalies.' + n); if (lp.anomalies[ANOMALY_IDS[n]] !== lp.anomalies[n]) fail('anomalies 번호 ' + ANOMALY_IDS[n]); }
+    for (const n of [7, 12]) if (lp.anomalies[n]) fail('anomaly ' + n + '는 rig 몫');
+    if (world.storage.slots.length !== 5 || !world.storage.shelf || !world.storage.shelf.pos || !world.storage.lane) fail('storage');
+    for (const k of ['callAt']) if (typeof world.tunnelCall[k] !== 'number') fail('tunnelCall.' + k);
+    for (const k of ['set', 'ride']) fn(world.hoist, k, 'hoist'); if (typeof world.hoist.passable !== 'boolean' || !world.hoist.cage || !world.hoist.keypad || !world.hoist.exitZone) fail('hoist shape');
+    for (const k of ['office', 'restroom', 'loop', 'storage', 'tunnel', 'binteo']) { const w = world.wakePoints[k]; if (!w || typeof w.x !== 'number') fail('wakePoints.' + k); }
+    if (world.exitZone !== world.hoist.exitZone) fail('exitZone ≠ hoist.exitZone');
+    for (const k of ['escapeStart', 'escapeLook', 'playerStart', 'itStart']) if (!world.anchors[k]) fail('anchor ' + k);
+    if (world.regionOf(ux(10), ZC) !== 'loop') fail('regionOf 통로 ' + world.regionOf(ux(10), ZC));
+    if (world.regionOf(223, 24.5) !== 'binteo') fail('regionOf 리프트 ' + world.regionOf(223, 24.5));
+
+    // (c) 잠금: 잠그면 open() 거부 + 못 지나감, 풀고 열면 지나감
+    const walk = (x, z, dx, dz, n = 120) => { const p = { x, y: world.floorAt(x, z) ?? 0, z }; for (let i = 0; i < n; i++) world.moveCircle(p, dx, dz, 0.28); return p; };
+    rep.locks = {};
+    for (const [id, a, d, pass] of [['officeDoor', [6.4, 5.3], [0.04, 0], p => p.x > 7.8], ['stairsGate', [16.0, 14.8], [0, 0.04], p => p.z > 17.2], ['trackGate', [38.6, 31.1], [0.04, 0], p => p.x > 41.0]]) {
+      const lk = world.locks[id], door = lk.door;
+      lk.setLocked(true); door.close(); settle(90);
+      const opened = door.open(); settle(120);
+      const p1 = walk(a[0], a[1], d[0], d[1], 140);
+      const blocked = !pass(p1) && !opened && !door.isOpen() && lk.locked === true;
+      lk.setLocked(false); const opened2 = door.open(); settle(150);
+      const p2 = walk(a[0], a[1], d[0], d[1], 160);
+      const ok2 = pass(p2) && opened2 && lk.locked === false;
+      rep.locks[id] = { lockedPos: [+p1.x.toFixed(2), +p1.z.toFixed(2)], openPos: [+p2.x.toFixed(2), +p2.z.toFixed(2)] };
+      if (!blocked) fail(`잠긴 ${id}: 열림 ${opened} · 지나감 ${p1.x.toFixed(2)},${p1.z.toFixed(2)}`);
+      if (!ok2) fail(`푼 ${id}: 열기 ${opened2} · 못 지나감 ${p2.x.toFixed(2)},${p2.z.toFixed(2)}`);
+      door.close(); settle(90); lk.setLocked(true);
+    }
+    { const lk = world.locks.loopDoor, d = lk.door; lk.setLocked(true); const o1 = d.open(); settle(60); const pr1 = d.progress();
+      lk.setLocked(false); const o2 = d.open(); settle(90); const pr2 = d.progress();
+      if (o1 || pr1 > 0.01) fail('잠긴 loopDoor가 열림'); if (!o2 || pr2 < 0.9) fail('푼 loopDoor가 안 열림 ' + pr2.toFixed(2));
+      // 문 뒤는 걸을 수 없음(rig가 통로로 순간이동)
+      const p = walk(20.2, 1.0, 0, -0.04, 120); if (p.z < -0.05) fail('loopDoor 뒤로 걸어 들어감 ' + p.z.toFixed(2));
+      d.close(); settle(60); lk.setLocked(true); rep.locks.loopDoor = { lockedProgress: pr1, openProgress: +pr2.toFixed(2) }; }
+    // 통로 끝벽: 보통 24m에서 막힘, 'longer'면 36m까지
+    { const s = lp.start; let p = walk(s.x, s.z, 0.05, 0, 600); const endN = p.x - LP.x0;
+      lp.anomalies.longer.set(true); settle(2); p = walk(s.x, s.z, 0.05, 0, 900); const endL = p.x - LP.x0; lp.anomalies.longer.set(false);
+      rep.loopWalk = { normal: +endN.toFixed(2), longer: +endL.toFixed(2) };
+      if (Math.abs(endN - (LP.len - 0.38)) > 0.1) fail('통로 끝(보통) ' + endN.toFixed(2)); if (Math.abs(endL - (LP.len * LP.longK - 0.28)) > 0.1) fail('통로 끝(길게) ' + endL.toFixed(2)); }
+
+    // (e) 리프트: 위(f 0) — 문 닫힘·바닥 높음, 도착(f 1) — 문 열림·걸어 들어가 exitZone, 타고(u 1) — 바구니 위에서 바닥 = 위
+    { const H = world.hoist; H.set(0); settle(80);
+      const top0 = world.floorAt(223, 24.5), pass0 = H.passable;
+      let p = walk(223, 27.5, 0, -0.04, 120); const in0 = p.z < 25.9;
+      H.set(0.5); settle(10); const mid = world.floorAt(223, 24.5);
+      H.set(1); settle(90); const pass1 = H.passable;
+      p = walk(223, 27.5, 0, -0.04, 120); const ez = world.exitZone, inEz = p.x >= ez.x0 && p.x <= ez.x1 && p.z >= ez.z0 && p.z <= ez.z1;
+      const pr = H.ride(1); settle(60); const yTop = world.floorAt(p.x, p.z); world.moveCircle(p, 0.01, 0, 0.28); const yP = p.y;
+      const gateShut = !H.passable; H.ride(0); settle(80); const back = world.floorAt(223, 24.5);
+      rep.hoist = { top0, mid, pass0, pass1, enteredAtTop: in0, endPos: [+p.x.toFixed(2), +p.z.toFixed(2)], inExitZone: inEz, rideY: yTop, playerY: yP, gateShutWhileRiding: gateShut, back };
+      if (pass0 || in0 || Math.abs(top0 - H.top) > 1e-6) fail('리프트 위인데 들어감/문 열림');
+      if (Math.abs(mid - (-6 + 3)) > 1e-6) fail('리프트 반쯤 ' + mid);
+      if (!pass1 || !inEz) fail('리프트 도착했는데 못 탐 ' + p.x.toFixed(2) + ',' + p.z.toFixed(2));
+      if (!pr || Math.abs(yTop - H.top) > 1e-6 || Math.abs(yP - H.top) > 1e-6 || !gateShut) fail('리프트 타고 올라감 ' + yTop + ' ' + yP);
+      if (back !== -6) fail('리프트 내려옴 ' + back);
+      H.set(0); settle(60); }
+
+    // (d) 이상현상: 켜면 지문이 바뀌고, 끄면 처음과 같음(두 번 왕복)
+    rep.anomalies = {};
+    { resetAll(); world.loop.sign.set(2); settle(400); for (const n of NAMES) {
+      const a = lp.anomalies[n]; const s0 = T.state(); const fe0 = JSON.stringify(lp.farEnd);
+      a.set(true); settle(3); const s1 = T.state(), on = a.isOn();
+      const fe1 = JSON.stringify(lp.farEnd);
+      a.set(false); settle(3); const s2 = T.state();
+      a.set(true); a.set(false); settle(3); const s3 = T.state();
+      rep.anomalies[n] = { changed: s1 !== s0, back: s2 === s0 && s3 === s0 };
+      if (s1 === s0 || !on) fail('이상현상 켜도 그대로 ' + n);
+      if (s2 !== s0 || s3 !== s0 || JSON.stringify(lp.farEnd) !== fe0) fail('이상현상 끈 뒤 다름 ' + n);
+      if (n === 'longer' && fe1 === fe0) fail('longer인데 farEnd 그대로');
+    } }
+    // 숫자판: sign.set(n) → 문 위도 n, wrongNumber면 다름 / 시계: 보통 초침 시계 방향, clockBack이면 반대
+    { lp.sign.set(3); const d0 = lp.doorNumber(); lp.anomalies.wrongNumber.set(true); const d1 = lp.doorNumber(); lp.sign.set(4); const d2 = lp.doorNumber(); lp.anomalies.wrongNumber.set(false);
+      rep.numbers = { sign3: d0, wrong3: d1, wrong4: d2 }; if (lp.sign.get() !== 4 || d0 !== 3 || d1 === 3 || d2 === 4) fail('숫자판 ' + JSON.stringify(rep.numbers)); lp.sign.set(0); }
+    { const sw = () => { const a = lp.clock.hands().s; settle(130); return lp.clock.hands().s - a; };
+      const f = sw(); lp.anomalies.clockBack.set(true); const b = sw(); lp.anomalies.clockBack.set(false);
+      rep.clock = { fwd: +f.toFixed(3), back: +b.toFixed(3) }; if (!(f > 0) || !(b < 0)) fail('시계 방향 ' + JSON.stringify(rep.clock)); }
+
+    // (f) 바닥 겹침 · 라이트 · 창고 길
+    const F = world.floors;
+    for (let i = 0; i < F.length; i++) for (let j = i + 1; j < F.length; j++) {
+      const a = F[i], b = F[j], ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), oz = Math.min(a.z1, b.z1) - Math.max(a.z0, b.z0);
+      if (ox > 1e-6 && oz > 1e-6) fail(`바닥 겹침 ${a.id || '(escape)'} × ${b.id || '(escape)'}`);
+    }
+    { let n = 0, pts = 0; scene.traverse(o => { if (o.isLight && !o.isAmbientLight) { n++; if (o.isPointLight) pts++; } }); rep.lights = { total: n, point: pts }; if (n > 8) fail('라이트 ' + n); }
+    { const S = world.storage, laneMin = []; const segD = (p, a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((p.x - a[0]) * dx + (p.z - a[1]) * dz) / (dx * dx + dz * dz))); return Math.hypot(p.x - a[0] - dx * t, p.z - a[1] - dz * t); };
+      for (const s of S.slots) { let m = 1e9; for (let i = 0; i + 1 < S.lane.length; i++) m = Math.min(m, segD(s, S.lane[i], S.lane[i + 1])); laneMin.push(+m.toFixed(2)); if (m < 0.95) fail('창고 길이 형체에 너무 가까움 ' + m.toFixed(2)); }
+      rep.storageLaneClear = laneMin;
+      for (let i = 0; i + 1 < S.lane.length; i++) for (let k = 0; k <= 10; k++) { const x = S.lane[i][0] + (S.lane[i + 1][0] - S.lane[i][0]) * k / 10, z = S.lane[i][1] + (S.lane[i + 1][1] - S.lane[i][1]) * k / 10; if (!world.navFree(x, z, 0.28)) { fail(`창고 길 막힘 ${x.toFixed(2)},${z.toFixed(2)}`); break; } }
+      const sp = S.shelf.pos; if (!(sp.x > S.shelf.x0 && sp.x < S.shelf.x1 && sp.z > S.shelf.z0 && sp.z < S.shelf.z1)) fail('선반 열쇠 자리가 선반 밖'); }
+
+    // (b) 격자 닿음
+    rep.nav = {};
+    const G = grid(), rMain = reach(G, world.anchors.playerStart), rLoop = reach(G, world.loop.start);
+    rep.nav = { free: G.freeN, main: rMain.n, loop: rLoop.n, ms: G.ms };
+    const near = (x, z, maxR, y) => { let best = -1, bd = 1e9; const ci = Math.floor((x - G.x0) / 0.5), cj = Math.floor((z - G.z0) / 0.5), R2 = Math.ceil(maxR / 0.5) + 1;
+      for (let dj = -R2; dj <= R2; dj++) for (let di = -R2; di <= R2; di++) { const i = ci + di, j = cj + dj; if (i < 0 || j < 0 || i >= G.nx || j >= G.nz) continue; const k = j * G.nx + i; if (!G.free[k]) continue; const cx = G.x0 + (i + 0.5) * 0.5, cz = G.z0 + (j + 0.5) * 0.5; let d = Math.hypot(cx - x, cz - z); if (d > maxR) continue; if (y != null) d += Math.abs(G.Y[k] - y) * 2; if (d < bd) { bd = d; best = k; } }
+      return best; };
+    const ok = (what, p, maxR, y, rr = rMain) => { const k = near(p.x, p.z, maxR, y); if (k < 0) { fail(`${what}: ${maxR}m 안에 빈 칸 없음 (${p.x.toFixed(1)},${p.z.toFixed(1)})`); return; } if (!rr.seen[k]) fail(`${what}: 못 감 (${p.x.toFixed(1)},${p.z.toFixed(1)})`); };
+    const regSeen = new Set(); for (let k = 0; k < G.free.length; k++) if (rMain.seen[k]) { const i = k % G.nx, j = (k - i) / G.nx; regSeen.add(world.regionOf(G.x0 + (i + 0.5) * 0.5, G.z0 + (j + 0.5) * 0.5)); }
+    rep.nav.regions = [...regSeen].sort();
+    for (const id of E.REGION_IDS) if (id !== 'outside' && id !== 'loop' && !regSeen.has(id)) fail('구역 못 감 ' + id);
+    if (regSeen.has('loop')) fail('환승통로가 본 지도와 이어짐(따로여야)');
+    // 본 지도: 새 장치·자리
+    const W = world;
+    ok('열쇠함', W.keypads.keybox.pos, 1.2, 0); ok('전화', W.phone.pos, 1.3, 0); ok('코트 걸이', W.coatStand.pos, 1.0, 0); ok('분전반', W.fusePanel.pos, 1.0, 0);
+    ok('환승통로 문', W.doors.loopDoor.pos, 1.0, 0); ok('물탱크 A', W.stallTanks.A.pos, 1.3, 0); ok('물탱크 B', W.stallTanks.B.pos, 1.3, 0); ok('손 건조기', W.handDryer.pos, 1.0, 0);
+    ok('셔터 그림자', W.shutterGhost.pos, 1.2, 0); ok('계단 셔터 문(앞)', { x: 16, z: 15.4 }, 0.6, 0); ok('통로 나가는 곳(계단 위)', W.loop.exit, 0.6, null);
+    W.storage.slots.forEach((s, i) => ok('형체 자리 ' + i, s, 0.8, -6)); ok('선반 열쇠', W.storage.shelf.pos, 1.0, -6); W.storage.lane.forEach((p, i) => ok('창고 길 ' + i, { x: p[0], z: p[1] }, 0.5, -6));
+    ok('선로 출입문', W.doors.trackGate.pos, 1.0, null); ok('리프트 제어반', W.keypads.hoist.pos, 1.0, -6); ok('공사 일지', W.constructionLog.pos, 1.0, -6);
+    { const ez = W.exitZone; ok('리프트 안(exitZone)', { x: (ez.x0 + ez.x1) / 2, z: (ez.z0 + ez.z1) / 2 }, 0.5, -6); }
+    ok('터널 부름 자리', { x: W.tunnelCall.callAt, z: 34.4 }, 0.6, -7.2); ok('순찰 from', W.tunnelCall.from, 0.6, -7.2); ok('순찰 to', W.tunnelCall.to, 0.6, -7.2); ok('대피소', W.tunnelCall.niche, 0.8, -7.2);
+    for (const k of ['office', 'tunnel', 'binteo']) ok('깨는 자리 ' + k, W.wakePoints[k], 0.6, null);
+    ok('깨는 자리 restroom A', W.wakePoints.restroom.A, 0.6, 0); ok('깨는 자리 restroom B', W.wakePoints.restroom.B, 0.6, 0); ok('깨는 자리 storage', W.wakePoints.storage, 0.8, -6);
+    for (const h of W.hideSpots) ok('숨는 곳 ' + h.id, h.at, 0.6, h.y);
+    for (const s of W.itemSpots) ok('물건 ' + s.id, s.pos, 1.2, null);
+    for (const s of W.throwSpots) ok('던질 것 ' + s.id, s.pos, 1.2, s.pos.y);
+    for (const s of W.noteSpots) ok('메모 ' + s.id, s.pos, 1.2, null);
+    for (const s of W.scrapSpots) ok('조각 ' + s.id, s.pos, 1.2, null);
+    for (const id in W.doors) if (id !== 'loopDoor') ok('문 ' + id, W.doors[id].pos, 0.8, null);
+    // 환승통로(따로): 처음 → 끝(그것 자리)·비상문 둘, 늘어나면 늘어난 끝까지
+    ok('통로 처음', W.loop.start, 0.5, 0, rLoop); ok('통로 farEnd', W.loop.farEnd, 0.5, 0, rLoop); ok('앞 비상문', W.loop.fwdDoor.pos, 0.6, 0, rLoop); ok('뒤 비상문', W.loop.backDoor.pos, 0.6, 0, rLoop);
+    W.loop.anomalies.longer.set(true); ok('통로 farEnd(길게)', W.loop.farEnd, 0.5, 0, rLoop); ok('앞 비상문(길게)', W.loop.fwdDoor.pos, 0.6, 0, rLoop); W.loop.anomalies.longer.set(false);
+    T._grid = { G, rMain, rLoop };
+    rep.counts = { colliders: world.colliders.length, occluders: world.occluders.length, interact: world.interactables.size, doors: Object.keys(world.doors).length, item: world.itemSpots.length, throw: world.throwSpots.length };
+    { let meshes = 0, tris = 0; scene.traverse(c => { if (c.isMesh) { meshes++; const g = c.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3 * (c.isInstancedMesh ? c.count : 1); } }); rep.meshes = meshes; rep.tris = Math.round(tris); }
+    resetAll(); for (const k in world.locks) world.locks[k].setLocked(true); settle(30);
+    rep.ok = !fails.length; rep.fails = fails;
+    return rep;
+  },
+  map(scale = 4) {
+    const { G, rMain, rLoop } = T._grid || (() => { const G = grid(); return { G, rMain: reach(G, world.anchors.playerStart), rLoop: reach(G, world.loop.start) }; })();
+    const c = document.getElementById('map'); c.width = G.nx * scale / 2; c.height = G.nz * scale / 2;
+    const x = c.getContext('2d'); x.fillStyle = '#111'; x.fillRect(0, 0, c.width, c.height);
+    for (let k = 0; k < G.free.length; k++) { if (!G.free[k]) continue; const i = k % G.nx, j = (k - i) / G.nx; x.fillStyle = rMain.seen[k] ? '#6a8' : rLoop.seen[k] ? '#c9a' : '#f00'; x.fillRect(i * scale / 2, j * scale / 2, scale / 2, scale / 2); }
+    c.style.display = 'block';
+    return [c.width, c.height];
+  },
+  text() { const p = cam.position; return `fps ${fps.toFixed(1)}  cam ${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)}  calls ${renderer.info.render.calls}  build ${tBuild.toFixed(0)}ms`; },
+};
+// 0.5m 칸 격자(nav.js 규칙: 칸 가운데 navFree(r .3) + floorAt(길찾기 바닥), 이웃 높이 차 < 0.45)
+function grid() {
+  const t = performance.now(), b = world.navBounds, x0 = b.x0, z0 = b.z0;
+  const nx = Math.ceil((b.x1 - x0) / 0.5), nz = Math.ceil((b.z1 - z0) / 0.5), free = new Uint8Array(nx * nz), Y = new Float32Array(nx * nz);
+  let freeN = 0;
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const x = x0 + (i + 0.5) * 0.5, z = z0 + (j + 0.5) * 0.5, k = j * nx + i;
+    if (!world.navFree(x, z, 0.3)) continue;
+    const y = world.floorAt(x, z); if (y == null) continue;
+    free[k] = 1; Y[k] = world.hoist.inside(x, z) ? -6 : y; freeN++;
+  }
+  return { x0, z0, nx, nz, free, Y, freeN, ms: Math.round(performance.now() - t) };
+}
+function reach(G, s) {
+  const si = Math.floor((s.x - G.x0) / 0.5), sj = Math.floor((s.z - G.z0) / 0.5);
+  const seen = new Uint8Array(G.free.length), q = [sj * G.nx + si];
+  if (!G.free[q[0]]) return { seen, n: 0 };
+  seen[q[0]] = 1; let n = 1;
+  const link = (a, b) => G.free[b] && Math.abs(G.Y[a] - G.Y[b]) < 0.45;
+  while (q.length) {
+    const k = q.pop(), i = k % G.nx, j = (k - i) / G.nx;
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= G.nx || jj >= G.nz) continue;
+      const b = jj * G.nx + ii; if (seen[b] || !link(k, b)) continue; seen[b] = 1; n++; q.push(b);
+    }
+  }
+  return { seen, n };
+}
+await fontsReady;
+T.ready = true;
+T.view('loopStart');
+</script></body></html>

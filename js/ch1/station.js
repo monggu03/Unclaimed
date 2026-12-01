@@ -283,7 +283,9 @@ function fallenChain(kit, SX0, SX1, CHAIN_Z = CHAIN_Z0, y = -3) {
 //         toiletOpen: { x0, x1, h, wall } 화장실 앞 통로 북쪽 벽에 화장실 입구 + 남녀 문 판·픽토그램 빼기
 //         gateGone: [k]                   뜯어 낸 개찰구 함 번호(0..9, x = 9.4 + 1.2k) — 그 함과 양옆 날개·충돌이 없음
 //         gateFixed: true                 비상게이트가 열린 채 고정(E 대상·판정 상자 없음, 날개 충돌은 열린 자리)
-//         noInteract: [id]                책상 물건 중 E 대상에서 뺄 id(모양은 그대로) }
+//         noInteract: [id]                책상 물건 중 E 대상에서 뺄 id(모양은 그대로)
+//         phone: false · keybox: false    책상 전화기 · 남서쪽 열쇠함을 안 지음(escape가 움직이는 것으로 다시 지음)
+//         southDoor: { x0, x1, h, wall }   대합실 남쪽 벽에 문 자리(벽을 나눠 짓고, 바깥 쪽 면 = wall) — 문짝은 장이 }
 // → { officeDoor, emergencyGate, monitorMesh, setClock, clock, doorSpeed(k), tick(dt) }   tick = world.update에서 매 프레임(문·게이트)
 export function buildStation(kit, o = {}) {
   const { root, zmat, face, box, wall, plate, solo, interact, hitBox, halo, occluders, colliders, dynamicCols, interactables, seg } = kit;
@@ -340,8 +342,10 @@ export function buildStation(kit, o = {}) {
   plate('pz', 3.9, 1.7, 0.012, 1.2, 0.9, 'notice');
   box(4.95, 0, 4.0, 5.25, 0.38, 4.3, 'bin', { occl: false });                   // 휴지통
   // 책상 위 전화기
-  box(6.3, DK.h, 2.95, 6.55, DK.h + 0.06, 3.2, 'phone', { occl: false });
-  box(6.33, DK.h + 0.06, 2.96, 6.42, DK.h + 0.1, 3.19, 'phone', { occl: false });
+  if (o.phone !== false) {
+    box(6.3, DK.h, 2.95, 6.55, DK.h + 0.06, 3.2, 'phone', { occl: false });
+    box(6.33, DK.h + 0.06, 2.96, 6.42, DK.h + 0.1, 3.19, 'phone', { occl: false });
+  }
   // 역무실 소품(한 아틀라스 = 한 draw call): 근무 교대표, 2026 달력, 1985 안전 포스터, 노선도 액자, 열쇠함, 걸어 둔 근무복, 탁상 선풍기, 보온병·컵.
   // 문·창·스위치·책상 위 상호작용 물건·북서쪽 구석(어둑시니 자리)은 비워 둠. 전부 벽에 붙거나 가구 위라 걷는 길을 막지 않음(열쇠함만 충돌 상자)
   const OP = k => { const AW = 128, e = 0.06, [x, y, w, h] = OFFICE_ATLAS[k]; return { t: 'officeProps', r: [(x + e) / AW, 1 - (y + h - e) / AW, (x + w - e) / AW, 1 - (y + e) / AW] }; };
@@ -359,8 +363,10 @@ export function buildStation(kit, o = {}) {
     plate('nz', 4.15, 1.47, 5.955, 0.52, 0.78, OP('uniform'));
     plate('nz', 5.02, 1.6, 5.995, 0.45, 0.7, OP('poster'));
     // 열쇠함: 남서쪽 구석(남쪽 벽, 서류함 옆). 문·조명 스위치와 방 반대편 — 처음 하는 사람이 문 옆 초록 함을 스위치로 착각했음(라운드 2)
-    box(KEYBOX.x0, KEYBOX.y0, 0.0, KEYBOX.x1, KEYBOX.y1, 0.07, { pz: OP('keyBox'), side: solid('boxGreen'), top: solid('boxGreen'), bot: solid('boxGreen') }, { occl: false });
-    colliders.push({ x0: KEYBOX.x0, z0: 0, x1: KEYBOX.x1, z1: 0.07 });
+    if (o.keybox !== false) {
+      box(KEYBOX.x0, KEYBOX.y0, 0.0, KEYBOX.x1, KEYBOX.y1, 0.07, { pz: OP('keyBox'), side: solid('boxGreen'), top: solid('boxGreen'), bot: solid('boxGreen') }, { occl: false });
+      colliders.push({ x0: KEYBOX.x0, z0: 0, x1: KEYBOX.x1, z1: 0.07 });
+    }
     // 탁상 선풍기(서류함 위, 방 쪽을 봄)
     box(0.12, 1.7, 1.12, 0.32, 1.73, 1.32, solid('darkPlastic'), { occl: false });
     box(0.2, 1.73, 1.205, 0.235, 1.9, 1.235, solid('cream'), { occl: false });
@@ -494,7 +500,11 @@ export function buildStation(kit, o = {}) {
   box(7, CH, 8, 24, CH, 16, { bot: 'ceilPanel' });
   box(24, CH, 8, 29, CH, 12, { bot: 'ceilPanel' });
   wall(6.9, 6.0, 7.1, 16.2, 0, CH, { px: WT });                               // 대합실·유료 구역 서쪽
-  wall(6.9, -0.2, 30.2, 0, 0, CH, { pz: WT });                                // 남쪽
+  if (o.southDoor) {                                                         // 남쪽(escape: 환승통로 문 자리)
+    const SD = o.southDoor, f = { pz: WT, nz: SD.wall };
+    wall(6.9, -0.2, SD.x0, 0, 0, CH, { pz: WT }); wall(SD.x1, -0.2, 30.2, 0, 0, CH, { pz: WT });
+    box(SD.x0, SD.h, -0.2, SD.x1, CH, 0, Object.assign({ bot: 'metal' }, f));
+  } else wall(6.9, -0.2, 30.2, 0, 0, CH, { pz: WT });                         // 남쪽
   // 동쪽 벽 + 셔터
   wall(30, -0.2, 30.2, SHUTTER.z0, 0, CH, { nx: WT, pz: 'metal' });
   wall(30, SHUTTER.z1, 30.2, 8.2, 0, CH, { nx: WT, nz: 'metal' });
